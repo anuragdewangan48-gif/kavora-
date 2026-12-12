@@ -3,7 +3,7 @@
 import '@/styles/welcome-greeting.css';
 import { memo } from 'react';
 
-const GREETING = 'How are you today?';
+const GREETING = 'What are you working on?';
 
 /**
  * The complete sentence is present on first render. First-visit motion is a
@@ -19,15 +19,6 @@ export const WelcomeGreeting = memo(function WelcomeGreeting({ animate }: { anim
       data-complete="true"
       data-testid="welcome-greeting"
     >
-      <svg viewBox="0 0 160 160" aria-hidden="true" focusable="false" className="kv-home-signal">
-        <circle cx="80" cy="80" r="27" />
-        <circle cx="80" cy="80" r="49" />
-        <circle cx="80" cy="80" r="70" />
-        <path d="M80 10V150M10 80H150M31 31l35 35m63-35L93 66m-62 63 35-35m63 35L93 94" />
-        <circle className="kv-signal-node-violet" cx="80" cy="10" r="2.5" />
-        <circle className="kv-signal-node-cyan" cx="150" cy="80" r="2.5" />
-        <circle className="kv-signal-node-violet" cx="80" cy="150" r="2.5" />
-      </svg>
       <span className="kv-greeting-text" aria-hidden="true">
         {GREETING}
       </span>

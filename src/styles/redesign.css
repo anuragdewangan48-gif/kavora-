@@ -152,49 +152,70 @@ html .kv-sidebar .footer {
 
 .kv-shell .kv-typewriter-greeting {
   font-family: var(--font-ui);
-  font-size: clamp(28px, 2.6vw, 34px);
+  font-size: clamp(25px, 3.25vw, 34px);
   line-height: 1.2;
   font-weight: 600;
-  letter-spacing: -0.032em;
+  letter-spacing: -0.038em;
 }
 
 .kv-shell .kv-welcome-subtitle {
-  margin-top: 10px;
+  margin-top: var(--space-2);
   color: var(--text-muted);
-  font-size: 15px;
-  letter-spacing: -0.005em;
+  font-size: 14px;
+  line-height: 22px;
 }
 
-/* Starting points: quiet bordered chips (title only on desktop). */
-.kv-shell .kv-starter-chips {
-  width: min(100%, 760px);
+/* Let the welcome stage scroll as a unit at short heights, including when
+   the on-screen keyboard shrinks the viewport. The dock and starters follow
+   their visual order in the DOM so keyboard navigation follows it too. */
+.kv-shell main > .kv-welcome {
+  --welcome-gutter: clamp(12px, 3vw, 24px);
+  justify-content: safe center;
+  gap: var(--space-4);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: var(--space-4) var(--welcome-gutter)
+    max(var(--space-4), env(safe-area-inset-bottom, 0px));
 }
 
-@media (min-width: 1024px) {
-  /* Let the four chips sit on one line even though the column is composer-
-     wide; the centred flex parent overflows them evenly on both sides. */
-  .kv-shell .kv-starter-chips {
-    width: max-content;
-    max-width: calc(100vw - var(--sidebar-width) - 48px);
-  }
+.kv-shell .kv-welcome-inner {
+  flex: 0 0 auto;
+  overflow: visible;
+  padding: 0;
+}
+
+.kv-shell main:has(> .kv-welcome) .kv-welcome > .kv-dock {
+  position: relative;
+  bottom: auto;
+  margin-top: 0;
+  padding: 0;
+  background: transparent;
+}
+
+.kv-shell .kv-welcome > .kv-starter-chips {
+  flex: 0 0 auto;
+  width: 100%;
+  margin: 0;
 }
 
 .kv-shell .kv-starter-chip-row {
   display: flex;
   flex-wrap: wrap;
   justify-content: center;
-  gap: 6px;
+  gap: var(--space-2);
   border-top: 0;
 }
 
 .kv-shell .kv-starter-chip {
   display: inline-flex;
   width: auto;
+  min-width: 0;
   min-height: var(--control-target);
-  gap: 7px;
-  padding: 0 13px 0 11px;
+  justify-content: center;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
   border: 1px solid var(--border);
-  border-radius: 999px;
+  border-radius: 12px;
   background: transparent;
   color: var(--text-muted);
   transition:
@@ -215,7 +236,7 @@ html .kv-sidebar .footer {
   color: currentColor;
 }
 
-.kv-shell .kv-starter-chip > svg:last-child:not(:first-child),
+.kv-shell .kv-starter-arrow,
 .kv-shell .kv-starter-summary {
   display: none;
 }
@@ -224,88 +245,27 @@ html .kv-sidebar .footer {
   color: inherit;
   font-size: 13px;
   font-weight: 500;
-  white-space: nowrap;
+  white-space: normal;
 }
 
-/* Desktop: greeting, composer and starting points sit together as one centred
-   group (the ChatGPT/Codex pattern) instead of leaving the composer pinned to
-   the bottom edge. The wrapper uses `display: contents` so the existing DOM
-   order (greeting → chips → dock) can be re-sequenced visually with `order`. */
 @media (min-width: 768px) and (min-height: 600px) {
-  .kv-shell main > div:has(> .kv-welcome-inner) {
-    justify-content: center;
-    align-items: center;
-    gap: 0;
-    padding: 0 24px 10vh;
-    overflow-y: auto;
-  }
-
-  .kv-shell main > div:has(> .kv-welcome-inner) > .kv-welcome-inner {
-    display: contents;
-  }
-
-  .kv-shell main > div:has(> .kv-welcome-inner) .kv-typewriter-greeting {
-    order: 1;
-  }
-
-  .kv-shell main > div:has(> .kv-welcome-inner) .kv-welcome-subtitle {
-    order: 2;
-  }
-
-  .kv-shell main > div:has(> .kv-welcome-inner) > .kv-dock {
-    order: 3;
-    position: relative;
-    width: 100%;
-    max-width: calc(var(--content-width) + 48px);
-    margin-top: 32px;
-    padding: 0 24px;
-    background: transparent;
-  }
-
-  .kv-shell main > div:has(> .kv-welcome-inner) .kv-starter-chips {
-    order: 4;
-    margin-top: 20px;
+  .kv-shell main > .kv-welcome {
+    gap: var(--space-5);
+    padding-bottom: clamp(32px, 9vh, 96px);
   }
 }
 
-/* Phones: composer stays at the thumb; starting points become a 2×2 grid of
-   compact cards above it. */
 @media (max-width: 767px) {
-  .kv-shell .kv-starter-chips {
-    margin-top: 28px;
-  }
-
   .kv-shell .kv-starter-chip-row {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 8px;
+    max-width: 360px;
+    margin-inline: auto;
   }
 
   .kv-shell .kv-starter-chip {
-    display: flex;
-    flex-direction: column;
-    align-items: flex-start;
-    justify-content: center;
-    gap: 6px;
-    min-height: 76px;
-    padding: 12px 14px;
-    border-radius: 16px;
+    justify-content: flex-start;
     text-align: left;
-  }
-
-  .kv-shell .kv-starter-summary {
-    display: block;
-    color: var(--text-faint);
-    font-size: 12.5px;
-    line-height: 16px;
-  }
-
-  .kv-shell .kv-starter-copy {
-    gap: 1px;
-  }
-
-  .kv-shell .kv-starter-title {
-    color: var(--text);
   }
 }
 
@@ -324,7 +284,7 @@ html .kv-sidebar .footer {
 }
 
 .kv-shell .kv-composer-box:focus-within {
-  border-color: color-mix(in srgb, var(--text) 26%, var(--border));
+  border-color: var(--brand);
   box-shadow: var(--composer-shadow);
 }
 
@@ -369,26 +329,10 @@ html .kv-sidebar .footer {
   font-weight: 550;
 }
 
-/* Quiet, mode-specific treatment for the three composer controls. */
-.kv-shell .kv-composer-pill[data-mode='search'] { --mode-accent: 103, 190, 220; }
-.kv-shell .kv-composer-pill[data-mode='research'] { --mode-accent: 190, 190, 200; }
-.kv-shell .kv-composer-pill[data-mode='think'] { --mode-accent: 167, 139, 250; }
-
-.kv-shell .kv-composer-pill[data-mode]:hover:not(:disabled) {
-  border-color: color-mix(in srgb, rgb(var(--mode-accent)) 24%, transparent);
-  background: color-mix(in srgb, rgb(var(--mode-accent)) 6%, transparent);
-}
-
-.kv-shell .kv-composer-pill[data-mode][aria-pressed='true'],
-.kv-shell .kv-composer-pill[data-mode][aria-pressed='true']:hover:not(:disabled) {
-  border-color: color-mix(in srgb, rgb(var(--mode-accent)) 42%, transparent);
-  background: color-mix(in srgb, rgb(var(--mode-accent)) 12%, transparent);
-  box-shadow: none;
-  color: rgb(var(--mode-accent));
-}
-
+/* Use the same accent for pressed modes and keyboard focus. The state is
+   also exposed by aria-pressed; it is not communicated by hue alone. */
 .kv-shell .kv-composer-pill[data-mode]:focus-visible {
-  outline: 2px solid color-mix(in srgb, rgb(var(--mode-accent)) 80%, white);
+  outline: 2px solid var(--brand);
   outline-offset: 2px;
 }
 

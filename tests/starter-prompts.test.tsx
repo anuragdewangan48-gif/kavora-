@@ -25,7 +25,7 @@ describe('authored starter prompts', () => {
     // Research runs deep; every other category runs extended thinking.
     const deep = STARTER_PROMPTS.filter((starter) => starter.deepResearch);
     expect(deep).toHaveLength(1);
-    expect(deep[0].title).toBe('Research something');
+    expect(deep[0].title).toBe('Compare sources');
     for (const starter of STARTER_PROMPTS) {
       if (!starter.deepResearch) expect(starter.extended).toBe(true);
     }

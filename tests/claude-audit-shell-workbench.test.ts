@@ -344,10 +344,10 @@ describe('Kavora UI Audit — Shell & conversation', () => {
       const welcome = container.querySelector('.welcome');
       expect(welcome).toBeTruthy();
       expect(
-        within(welcome as HTMLElement).getByRole('heading', { name: 'How are you today?' }),
+        within(welcome as HTMLElement).getByRole('heading', { name: 'What are you working on?' }),
       ).toBeTruthy();
       expect(
-        within(welcome as HTMLElement).getByRole('heading', { name: 'How are you today?' })
+        within(welcome as HTMLElement).getByRole('heading', { name: 'What are you working on?' })
           .className,
       ).toContain('kv-greeting');
       const emptyStateDock = welcome?.querySelector('.dock-anchor');

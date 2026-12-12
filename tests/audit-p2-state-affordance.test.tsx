@@ -103,9 +103,9 @@ describe('P2.2 — the empty state mounts chips and the subtitle', () => {
     render(<WorkspaceShell />);
     // Fresh sessions start on a seeded thread; New chat reveals the welcome.
     fireEvent.click(screen.getAllByRole('button', { name: /New thread/ })[0]);
-    expect(screen.getByRole('heading', { name: 'How are you today?' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'What are you working on?' })).toBeInTheDocument();
     expect(screen.getByRole('region', { name: 'Starter prompts' })).toBeInTheDocument();
-    expect(screen.getByText(/Ask anything/i)).toBeInTheDocument();
+    expect(screen.getByText('Draft, plan, or research with sources.')).toBeInTheDocument();
     // The subtitle is no longer display:none'd by the premium layer.
     expect(premiumCss).not.toMatch(/\.kv-shell \.kv-welcome-subtitle\s*\{[^}]*display:\s*none/);
   });
@@ -115,7 +115,7 @@ describe('P2.2 — the empty state mounts chips and the subtitle', () => {
     fireEvent.click(screen.getAllByRole('button', { name: /New thread/ })[0]);
     // The chip no longer injects: it opens a chooser, and only picking a
     // choice fills the composer (P2.2's "chosen starter prompt").
-    fireEvent.click(screen.getByRole('button', { name: 'Research something' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Compare sources' }));
     const dialog = await screen.findByRole('dialog');
     fireEvent.click(within(dialog).getByRole('button', { name: /solid-state batteries/i }));
     await waitFor(() => {
@@ -176,9 +176,9 @@ describe('P2.4 — welcome greeting entrance', () => {
     const { container } = render(createElement(WelcomeGreeting, { animate: false }));
     const greeting = container.querySelector('.kv-typewriter-greeting');
     expect(greeting).not.toBeNull();
-    expect(greeting?.getAttribute('aria-label')).toBe('How are you today?');
+    expect(greeting?.getAttribute('aria-label')).toBe('What are you working on?');
     expect(greeting?.getAttribute('data-animated')).toBe('false');
-    expect(greeting).toHaveTextContent('How are you today?');
+    expect(greeting).toHaveTextContent('What are you working on?');
     expect(greeting?.querySelectorAll('.kv-greeting-letter')).toHaveLength(0);
     expect(greeting?.getAttribute('data-complete')).toBe('true');
     expect(container.querySelector('.kv-typewriter-cursor')).toBeNull();

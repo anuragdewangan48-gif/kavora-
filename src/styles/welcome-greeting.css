@@ -1,6 +1,4 @@
 .kv-typewriter-greeting {
-  position: relative;
-  isolation: isolate;
   margin: 0;
   color: var(--text);
   font-family: var(--font-display);
@@ -11,36 +9,6 @@
   text-align: center;
   text-wrap: balance;
 }
-
-.kv-home-signal {
-  position: absolute;
-  z-index: -1;
-  top: 50%;
-  left: 50%;
-  width: clamp(132px, 19vw, 188px);
-  height: auto;
-  overflow: visible;
-  transform: translate(-50%, -50%);
-  pointer-events: none;
-  opacity: 0.19;
-  color: var(--text-muted);
-}
-
-.kv-home-signal circle:not([r='2.5']) {
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 0.7;
-}
-
-.kv-home-signal path {
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 0.55;
-  opacity: 0.55;
-}
-
-.kv-home-signal .kv-signal-node-violet { fill: #a78bfa; }
-.kv-home-signal .kv-signal-node-cyan { fill: #67bedc; }
 
 .kv-typewriter-greeting[data-animated='true'] {
   animation: kv-greeting-enter var(--duration-slow) var(--ease-enter) both;

@@ -64,8 +64,12 @@ describe('editorial conversation workspace', () => {
       'placeholder',
       'Message Kavora…',
     );
-    // The audit mounted the starter chips on the welcome screen (P2.2).
-    expect(screen.getByRole('region', { name: 'Starter prompts' })).toBeInTheDocument();
+    const composer = screen.getByRole('textbox', { name: 'Message Kavora' });
+    const starters = screen.getByRole('region', { name: 'Starter prompts' });
+    expect(composer.compareDocumentPosition(starters) & Node.DOCUMENT_POSITION_FOLLOWING).toBe(
+      Node.DOCUMENT_POSITION_FOLLOWING,
+    );
+    expect(screen.getByRole('button', { name: 'Compare sources' })).toBeInTheDocument();
     expect(screen.queryByText(/Responses stream from Kavora/)).not.toBeInTheDocument();
     expect(screen.queryByText(/tokens$/)).not.toBeInTheDocument();
   });

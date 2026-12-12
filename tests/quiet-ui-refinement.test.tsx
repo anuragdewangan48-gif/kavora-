@@ -60,8 +60,8 @@ describe('quiet workspace refinement', () => {
 
   it('renders the complete greeting immediately with one accessible sentence', () => {
     const { container } = render(createElement(WelcomeGreeting, { animate: true }));
-    const heading = screen.getByRole('heading', { name: 'How are you today?' });
-    expect(heading).toHaveTextContent('How are you today?');
+    const heading = screen.getByRole('heading', { name: 'What are you working on?' });
+    expect(heading).toHaveTextContent('What are you working on?');
     expect(heading).toHaveAttribute('data-complete', 'true');
     expect(container.querySelector('.kv-typewriter-cursor')).toBeNull();
     expect(container.querySelectorAll('.kv-greeting-letter')).toHaveLength(0);

@@ -27,7 +27,7 @@ const ShortcutsDialog = lazy(() =>
 );
 
 const EMPTY_MESSAGES: Message[] = [];
-// WelcomeGreeting renders the accessible product copy: How are you today?
+// WelcomeGreeting renders the accessible product copy: What are you working on?
 
 export function WorkspaceShell() {
   return (
@@ -442,21 +442,16 @@ function WorkspaceShellContent() {
                 onSteerResearch={steerResearch}
               />
             ) : (
-              /* Empty state: the greeting takes the whole flexible area above
-                 the dock and is centered in it on both axes, so it stays
-                 optically centered whatever the keyboard or viewport does. */
               <div className="welcome-inner kv-welcome-inner flex w-full flex-1 flex-col items-center justify-center">
                 <WelcomeGreeting animate={!hasEverSent} />
-                <p className="kv-welcome-subtitle">Ask anything, or choose a starting point.</p>
-                <StarterPrompts onSelect={handleStarterSelect} />
+                <p className="kv-welcome-subtitle">Draft, plan, or research with sources.</p>
               </div>
             )}
-            {/* Docked composer: `mt-auto` + `shrink-0` pin it to the bottom of
-                the flex column and keep the thread length from ever pushing it
-                off-screen or squeezing it. */}
+            {/* Keep the dock mounted in the same position when a conversation starts. */}
             <div className="dock-anchor kv-dock mt-auto w-full shrink-0 bg-[var(--bg)]">
               {composer}
             </div>
+            {messages.length === 0 && <StarterPrompts onSelect={handleStarterSelect} />}
           </div>
         </main>
       </div>

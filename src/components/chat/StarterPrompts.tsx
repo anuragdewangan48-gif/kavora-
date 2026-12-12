@@ -39,7 +39,7 @@ function defineStarter(starter: Omit<StarterPrompt, 'prompt'>): StarterPrompt {
 
 export const STARTER_PROMPTS: StarterPrompt[] = [
   defineStarter({
-    title: 'Explain something',
+    title: 'Understand a topic',
     description: 'Turn any confusing topic into one clear mental model.',
     summary: 'Clear mental models',
     icon: Lightbulb,
@@ -63,7 +63,7 @@ export const STARTER_PROMPTS: StarterPrompt[] = [
     ],
   }),
   defineStarter({
-    title: 'Write something',
+    title: 'Draft a message',
     description: 'Draft an email, message, or post that sounds like me.',
     summary: 'Emails and drafts',
     icon: PenLine,
@@ -87,7 +87,7 @@ export const STARTER_PROMPTS: StarterPrompt[] = [
     ],
   }),
   defineStarter({
-    title: 'Plan something',
+    title: 'Plan next steps',
     description: 'Turn a goal into concrete steps with real dates.',
     summary: 'Steps and trade-offs',
     icon: CalendarRange,
@@ -111,7 +111,7 @@ export const STARTER_PROMPTS: StarterPrompt[] = [
     ],
   }),
   defineStarter({
-    title: 'Research something',
+    title: 'Compare sources',
     description: 'Compare sources and tell me what is actually true.',
     summary: 'Evidence across sources',
     icon: Microscope,
