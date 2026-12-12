@@ -17,6 +17,7 @@ type ThreadLink = {
  */
 type Links = {
   threads: Record<string, ThreadLink>;
+  cleanup: string[];
 };
 type RemoteThread = Thread & { version: number };
 type RemoteMessage = Message & { artifactId?: string | null; sequence: number };
@@ -84,9 +85,12 @@ const messageInput = (m: Message) => ({
 function readLinks(): Links {
   try {
     const parsed = JSON.parse(localStorage.getItem(KEY) ?? '{}') as Partial<Links>;
-    return { threads: parsed.threads ?? {} };
+    const cleanup = Array.isArray(parsed.cleanup)
+      ? parsed.cleanup.filter((id) => typeof id === 'string')
+      : [];
+    return { threads: parsed.threads ?? {}, cleanup };
   } catch {
-    return { threads: {} };
+    return { threads: {}, cleanup: [] };
   }
 }
 
@@ -117,7 +121,11 @@ export function createWorkspaceApiSync() {
     // Fetch the thread list before changing state: a 503 must leave the local
     // cache untouched.
     const threads = await pages<RemoteThread>('/api/threads');
-    const details = await Promise.all(threads.map((thread) => request<Detail>(urlFor(thread.id))));
+    const details = await Promise.all(
+      threads
+        .filter((thread) => !links.cleanup.includes(thread.id))
+        .map((thread) => request<Detail>(urlFor(thread.id))),
+    );
     const current = readCurrent();
     const local = new Map(current.threads.map((t) => [t.id, t]));
     const conversations = { ...current.conversations };
@@ -126,7 +134,7 @@ export function createWorkspaceApiSync() {
     );
     let changed = false;
     for (const detail of details) {
-      if (detail.messages.length === 0) continue;
+      if (detail.messages.length === 0 || links.cleanup.includes(detail.thread.id)) continue;
       const remote = detail.thread;
       const id = remoteIds.get(remote.id) ?? remote.id;
       const previous = local.get(id);
@@ -151,16 +159,24 @@ export function createWorkspaceApiSync() {
         }
         continue;
       }
+      const localById = new Map(localMessages.map((m) => [m.id, m]));
+      const previousByRemoteId = new Map(
+        link?.messageIds?.map((remoteId, index) => [remoteId, localMessages[index]]),
+      );
       const restored: Message[] = detail.messages.map((m) => {
-        const localId = link?.messageIds?.[m.sequence - 1] ?? m.id;
+        const existing = previousByRemoteId.get(m.id) ?? localById.get(m.id);
+        // The server stores only the sync payload. Keep browser-only metadata
+        // only when this is still the same turn with the same synced content.
+        const unchanged = existing && fingerprint(existing) === fingerprint(m);
         return {
-          id: localId,
+          ...(unchanged ? existing : {}),
+          id: existing?.id ?? m.id,
           role: m.role,
           content: m.content,
           thoughts: m.thoughts,
           status: m.status,
-          ...(m.thought ? { thought: m.thought } : {}),
-          ...(m.thoughtMs === undefined ? {} : { thoughtMs: m.thoughtMs }),
+          thought: m.thought,
+          thoughtMs: m.thoughtMs,
         };
       });
       const next: Thread = {
@@ -203,10 +219,23 @@ export function createWorkspaceApiSync() {
     };
   }
 
+  async function cleanupRemote(remoteId: string, keepalive: boolean): Promise<void> {
+    try {
+      await request(urlFor(remoteId), { method: 'DELETE' }, keepalive);
+    } catch (error) {
+      if ((error as { status?: number }).status !== 404) return;
+    }
+    links.cleanup = links.cleanup.filter((id) => id !== remoteId);
+    save();
+  }
+
   async function sync(
     snapshot: WorkspaceSnapshot,
     { keepalive = true }: { keepalive?: boolean } = {},
   ): Promise<void> {
+    // Rows from an interrupted replacement or a failed delete stay hidden and
+    // are retried on the next sync, including after a page reload.
+    for (const remoteId of [...links.cleanup]) await cleanupRemote(remoteId, keepalive);
     const present = new Set(snapshot.threads.map((t) => t.id));
     for (const [id, link] of Object.entries(links.threads)) {
       if (present.has(id)) continue;
@@ -230,7 +259,7 @@ export function createWorkspaceApiSync() {
       let link = links.threads[thread.id];
       const inputs = messages.map(messageInput);
       const fingerprints = messages.map(fingerprint);
-      if (!link) {
+      const createLink = async (): Promise<ThreadLink> => {
         const created = await write<{ thread: RemoteThread; messages: RemoteMessage[] }>(
           '/api/threads',
           'POST',
@@ -242,59 +271,51 @@ export function createWorkspaceApiSync() {
           },
           keepalive,
         );
-        link = {
+        return {
           remoteId: created.thread.id,
           version: created.thread.version,
           metadata: metadata(thread),
           messages: fingerprints.slice(0, 50),
           messageIds: created.messages.map((m) => m.id),
         };
+      };
+      const append = async (target: ThreadLink, onProgress: () => void): Promise<void> => {
+        for (let offset = target.messages.length; offset < inputs.length; offset += 50) {
+          const appended = await write<{ thread: RemoteThread; messages: RemoteMessage[] }>(
+            urlFor(target.remoteId),
+            'PATCH',
+            { expectedVersion: target.version, messages: inputs.slice(offset, offset + 50) },
+            keepalive,
+          );
+          target.version = appended.thread.version;
+          target.messages = fingerprints.slice(0, offset + 50);
+          target.messageIds = [...(target.messageIds ?? []), ...appended.messages.map((m) => m.id)];
+          onProgress();
+        }
+      };
+      if (!link) {
+        link = await createLink();
         links.threads[thread.id] = link;
         save();
       }
-      // PATCH cannot edit/remove messages. If an earlier turn changed, copy the
-      // complete local conversation to a new server thread BEFORE deleting the
-      // old row; retain the stable local ID in the cache.
+      // PATCH cannot edit/remove messages. Keep the old link authoritative
+      // until the replacement has every batch. Until promotion the replacement
+      // is a cleanup candidate, so a reload cannot hydrate a partial duplicate.
       const diverged = link.messages.some((value, i) => value !== fingerprints[i]);
       if (diverged) {
-        const replacement = await write<{ thread: RemoteThread; messages: RemoteMessage[] }>(
-          '/api/threads',
-          'POST',
-          {
-            title: thread.title,
-            group: thread.group,
-            modelId: thread.modelId,
-            messages: inputs.slice(0, 50),
-          },
-          keepalive,
-        );
         const oldId = link.remoteId;
-        link = {
-          remoteId: replacement.thread.id,
-          version: replacement.thread.version,
-          metadata: metadata(thread),
-          messages: fingerprints.slice(0, 50),
-          messageIds: replacement.messages.map((m) => m.id),
-        };
+        const replacement = await createLink();
+        links.cleanup.push(replacement.remoteId);
+        save();
+        await append(replacement, () => {});
+        link = replacement;
         links.threads[thread.id] = link;
+        links.cleanup = links.cleanup.filter((id) => id !== replacement.remoteId);
+        links.cleanup.push(oldId);
         save();
-        try {
-          await request(urlFor(oldId), { method: 'DELETE' }, keepalive);
-        } catch {
-          /* replacement is durable */
-        }
-      }
-      for (let offset = link.messages.length; offset < inputs.length; offset += 50) {
-        const appended = await write<{ thread: RemoteThread; messages: RemoteMessage[] }>(
-          urlFor(link.remoteId),
-          'PATCH',
-          { expectedVersion: link.version, messages: inputs.slice(offset, offset + 50) },
-          keepalive,
-        );
-        link.version = appended.thread.version;
-        link.messages = fingerprints.slice(0, offset + 50);
-        link.messageIds = [...(link.messageIds ?? []), ...appended.messages.map((m) => m.id)];
-        save();
+        await cleanupRemote(oldId, keepalive);
+      } else {
+        await append(link, save);
       }
       if (link.metadata !== metadata(thread)) {
         const updated = await write<{ thread: RemoteThread }>(

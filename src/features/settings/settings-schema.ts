@@ -76,6 +76,11 @@ export const settingsPatchSchema = z.strictObject({
 
 export type SettingsPatch = z.infer<typeof settingsPatchSchema>;
 
+/** Settings reads and exports must agree on the legacy column precedence. */
+export function storedSettingsData(row: { data?: unknown; settings?: unknown }): unknown {
+  return row.settings ?? row.data ?? {};
+}
+
 /** Deep-merge a partial patch over a full settings object. */
 export function mergeSettings(base: KavoraSettings, patch: SettingsPatch): KavoraSettings {
   return {

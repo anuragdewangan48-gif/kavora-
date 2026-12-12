@@ -5,6 +5,7 @@ import {
   mergeSettings,
   parseStoredSettings,
   settingsPatchSchema,
+  storedSettingsData,
 } from '@/features/settings/settings-schema';
 import {
   createRateLimiter,
@@ -126,9 +127,7 @@ async function readStoredRow(
     const row = Array.isArray(rows) ? rows[0] : undefined;
     if (!row) return null;
     return {
-      // `settings` is the owner-keyed legacy column in existing deployments;
-      // prefer it when present and keep it synchronized with `data` on writes.
-      data: row.settings ?? row.data ?? {},
+      data: storedSettingsData(row),
       version: typeof row.version === 'number' ? row.version : 1,
       updatedAt: typeof row.updated_at === 'string' ? row.updated_at : null,
     };

@@ -327,7 +327,6 @@ export function parseWorkspace(raw: string): WorkspaceSnapshot | null {
     if (
       value.version !== 1 ||
       !Array.isArray(value.threads) ||
-      value.threads.length > 100 ||
       !value.conversations ||
       typeof value.conversations !== 'object'
     )
@@ -353,8 +352,9 @@ export function parseWorkspace(raw: string): WorkspaceSnapshot | null {
     const conversations: Record<string, Message[]> = {};
     for (const thread of value.threads) {
       const messages = value.conversations[thread.id] ?? [];
-      if (!Array.isArray(messages) || messages.length > 500 || !messages.every(isMessage))
-        return null;
+      // Browser storage already bounds the snapshot by bytes. Do not reject
+      // a valid history because it crosses an arbitrary message count.
+      if (!Array.isArray(messages) || !messages.every(isMessage)) return null;
       conversations[thread.id] = messages.map((m) => {
         const restored: Message = {
           ...m,

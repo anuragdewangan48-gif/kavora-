@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { RepositoryError } from '@/server/db/repository';
 import { withRequestOwner } from '@/server/db/request-owner';
-import { getAuthedUser } from '@/server/supabase/user';
+import { resolveRequestAuth } from '@/server/supabase/user';
 import { isSupabaseConfigured, supabaseRpc } from '@/server/supabase/client';
 
 export const runtime = 'nodejs';
@@ -53,8 +53,21 @@ async function handleDelete(request: Request, scope: Scope): Promise<Response> {
   return withRequestOwner(request, async (ownerId) => {
     // Settings are keyed by Supabase Auth user, which is distinct from the
     // signed anonymous workspace cookie. Never infer one identity from the other.
-    const authUser = scope === 'all' ? await getAuthedUser(request) : null;
-    const counts = await deleteOwnerData(ownerId, scope, authUser?.id ?? null, request.signal);
+    let settingsUserId: string | null = null;
+    if (scope === 'all') {
+      const auth = await resolveRequestAuth(request);
+      if (auth.status === 'invalid') {
+        return Response.json(
+          { error: { code: 'AUTH_REQUIRED', message: 'Sign in again to delete all data.' } },
+          { status: 401, headers: { 'Cache-Control': 'no-store' } },
+        );
+      }
+      if (auth.status === 'unavailable') {
+        throw new RepositoryError(503, 'AUTH_UNAVAILABLE', 'Could not verify account identity.');
+      }
+      if (auth.status === 'authenticated') settingsUserId = auth.user.id;
+    }
+    const counts = await deleteOwnerData(ownerId, scope, settingsUserId, request.signal);
     return Response.json({ ok: true, scope, deleted: counts, deletedAt: new Date().toISOString() });
   }, { operation: 'write' });
 }

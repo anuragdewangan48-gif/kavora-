@@ -181,6 +181,45 @@ describe('atomic owner-data deletion route', () => {
     });
   });
 
+  it.each([
+    [401, 401, 'AUTH_REQUIRED'],
+    [503, 503, 'AUTH_UNAVAILABLE'],
+  ])('does not delete any data when Auth returns %s', async (upstream, status, code) => {
+    const fetchMock = vi.fn(async () => new Response('private upstream detail', { status: upstream }));
+    vi.stubGlobal('fetch', fetchMock);
+    const response = await deleteOwnerDataByQuery(
+      new Request('https://atomic.test/api/user/delete-data', {
+        method: 'DELETE',
+        headers: { authorization: 'Bearer synthetic-token', 'x-real-ip': '203.0.113.133' },
+      }),
+    );
+    expect(response.status).toBe(status);
+    await expect(response.json()).resolves.toMatchObject({ error: { code } });
+    expect(fetchMock).toHaveBeenCalledExactlyOnceWith(`${SUPABASE_URL}/auth/v1/user`, expect.anything());
+  });
+
+  it('passes a verified settings user to the full-wipe RPC', async () => {
+    const userId = '11111111-1111-4111-8111-111111111111';
+    const fetchMock = vi.fn(async (url: string) =>
+      url.endsWith('/auth/v1/user')
+        ? Response.json({ id: userId })
+        : Response.json({ threads: 1, messages: 1, memoryDocuments: 0, settings: true }),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+    const response = await deleteOwnerDataByQuery(
+      new Request('https://atomic.test/api/user/delete-data', {
+        method: 'DELETE',
+        headers: { authorization: 'Bearer synthetic-token', 'x-real-ip': '203.0.113.134' },
+      }),
+    );
+    expect(response.status).toBe(200);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(fetchMock).toHaveBeenLastCalledWith(
+      `${SUPABASE_URL}/rest/v1/rpc/kavora_delete_owner_data`,
+      expect.objectContaining({ body: expect.stringContaining(userId) }),
+    );
+  });
+
   it('returns a sanitized 503 when the atomic deletion RPC fails', async () => {
     vi.stubGlobal(
       'fetch',

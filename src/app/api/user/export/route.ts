@@ -2,7 +2,11 @@ import { resolveSecureSupabaseUrl } from '@/server/supabase/url-policy';
 import { NO_STORE_HEADERS, getDatabaseForRequest, parseThreadQuery } from '@/server/db/repository';
 import { withRequestOwner } from '@/server/db/request-owner';
 import { getAuthedUser } from '@/server/supabase/user';
-import { DEFAULT_SETTINGS, parseStoredSettings } from '@/features/settings/settings-schema';
+import {
+  DEFAULT_SETTINGS,
+  parseStoredSettings,
+  storedSettingsData,
+} from '@/features/settings/settings-schema';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -65,6 +69,7 @@ function exportStamp(exportedAt: string): string {
 
 interface StoredSettingsRow {
   data?: unknown;
+  settings?: unknown;
   version?: unknown;
   updated_at?: unknown;
 }
@@ -85,7 +90,7 @@ async function readAccountSettings(
   }
   try {
     const response = await fetch(
-      `${config.url}/rest/v1/user_settings?user_id=eq.${encodeURIComponent(userId)}&select=data,version,updated_at`,
+      `${config.url}/rest/v1/user_settings?user_id=eq.${encodeURIComponent(userId)}&select=data,settings,version,updated_at`,
       {
         headers: { apikey: config.key, Authorization: `Bearer ${token}` },
         signal: AbortSignal.any([signal, AbortSignal.timeout(10_000)]),
@@ -97,7 +102,7 @@ async function readAccountSettings(
     const rows = (await response.json()) as StoredSettingsRow[];
     const row = Array.isArray(rows) ? rows[0] : undefined;
     if (!row) return { settings: defaults, source: 'defaults', warning: null };
-    return { settings: parseStoredSettings(row.data ?? {}), source: 'server', warning: null };
+    return { settings: parseStoredSettings(storedSettingsData(row)), source: 'server', warning: null };
   } catch {
     return {
       settings: defaults,

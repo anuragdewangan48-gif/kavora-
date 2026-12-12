@@ -94,6 +94,26 @@ describe.each([
 
 describe('valid HTTPS transport positive controls', () => {
   beforeEach(() => vi.stubEnv('NEXT_PUBLIC_SUPABASE_URL', 'https://project.supabase.co'));
+  it.each([
+    [{ appearance: { theme: 'dark' } }, 'dark'],
+    [null, 'system'],
+  ])('uses the same settings-column precedence in exports and settings reads', async (legacy, theme) => {
+    const fetchMock = vi.fn(async (url: string) => {
+      if (!url.includes('/user_settings?')) return Response.json([]);
+      const select = new URL(url).searchParams.get('select')?.split(',');
+      return Response.json([{
+        data: { appearance: { theme: 'system' } },
+        ...(select?.includes('settings') ? { settings: legacy } : {}),
+      }]);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    const response = await archive(request('/api/user/export'));
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toMatchObject({
+      settings: { source: 'server', account: { appearance: { theme } } },
+    });
+  });
+
   it('exports account/memory through the intended owner filters and header-only credentials', async () => {
     const network = vi.fn(async () => Response.json([]));
     vi.stubGlobal('fetch', network);
