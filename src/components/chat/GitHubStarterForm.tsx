@@ -1,6 +1,7 @@
 import Link from 'next/link';
 import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
 import { Button, Input } from '@/components/ui';
+import { githubImprovementPrompt, isGitHubRepository } from '@/features/plugins/github-starter';
 import { loadPluginConnections, PluginApiError } from '@/features/plugins/ui/api';
 
 type GitHubStatus =
@@ -38,26 +39,12 @@ async function checkGitHub(signal: AbortSignal): Promise<GitHubStatus> {
   }
 }
 
-function hasRepository(value: string): boolean {
-  const match = /^[a-z0-9_-]{1,100}\/([a-z0-9_.-]{1,100})$/i.exec(value);
-  return !!match && match[1] !== '.' && match[1] !== '..';
-}
-
-function improvementPrompt(repository: string): string {
-  return (
-    `Suggest improvements for the GitHub repository ${repository}. ` +
-    'Use only read-only GitHub tools for this exact repository. Review the repository metadata and relevant existing GitHub issues. ' +
-    'Prioritize up to three actionable recommendations about documentation, tests, or maintainability and cite what supports each. ' +
-    'If access or evidence is limited, say what you could not verify rather than guessing or reviewing a different repository.'
-  );
-}
-
 export function GitHubStarterForm({
   disabled,
   onSend,
 }: {
   disabled: boolean;
-  onSend: (prompt: string) => boolean;
+  onSend: (prompt: string, repository: string) => boolean;
 }) {
   const [status, setStatus] = useState<GitHubStatus>('loading');
   const [attempt, setAttempt] = useState(0);
@@ -67,7 +54,7 @@ export function GitHubStarterForm({
   const request = useRef<AbortController | null>(null);
   const fieldId = useId();
   const repository = value.trim();
-  const valid = hasRepository(repository);
+  const valid = isGitHubRepository(repository);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -94,7 +81,7 @@ export function GitHubStarterForm({
     request.current = null;
     setSubmitting(false);
     setStatus(next);
-    if (next === 'connected' && !onSend(improvementPrompt(repository))) {
+    if (next === 'connected' && !onSend(githubImprovementPrompt(repository), repository)) {
       setSendFailed(true);
     }
   }
@@ -117,7 +104,8 @@ export function GitHubStarterForm({
           onChange={(event) => setValue(event.target.value)}
         />
         <p id={`${fieldId}-hint`} className="kv-github-starter-hint">
-          Enter owner/repo to choose the exact repository. Nothing on GitHub will change.
+          Enter owner/repo. Kavora can read files, directories and issues. Nothing on GitHub will
+          change.
         </p>
         <Button
           type="submit"

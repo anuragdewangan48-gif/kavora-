@@ -1,4 +1,7 @@
 import { randomUUID } from 'node:crypto';
+import type { GitHubRepository } from '@/features/plugins/github-starter';
+import { githubAccessFailure, githubReviewError, scopeGitHubTools } from './github-review';
+import type { PluginToolActivity } from '@/lib/ai/engine';
 import { isServerProvidersEnabled } from '@/lib/ai/rate-limit';
 import {
   hasBearerAuthorization,
@@ -102,22 +105,7 @@ export function firstPartyAdapterReader(): (input: {
  * `start` is only sent for a call that will really run; `end` always follows it
  * exactly once.
  */
-export type ChatPluginToolActivity =
-  | {
-      phase: 'start';
-      /** Model-visible function name, or `provider.tool` for context gathering. */
-      name: string;
-      provider: string;
-      /** Fixed human label, e.g. `GitHub · list issues`. */
-      label: string;
-    }
-  | {
-      phase: 'end';
-      name: string;
-      provider: string;
-      label: string;
-      state: 'succeeded' | 'failed' | 'skipped';
-    };
+export type ChatPluginToolActivity = PluginToolActivity;
 
 let runtime: ReturnType<typeof createPluginRuntime> | undefined;
 
@@ -180,6 +168,8 @@ export interface ChatPluginContext {
   promptBlock: string | null;
   /** Tools to send to the model. Empty on a plugin-irrelevant turn. */
   tools: ChatPluginTool[];
+  /** Fixed user-facing failure for mandatory repository reviews, never upstream text. */
+  githubError?: string;
 }
 
 export interface ChatPluginToolCall {
@@ -219,7 +209,10 @@ export async function runChatPluginContext(
   request: Request,
   userMessage: string,
   signal?: AbortSignal,
-  options: { onToolActivity?: (activity: ChatPluginToolActivity) => void } = {},
+  options: {
+    onToolActivity?: (activity: ChatPluginToolActivity) => void;
+    repository?: GitHubRepository;
+  } = {},
 ): Promise<ChatPluginContext | null> {
   if (!isServerProvidersEnabled() || !hasBearerAuthorization(request)) {
     console.info('[plugins] chat context skipped', {
@@ -229,6 +222,7 @@ export async function runChatPluginContext(
     return null;
   }
   let authenticated = false;
+  const { repository } = options;
   /**
    * The last step announced to the UI but not yet settled, keyed by step. The
    * sink only emits on a real transition; if the runtime throws between a start
@@ -238,7 +232,14 @@ export async function runChatPluginContext(
   const openSteps = new Map<string, { name: string; provider: string; label: string }>();
   const settleOpenSteps = (state: 'failed' | 'skipped') => {
     for (const step of openSteps.values()) {
-      options.onToolActivity?.({ phase: 'end', ...step, state });
+      options.onToolActivity?.({
+        phase: 'end',
+        ...step,
+        state,
+        ...(state === 'failed' && step.provider === 'github'
+          ? { reason: githubAccessFailure() }
+          : {}),
+      });
     }
     openSteps.clear();
   };
@@ -248,6 +249,7 @@ export async function runChatPluginContext(
     const { result, discovery } = await getRuntime().orchestrate({
       owner: { ownerId: user.id, requestId: randomUUID() },
       userMessage: userMessage.slice(0, 8_000),
+      ...(repository ? { pinnedProviders: ['github'] as const, githubReview: repository } : {}),
       signal,
       onEvent: (event) => {
         if (event.type !== 'step') return;
@@ -270,6 +272,9 @@ export async function runChatPluginContext(
             provider: event.providerId,
             label,
             state: event.phase,
+            ...(event.phase === 'failed' && event.providerId === 'github'
+              ? { reason: githubAccessFailure(event.error?.code, event.error?.details) }
+              : {}),
           });
         }
       },
@@ -287,7 +292,18 @@ export async function runChatPluginContext(
     const intent = analyzeIntent(userMessage.slice(0, 8_000));
     // An ordinary chat turn must stay inert: no tools array, no behaviour change.
     const relevant = intent.capabilities.length > 0 || intent.providerHints.length > 0;
-    const tools = toModelTools(views, { isPluginRelevant: relevant });
+    const tools = toModelTools(scopeGitHubTools(views, repository), {
+      isPluginRelevant: Boolean(repository) || relevant,
+    });
+    // Constrain the model's schema as well as checking its arguments at
+    // execution. These properties are fresh copies, not the cached registry.
+    if (repository) {
+      for (const { parameters } of tools) {
+        parameters.properties.owner = { type: 'string', enum: [repository.owner] };
+        parameters.properties.repo = { type: 'string', enum: [repository.repo] };
+      }
+    }
+    const githubError = repository && githubReviewError(result, tools.length);
     const discoveredToolCount = views.reduce((total, view) => total + view.tools.length, 0);
     // Credential-free trace: counts and fixed codes only.
     console.info('[plugins] chat context', {
@@ -305,6 +321,7 @@ export async function runChatPluginContext(
       discoveredToolCount,
       promptBlock: result.promptBlock ?? null,
       tools,
+      ...(githubError ? { githubError } : {}),
     };
   } catch (error) {
     // Nothing is running any more: settle whatever was still announced before
@@ -333,7 +350,10 @@ export async function runChatPluginToolCall(
   request: Request,
   call: ChatPluginToolCall,
   signal?: AbortSignal,
-  options: { onProgress?: (activity: ChatPluginToolActivity) => void } = {},
+  options: {
+    onProgress?: (activity: ChatPluginToolActivity) => void;
+    repository?: GitHubRepository;
+  } = {},
 ): Promise<ChatPluginToolResult> {
   if (!isServerProvidersEnabled() || !hasBearerAuthorization(request)) {
     return failure('UNAUTHENTICATED', 'Connected plugin tools are unavailable for this turn.');
@@ -362,9 +382,23 @@ export async function runChatPluginToolCall(
 
     const pluginRuntime = getRuntime();
     const discovery = await pluginRuntime.discover({ ownerId: user.id, signal });
-    const tool = toModelTools(discovery.views).find((candidate) => candidate.name === name);
+    const { repository } = options;
+    const views = scopeGitHubTools(discovery.views, repository);
+    const tool = toModelTools(views).find((candidate) => candidate.name === name);
     if (!tool) {
       return failure('UNKNOWN_TOOL', 'That connected plugin tool is not available for this account.');
+    }
+
+    // Model-supplied arguments cannot redirect the review to a different repository.
+    const parameters = args as Record<string, unknown>;
+    if (
+      repository &&
+      (parameters.owner !== repository.owner || parameters.repo !== repository.repo)
+    ) {
+      return failure(
+        'INVALID_TOOL_ARGUMENTS',
+        'The requested repository does not match this review.',
+      );
     }
 
     // Only now, with the owner re-verified and the tool resolved from fresh
@@ -383,7 +417,7 @@ export async function runChatPluginToolCall(
         providerId: tool.providerId,
         connectionId: tool.connectionId,
         toolName: tool.toolName,
-        args: args as Record<string, unknown>,
+        args: parameters,
       },
       signal,
     });
@@ -397,11 +431,14 @@ export async function runChatPluginToolCall(
       ...(codes.length > 0 ? { codes } : {}),
     });
 
-    const settle = (state: 'succeeded' | 'failed' | 'skipped') =>
+    const settle = (state: 'succeeded' | 'failed' | 'skipped', code?: string) =>
       options.onProgress?.({
         phase: 'end',
         ...announced!,
         state,
+        ...(state === 'failed' && tool.providerId === 'github'
+          ? { reason: githubAccessFailure(code, result.errors[0]?.details) }
+          : {}),
       });
 
     if (result.state === 'awaiting-approval' || result.pendingApprovals.length > 0) {
@@ -413,8 +450,8 @@ export async function runChatPluginToolCall(
       return failure('CANCELLED', 'The connected plugin tool call was cancelled.');
     }
     if (result.state === 'failed' || result.state === 'partially-completed') {
-      settle('failed');
-      const code = codes[0] ?? 'TOOL_EXECUTION_FAILED';
+      const code = codes[0] ?? result.plan?.rejected[0]?.code ?? 'TOOL_EXECUTION_FAILED';
+      settle('failed', code);
       return failure(code, `The connected plugin tool could not complete this request (${code}).`);
     }
     settle('succeeded');
@@ -425,7 +462,13 @@ export async function runChatPluginToolCall(
   } catch (error) {
     const code = safeFailureCode(error);
     console.warn('[plugins] chat tool call unavailable', { authenticated, code });
-    if (announced) options.onProgress?.({ phase: 'end', ...announced, state: 'failed' });
+    if (announced)
+      options.onProgress?.({
+        phase: 'end',
+        ...announced,
+        state: 'failed',
+        ...(announced.provider === 'github' ? { reason: githubAccessFailure(code) } : {}),
+      });
     return failure(code, 'Connected plugin tools are unavailable for this turn.');
   }
 }

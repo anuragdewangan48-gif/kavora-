@@ -448,6 +448,14 @@ export function parseBuiltInLiveModel(entry: unknown): BuiltInLiveModel | null {
   };
 }
 
+type BuiltInModelRequirements = {
+  requireReasoning?: boolean;
+  preferReasoning?: boolean;
+  requireVision?: boolean;
+  /** Only select a model which advertises function calling. */
+  requireTools?: boolean;
+};
+
 /**
  * Pick the built-in chat model from a raw `GET /v1/models` payload. Free,
  * healthy, official models win and catalogue order breaks ties. When
@@ -461,7 +469,7 @@ export function parseBuiltInLiveModel(entry: unknown): BuiltInLiveModel | null {
  */
 export function selectBuiltInLiveModel(
   payload: unknown,
-  options: { requireReasoning?: boolean; preferReasoning?: boolean; requireVision?: boolean } = {},
+  options: BuiltInModelRequirements = {},
 ): BuiltInLiveModel | null {
   if (typeof payload !== 'object' || payload === null) return null;
   const data = (payload as { data?: unknown }).data;
@@ -481,7 +489,8 @@ export function selectBuiltInLiveModel(
           // never healthy.
           model.healthVerified),
     )
-    .filter((model) => !options.requireVision || model.supportsVision);
+    .filter((model) => !options.requireVision || model.supportsVision)
+    .filter((model) => !options.requireTools || model.supportsTools);
   if (usable.length === 0) return null;
   return [...usable].sort((a, b) => {
     if (options.requireVision && a.supportsVision !== b.supportsVision) {
@@ -509,7 +518,8 @@ type DiscoveryCache = {
 
 // Capability requirements are part of the cache key: normal discovery, strict
 // reasoning discovery, failures, and concurrent work never share results.
-let discoveryCache = new Map<'normal' | 'preferred' | 'reasoning' | 'vision' | 'reasoning-vision', DiscoveryCache>();
+type DiscoveryMode = 'normal' | 'preferred' | 'reasoning' | 'vision' | 'reasoning-vision';
+let discoveryCache = new Map<DiscoveryMode | `tools-${DiscoveryMode}`, DiscoveryCache>();
 
 /** Drop the cached catalogue selection (test hook and redeploy hygiene). */
 export function resetBuiltInLiveModelCache(): void {
@@ -524,7 +534,7 @@ export function peekBuiltInLiveModelId(): string | null {
 
 async function fetchBuiltInLiveModelCatalogue(
   fetchImpl: typeof fetch,
-  options: { requireReasoning?: boolean; preferReasoning?: boolean; requireVision?: boolean } = {},
+  options: BuiltInModelRequirements = {},
 ): Promise<BuiltInLiveModel> {
   if (typeof fetchImpl !== 'function') throw new Error(BUILT_IN_LIVE_MODELS_UNAVAILABLE_MESSAGE);
   let response: Response;
@@ -545,11 +555,7 @@ async function fetchBuiltInLiveModelCatalogue(
       throw new Error(BUILT_IN_LIVE_MODELS_UNAVAILABLE_MESSAGE);
     }
     const payload: unknown = await response.json();
-    const model = selectBuiltInLiveModel(payload, {
-      requireReasoning: options.requireReasoning,
-      preferReasoning: options.preferReasoning,
-      requireVision: options.requireVision,
-    });
+    const model = selectBuiltInLiveModel(payload, options);
     if (!model && options.requireReasoning) throw new ReasoningUnavailableError();
     if (!model) throw new Error(BUILT_IN_LIVE_MODEL_UNAVAILABLE_MESSAGE);
     return model;
@@ -576,20 +582,12 @@ async function fetchBuiltInLiveModelCatalogue(
  * retried afterwards. Errors are safe and secret-free.
  */
 export async function resolveBuiltInLiveModelEntry(
-  options: {
-    fetchImpl?: typeof fetch;
-    now?: () => number;
-    requireReasoning?: boolean;
-    /** Require a model whose catalogue metadata advertises image input. */
-    requireVision?: boolean;
-    /** @deprecated Prefer requireReasoning; retained for ordinary model ordering. */
-    preferReasoning?: boolean;
-  } = {},
+  options: BuiltInModelRequirements & { fetchImpl?: typeof fetch; now?: () => number } = {},
 ): Promise<BuiltInLiveModel> {
   const now = options.now ?? Date.now;
   const requireReasoning = options.requireReasoning === true;
   const requireVision = options.requireVision === true;
-  const key = requireVision
+  const mode = requireVision
     ? requireReasoning
       ? 'reasoning-vision'
       : 'vision'
@@ -598,6 +596,7 @@ export async function resolveBuiltInLiveModelEntry(
       : options.preferReasoning
         ? 'preferred'
         : 'normal';
+  const key = options.requireTools ? (`tools-${mode}` as const) : mode;
   const cache = discoveryCache.get(key) ?? {};
   discoveryCache.set(key, cache);
   if (cache.model && cache.model.expiresAt > now()) return cache.model.value;
@@ -609,6 +608,7 @@ export async function resolveBuiltInLiveModelEntry(
       requireReasoning,
       preferReasoning: options.preferReasoning,
       requireVision,
+      requireTools: options.requireTools,
     })
       .then((model) => {
         cache.model = {
@@ -1088,6 +1088,7 @@ export async function* streamBuiltInFreeProvider(
     onFinish?: (reason: 'length' | 'stop' | 'other') => void;
     /** Read-only functions the model may call. Sent only to a tool-capable model. */
     tools?: readonly ProviderToolDefinition[];
+    requireTools?: boolean;
     /** Receives the tool calls a completed response asked for (never partial ones). */
     onToolCall?: (calls: ProviderToolCall[]) => void;
   } = {},
@@ -1102,6 +1103,7 @@ export async function* streamBuiltInFreeProvider(
     requireReasoning,
     preferReasoning: options.reasoningEffort === 'high',
     requireVision: options.requireVision === true,
+    requireTools: options.requireTools,
   });
   const model = discovered.id;
   const reasoningEffort = requireReasoning
@@ -1163,7 +1165,12 @@ export async function* streamBuiltInFreeProvider(
     );
   try {
     let response = await send(true, wantStructuredJson);
-    if (tools && !response.ok && isToolUnsupportedStatus(response.status)) {
+    if (
+      tools &&
+      !options.requireTools &&
+      !response.ok &&
+      isToolUnsupportedStatus(response.status)
+    ) {
       // The upstream rejected the tools field: degrade to the tool-free request.
       await response.body?.cancel().catch(() => undefined);
       response = await send(false, wantStructuredJson);
@@ -1602,6 +1609,8 @@ export interface ProviderStreamOptions {
   noRetry?: boolean;
   /** Read-only functions the model may call this turn. Omitted when empty. */
   tools?: readonly ProviderToolDefinition[];
+  /** Do not silently retry a tool-dependent turn without its functions. */
+  requireTools?: boolean;
   /** Receives the tool calls a completed response asked for (never partial ones). */
   onToolCall?: (calls: ProviderToolCall[]) => void;
 }
@@ -1882,7 +1891,12 @@ export async function* streamProvider(
       !options.noRetry,
       observeResponse,
     );
-    if (tools && !response.ok && isToolUnsupportedStatus(response.status)) {
+    if (
+      tools &&
+      !options.requireTools &&
+      !response.ok &&
+      isToolUnsupportedStatus(response.status)
+    ) {
       // The provider (or a proxy in front of it) rejected the tools field:
       // degrade to the previous tool-free request instead of failing the turn.
       await response.body?.cancel().catch(() => undefined);
@@ -1904,7 +1918,9 @@ export async function* streamProvider(
       response = await fetchUpstreamWithRetry(
         fetchImpl,
         `${providers[provider].base}${path}`,
-        makeRequest(withoutStructuredOutput(tools ? withoutTools(body) : body)),
+        makeRequest(
+          withoutStructuredOutput(tools && !options.requireTools ? withoutTools(body) : body),
+        ),
         !options.noRetry,
         observeResponse,
       );

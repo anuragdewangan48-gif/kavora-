@@ -130,7 +130,7 @@ export function StarterPrompts({
   disabled = false,
 }: {
   onSelect: (starter: StarterPrompt) => void;
-  onGitHubSend: (prompt: string) => boolean;
+  onGitHubSend: (prompt: string, repository: string) => boolean;
   disabled?: boolean;
 }) {
   const [active, setActive] = useState<StarterPrompt | GitHubStarter | null>(null);
@@ -158,8 +158,8 @@ export function StarterPrompts({
     setOpen(false);
   };
 
-  const handleGitHubSend = (prompt: string) => {
-    if (disabled || !onGitHubSend(prompt)) return false;
+  const handleGitHubSend = (prompt: string, repository: string) => {
+    if (disabled || !onGitHubSend(prompt, repository)) return false;
     pickedRef.current = true;
     setOpen(false);
     return true;

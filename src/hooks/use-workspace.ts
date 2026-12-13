@@ -82,6 +82,8 @@ interface StartGenerationArgs {
   base: Message[];
   modelId: string;
   systemInstructions: string;
+  /** Exact owner/repo selected in the read-only GitHub starter. */
+  githubReview?: string;
   /** Answer from live web-search evidence. Search turns always use the server stream. */
   webSearch?: boolean;
   /** Answer from a Multi-Hop Deep Research run. Always uses the deep-research SSE stream. */
@@ -482,11 +484,11 @@ function readToolStart(
   return { name, provider, label: label || provider, state: 'running' };
 }
 
-function readToolResult(event: Extract<ChatStreamEvent, { type: 'tool_result' }>): {
-  name: string;
-  state: MessageToolActivity['state'];
-  durationMs?: number;
-} | null {
+type ToolResult = Pick<MessageToolActivity, 'name' | 'state' | 'durationMs' | 'reason'>;
+
+function readToolResult(
+  event: Extract<ChatStreamEvent, { type: 'tool_result' }>,
+): ToolResult | null {
   const name = typeof event.name === 'string' ? event.name.trim().slice(0, 96) : '';
   if (!name) return null;
   const state: MessageToolActivity['state'] =
@@ -499,34 +501,28 @@ function readToolResult(event: Extract<ChatStreamEvent, { type: 'tool_result' }>
     event.durationMs >= 0
       ? Math.min(event.durationMs, 10 * 60_000)
       : undefined;
-  return { name, state, ...(durationMs === undefined ? {} : { durationMs }) };
+  const reason =
+    state === 'failed' && typeof event.reason === 'string' ? event.reason.trim().slice(0, 200) : '';
+  return {
+    name,
+    state,
+    ...(reason ? { reason } : {}),
+    ...(durationMs === undefined ? {} : { durationMs }),
+  };
 }
 
 /** Apply a result to the running entry, or append one if its start was lost. */
 function settleToolActivity(
   tools: MessageToolActivity[] | undefined,
-  result: { name: string; state: MessageToolActivity['state']; durationMs?: number },
+  result: ToolResult,
 ): MessageToolActivity[] {
   const current = tools ?? [];
   const index = current.findLastIndex((tool) => tool.name === result.name);
   if (index < 0) {
-    return [
-      ...current,
-      {
-        name: result.name,
-        provider: 'plugin',
-        label: 'Connected app',
-        state: result.state,
-        ...(result.durationMs === undefined ? {} : { durationMs: result.durationMs }),
-      },
-    ];
+    return [...current, { provider: 'plugin', label: 'Connected app', ...result }];
   }
   const next = current.slice();
-  next[index] = {
-    ...current[index]!,
-    state: result.state,
-    ...(result.durationMs === undefined ? {} : { durationMs: result.durationMs }),
-  };
+  next[index] = { ...current[index]!, ...result };
   return next;
 }
 
@@ -1668,6 +1664,7 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
             }
           : {
               messages: history,
+              ...(generationArgs.githubReview ? { githubReview: generationArgs.githubReview } : {}),
               modelId,
               responseStyle: preference.chat.responseStyle,
               extendedThinking: extended,
@@ -2289,7 +2286,12 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
 
   const startGeneration = useCallback(
     (args: StartGenerationArgs) => {
-      if (args.webSearch || args.deepResearch || shouldUseSse(transportRef.current))
+      if (
+        args.githubReview ||
+        args.webSearch ||
+        args.deepResearch ||
+        shouldUseSse(transportRef.current)
+      )
         void runSseStream(args);
       else runLocalStream(args.threadId, args.prompt, args.extended, args.base);
     },
@@ -2298,13 +2300,14 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
 
   const send = useCallback(
     (
-      content: string,
+      input: string | { prompt: string; githubReview: string },
       extended: boolean,
       webSearch = false,
       speculativeHit?: SpeculationHit,
       deepResearch = false,
       attachments: ProcessedAttachment[] = [],
     ) => {
+      const content = typeof input === 'string' ? input : input.prompt;
       // One turn at a time. `job.current` covers the SSE path; `streaming` is
       // the superset that also covers the local fallback, so a double Enter can
       // never duplicate a turn or interleave two streams.
@@ -2400,6 +2403,7 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
         systemInstructions: current.settings.systemInstructions,
         webSearch,
         deepResearch,
+        ...(typeof input === 'string' ? {} : { githubReview: input.githubReview }),
         ...(attachments.length ? { attachments } : {}),
         speculativeHit,
       });

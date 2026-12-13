@@ -246,6 +246,9 @@ function sanitizeToolActivity(value: unknown): MessageToolActivity | undefined {
     // A run cannot survive a reload: nothing is executing any more, so a
     // restored "running" entry would spin forever.
     state: state === 'running' ? 'skipped' : state,
+    ...(state === 'failed' && typeof item.reason === 'string' && item.reason.trim()
+      ? { reason: item.reason.trim().slice(0, 200) }
+      : {}),
     ...(durationMs === undefined ? {} : { durationMs }),
   };
 }

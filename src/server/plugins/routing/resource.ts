@@ -36,7 +36,8 @@ export interface ResourceHints {
 }
 
 const GITHUB_URL = /https?:\/\/(?:www\.)?github\.com\/([A-Za-z0-9_.-]{1,100})\/([A-Za-z0-9_.-]{1,100})/;
-const SLUG = /\b([A-Za-z0-9][A-Za-z0-9_.-]{0,99})\/([A-Za-z0-9][A-Za-z0-9_.-]{0,99})\b/;
+// A word boundary would backtrack past a valid trailing hyphen in `owner/repo-.`.
+const SLUG = /\b([A-Za-z0-9][A-Za-z0-9_.-]{0,99})\/([A-Za-z0-9][A-Za-z0-9_.-]{0,99})(?<!\.)(?![\w-])/;
 const ISSUE_NUMBER = /(?:issue|#)\s*#?(\d{1,9})\b/i;
 const PR_NUMBER = /\b(?:pr|pull request|pull|merge request)\s*#?(\d{1,9})\b/i;
 const TABLE = /\b(?:table|relation|from)\s+`?([A-Za-z_][A-Za-z0-9_.]{0,63})`?/i;

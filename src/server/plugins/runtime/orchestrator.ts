@@ -539,6 +539,7 @@ export function createPluginRuntime(options: CreateRuntimeOptions = {}): PluginO
       providers,
       approvals,
       pinnedProviders: input.pinnedProviders,
+      githubReview: input.githubReview,
       limits: runLimits,
       now,
     });

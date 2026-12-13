@@ -44,6 +44,8 @@ export type MessageToolActivity = {
   /** Fixed human label, e.g. `GitHub · list issues`. */
   label: string;
   state: 'running' | 'succeeded' | 'failed' | 'skipped';
+  /** Safe, fixed explanation of a failed tool call. */
+  reason?: string;
   /** Measured server-side; absent while the tool is still running. */
   durationMs?: number;
 };

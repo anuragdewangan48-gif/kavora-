@@ -1,4 +1,5 @@
 import { validatePreparedAttachments, type PreparedAttachment } from '@/features/attachments/contracts';
+import { githubStarterRepository, type GitHubRepository } from '@/features/plugins/github-starter';
 import { isApiKey, isModel, isProvider, type Provider } from '@/lib/ai/provider-client';
 import { DEFAULT_MODEL_ID, MODEL_ID_ALIASES, MODEL_PROFILES } from '@/config/persona';
 import { MODEL_IDS } from '@/lib/ai/types';
@@ -9,6 +10,7 @@ export const MAX_MESSAGE_LENGTH = 32_000;
 export type ResponseStylePreference = 'concise' | 'balanced' | 'detailed';
 
 export type ValidatedChatRequest = ChatRequest & {
+  githubReview?: GitHubRepository;
   systemInstructions?: string;
   /** User response-style preference (lower priority than the server rules). */
   responseStyle?: ResponseStylePreference;
@@ -192,6 +194,19 @@ export function validateChatRequest(
     }
   }
 
+  const latest = messages.at(-1);
+  const githubReview =
+    latest?.role === 'user' && !webSearch && !attachments
+      ? githubStarterRepository(latest.content, payload.githubReview)
+      : undefined;
+  if (payload.githubReview !== undefined && !githubReview) {
+    errors.push({
+      path: 'githubReview',
+      code: 'invalid_github_review',
+      message: 'Select a valid owner/repo for the GitHub review.',
+    });
+  }
+
   const instruction = payload.systemInstructions;
   if (
     instruction !== undefined &&
@@ -262,6 +277,7 @@ export function validateChatRequest(
       extendedThinking,
       webSearch,
       ...(attachments ? { attachments } : {}),
+      ...(githubReview ? { githubReview } : {}),
       systemInstructions: typeof instruction === 'string' ? instruction.trim() : undefined,
       responseStyle,
       providerConfig: isProvider(provider)

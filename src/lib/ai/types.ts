@@ -77,6 +77,8 @@ export type ChatStreamEvent =
       name: string;
       provider: string;
       state: 'succeeded' | 'failed' | 'skipped';
+      /** Fixed, credential-free reason on a failed read. */
+      reason?: string;
       durationMs: number;
     }
   | {

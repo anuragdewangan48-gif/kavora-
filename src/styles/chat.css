@@ -826,6 +826,13 @@
   white-space: nowrap;
 }
 
+.kv-tool-step-reason {
+  display: block;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  color: var(--text);
+}
+
 .kv-tool-step-meta {
   margin-left: auto;
   flex: none;

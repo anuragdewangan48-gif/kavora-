@@ -95,10 +95,17 @@ export interface ChatEngineOptions {
    * runtime. Server-only: the route supplies it, never the client body.
    */
   executePluginTool?: PluginToolExecutor;
+  /** A dedicated connected-app turn must not degrade to ordinary chat. */
+  requiredPlugin?: {
+    provider: string;
+    label: string;
+    failureMessage: (code?: string) => string;
+  };
 }
 
 export interface PluginToolExecution {
   ok: boolean;
+  code?: string;
   /** Untrusted provider data, or a safe sentence describing the failure. */
   content: string;
 }
@@ -128,6 +135,7 @@ export type PluginToolActivity =
       provider: string;
       label: string;
       state: 'succeeded' | 'failed' | 'skipped';
+      reason?: string;
     };
 
 /** At most this many model-requested plugin calls run in one turn. */
@@ -149,6 +157,7 @@ async function runPluginToolCalls(
   signal: AbortSignal,
   /** Streams `tool_start`/`tool_result` for every call. */
   onActivity?: (activity: PluginToolActivity) => void,
+  requiredPlugin?: ChatEngineOptions['requiredPlugin'],
 ): Promise<string> {
   const cappedCalls = calls.slice(0, MAX_PLUGIN_TOOL_CALLS_PER_TURN);
   const blocksBySlot = new Array<string | undefined>(cappedCalls.length);
@@ -172,6 +181,14 @@ async function runPluginToolCalls(
         if (slotIndex === undefined) return;
         const call = cappedCalls[slotIndex]!;
         const safeName = call.name.replace(/[^A-Za-z0-9_-]/g, '').slice(0, 64) || 'plugin_tool';
+        // Parallel reads of different files can share a function name. Keep
+        // their progress entries separate so a success can't hide a failure.
+        const repeated =
+          requiredPlugin && cappedCalls.findIndex((item) => item.name === call.name) !== slotIndex;
+        const report = (activity: PluginToolActivity) =>
+          onActivity?.(
+            repeated ? { ...activity, name: `${activity.name}_${slotIndex + 1}` } : activity,
+          );
         let result: PluginToolExecution;
         let reportedStart = false;
         let reportedEnd = false;
@@ -179,7 +196,7 @@ async function runPluginToolCalls(
           result = await execute({ name: call.name, arguments: call.arguments }, (activity) => {
             if (activity.phase === 'start') reportedStart = true;
             else reportedEnd = true;
-            onActivity?.(activity);
+            report(activity);
           });
         } catch {
           result = { ok: false, content: 'The connected plugin tool could not be reached.' };
@@ -188,20 +205,23 @@ async function runPluginToolCalls(
         if (result.ok) succeeded += 1;
         if (!reportedStart) {
           reportedStart = true;
-          onActivity?.({
+          report({
             phase: 'start',
             name: safeName,
-            provider: 'plugin',
-            label: 'Connected app',
+            provider: requiredPlugin?.provider ?? 'plugin',
+            label: requiredPlugin?.label ?? 'Connected app',
           });
         }
         if (!reportedEnd) {
-          onActivity?.({
+          report({
             phase: 'end',
             name: safeName,
-            provider: 'plugin',
-            label: 'Connected app',
+            provider: requiredPlugin?.provider ?? 'plugin',
+            label: requiredPlugin?.label ?? 'Connected app',
             state: result.ok ? 'succeeded' : 'failed',
+            ...(!result.ok && requiredPlugin
+              ? { reason: requiredPlugin.failureMessage(result.code) }
+              : {}),
           });
         }
         const content = String(result.content ?? '').slice(0, MAX_PLUGIN_TOOL_RESULT_CHARS);
@@ -2032,6 +2052,18 @@ export function createChatStream(
         }
       };
 
+      const { requiredPlugin } = options;
+      const unavailablePluginModel = () => {
+        if (!requiredPlugin) return;
+        const { provider, label, failureMessage } = requiredPlugin;
+        const name = `${provider}.review`;
+        const reason = failureMessage('MODEL_UNAVAILABLE');
+        emit({ type: 'tool_start', name, provider, label });
+        emit({ type: 'tool_result', name, provider, state: 'failed', reason, durationMs: 0 });
+        emit({ type: 'delta', content: reason });
+        emit({ type: 'done' });
+      };
+
       const produce = async () => {
         const startedAt = now();
         const messages = withoutDuplicateSystemInstructions(request);
@@ -2042,7 +2074,6 @@ export function createChatStream(
           webSearch: Boolean(request.webSearch),
           hasAttachments: Boolean(request.attachments?.length),
         });
-        const hasPdfAttachment = request.attachments?.some((item) => item.kind === 'pdf') === true;
         let finalText = '';
         // PDF resilience: a native-PDF turn that fails or times out is retried once
         // without the native PDF. The document text is extracted server-side and
@@ -2093,6 +2124,13 @@ export function createChatStream(
               !passHasNativePdf &&
               isDefaultLiveEnabled(options.headers) &&
               (!request.webSearch || !request.providerConfig?.apiKey?.trim());
+            if (
+              requiredPlugin &&
+              (!options.pluginTools?.length || (!chain.length && !builtInLane))
+            ) {
+              unavailablePluginModel();
+              return;
+            }
             if (request.extendedThinking && chain.length === 0 && !builtInReasoningFallback) {
               if (await retryWithExtractedPdfText()) continue;
               emit(providerError(new ReasoningUnavailableError()));
@@ -2155,7 +2193,7 @@ export function createChatStream(
               liveReAct ??= await runReActLoop(request, {
                 signal: abortController.signal,
                 isLiveProvider: true,
-                allowLiveIntelligence: builtInLive && plan.allowNetworkTools,
+                allowLiveIntelligence: !requiredPlugin && builtInLive && plan.allowNetworkTools,
                 fetchImpl: options.fetchImpl,
                 onReasoningStep: (step) => emit({ type: 'reasoning', step }),
               });
@@ -2293,6 +2331,9 @@ export function createChatStream(
                     }
 
                     const useStructuredJson = Boolean(laneExtendedThinking && !toolDefinitions);
+                    const toolOptions = toolDefinitions
+                      ? { tools: toolDefinitions, requireTools: Boolean(requiredPlugin) }
+                      : {};
                     const onToolCall = (calls: ProviderToolCall[]) => {
                       run.toolCalls.push(...calls);
                     };
@@ -2311,7 +2352,7 @@ export function createChatStream(
                             onFinish: (reason: 'length' | 'stop' | 'other') => {
                               providerFinish = reason;
                             },
-                            ...(toolDefinitions ? { tools: toolDefinitions } : {}),
+                            ...toolOptions,
                             onToolCall,
                           },
                           // A degraded lane asks for no thinking depth at all.
@@ -2327,7 +2368,7 @@ export function createChatStream(
                             fetchImpl: options.fetchImpl,
                             ...builtInSpeedOptions,
                             structuredOutput: useStructuredJson,
-                            ...(toolDefinitions ? { tools: toolDefinitions } : {}),
+                            ...toolOptions,
                             onToolCall,
                           },
                         );
@@ -2477,7 +2518,9 @@ export function createChatStream(
                         emittedAny = true;
                         const content = tick.result.value;
                         finalText += content;
-                        emit({ type: 'delta', content });
+                        // A model may send text before its tool calls. Don't publish
+                        // that preamble on a required turn until the round resolves.
+                        if (!requiredPlugin || !toolDefinitions) emit({ type: 'delta', content });
                       }
                       // Keep pulling even for a losing lane: its next tick is
                       // what surfaces the supersede abort so it can settle.
@@ -2584,11 +2627,19 @@ export function createChatStream(
                 const pluginTools = options.pluginTools?.length ? options.pluginTools : undefined;
                 const firstRound = await runLanes(providerMessages, pluginTools);
                 if (firstRound.status === 'failed') {
+                  if (requiredPlugin) {
+                    unavailablePluginModel();
+                    return;
+                  }
                   if (await handleLaneFailure(firstRound, true)) continue;
                   return;
                 }
 
+                if (requiredPlugin && firstRound.status === 'streamed') {
+                  await emitText(finalText, abortController.signal, emit);
+                }
                 if (firstRound.status === 'tool-calls' && options.executePluginTool) {
+                  if (requiredPlugin) finalText = '';
                   emit({
                     type: 'reasoning',
                     step: `Running ${Math.min(firstRound.calls.length, MAX_PLUGIN_TOOL_CALLS_PER_TURN)} connected plugin tool call(s).`,
@@ -2597,6 +2648,7 @@ export function createChatStream(
                   // GitHub…" from the moment a call starts until it settles,
                   // instead of freezing until the follow-up text arrives.
                   const startedAt = new Map<string, number>();
+                  let toolFailure: string | undefined;
                   const toolActivity = (activity: PluginToolActivity) => {
                     if (abortController.signal.aborted) return;
                     if (activity.phase === 'start') {
@@ -2609,11 +2661,18 @@ export function createChatStream(
                       });
                       return;
                     }
+                    const reason =
+                      activity.reason ??
+                      (activity.state !== 'succeeded'
+                        ? requiredPlugin?.failureMessage()
+                        : undefined);
+                    if (requiredPlugin && reason) toolFailure ??= reason;
                     emit({
                       type: 'tool_result',
                       name: activity.name,
                       provider: activity.provider,
                       state: activity.state,
+                      ...(reason ? { reason } : {}),
                       durationMs: Math.max(0, now() - (startedAt.get(activity.name) ?? now())),
                     });
                     startedAt.delete(activity.name);
@@ -2623,8 +2682,15 @@ export function createChatStream(
                     options.executePluginTool,
                     abortController.signal,
                     toolActivity,
+                    requiredPlugin,
                   );
                   if (abortController.signal.aborted) return;
+                  if (toolFailure) {
+                    // Failed reviews are terminal, not a prompt to request pasted files.
+                    emit({ type: 'delta', content: toolFailure });
+                    emit({ type: 'done' });
+                    return;
+                  }
                   // Exactly one follow-up round, without tools, carrying the
                   // untrusted results on the latest user turn.
                   const followUp = await runLanes(
@@ -2638,6 +2704,10 @@ export function createChatStream(
                 }
 
                 if (!finalText.trim()) {
+                  if (requiredPlugin) {
+                    unavailablePluginModel();
+                    return;
+                  }
                   if (await retryWithExtractedPdfText()) continue;
                   emit(providerError(undefined, credentials, true));
                   emit({ type: 'done' });

@@ -82,7 +82,12 @@ export function ToolActivitySteps({ activities }: { activities: readonly Message
           ) : (
             <CheckCircle2 className="kv-tool-step-icon" aria-hidden="true" focusable="false" />
           )}
-          <span className="kv-tool-step-label">{activity.label}</span>
+          <span className="kv-tool-step-label">
+            {activity.label}
+            {activity.state === 'failed' && activity.reason && (
+              <span className="kv-tool-step-reason">{activity.reason}</span>
+            )}
+          </span>
           <span className="kv-tool-step-meta">
             {activity.state === 'failed'
               ? 'Failed'

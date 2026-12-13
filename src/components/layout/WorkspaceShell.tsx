@@ -176,10 +176,10 @@ function WorkspaceShellContent() {
   }, []);
 
   const handleGitHubStarterSend = useCallback(
-    (prompt: string) => {
-      // Repository suggestions use normal chat, without a speculative prefix
-      // or a separate research workflow.
-      if (!send(prompt, extended)) return false;
+    (prompt: string, githubReview: string) => {
+      // Keep the exact repository separate from the display text. No speculative
+      // prefix or web research should precede the owner-verified GitHub reads.
+      if (!send({ prompt, githubReview }, extended)) return false;
       setHasEverSent(true);
       return true;
     },

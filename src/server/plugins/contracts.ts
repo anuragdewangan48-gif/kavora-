@@ -18,6 +18,7 @@
  * changes require coordination with Agent 2 and Agent 4.
  */
 
+import type { GitHubRepository } from '@/features/plugins/github-starter';
 import type {
   ApprovalGrant,
   CapabilityId,
@@ -411,6 +412,8 @@ export interface PluginOrchestrateInput {
   userMessage: string;
   /** Providers the user explicitly pinned for this turn (optional). */
   pinnedProviders?: readonly ProviderId[];
+  /** Exact, validated owner/repo from the read-only suggestions starter. */
+  githubReview?: GitHubRepository;
   /** Results of approvals the user already granted for this run. */
   approvals?: readonly ApprovalGrant[];
   signal?: AbortSignal;

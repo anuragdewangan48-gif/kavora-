@@ -22,6 +22,8 @@ import type {
   ProviderId,
   ServerConnectionIdentity,
 } from '@/server/plugins/contracts';
+import type { GitHubRepository } from '@/features/plugins/github-starter';
+import { GITHUB_REVIEW_READS, scopeGitHubTools } from '@/server/plugins/github-review';
 import { analyzeIntent, type IntentAnalysis } from './intent';
 import { selectTools, unsatisfiedCapabilities, MAX_PLAN_STEPS } from './selector';
 import { buildPlan, clarificationPlan, proposeFromCandidates } from './planner';
@@ -44,6 +46,7 @@ export interface RouteInput {
   providers: readonly PluginProviderDto[];
   approvals: readonly ApprovalGrant[];
   pinnedProviders?: readonly ProviderId[];
+  githubReview?: GitHubRepository;
   limits?: Partial<PluginExecutionLimits>;
   now?: () => number;
 }
@@ -131,9 +134,10 @@ export function routeRequest(input: RouteInput): RouteOutcome {
     };
   }
 
+  const repository = input.githubReview;
   const selection = selectTools({
     intent,
-    views: input.views,
+    views: scopeGitHubTools(input.views, repository),
     providers: input.providers,
     pinnedProviders: input.pinnedProviders,
   });
@@ -154,7 +158,7 @@ export function routeRequest(input: RouteInput): RouteOutcome {
   }
 
   const unsatisfied: CapabilityId[] = unsatisfiedCapabilities(intent, selection.candidates);
-  const resourceHints = extractResourceHints(input.userMessage);
+  const resourceHints = repository ?? extractResourceHints(input.userMessage);
 
   // Argument binding and ambiguity checks run on the top candidate (the one that
   // would actually be planned first) — that is the call whose arguments matter.
@@ -239,6 +243,13 @@ export function routeRequest(input: RouteInput): RouteOutcome {
     args: binding.args,
   }));
 
+  if (repository) {
+    // Place the potentially long list of issues last in the bounded findings block.
+    candidatesWithArgs.sort(
+      (a, b) =>
+        GITHUB_REVIEW_READS.indexOf(a.tool.toolName) - GITHUB_REVIEW_READS.indexOf(b.tool.toolName),
+    );
+  }
   const proposal = proposeFromCandidates(
     intent,
     candidatesWithArgs as Parameters<typeof proposeFromCandidates>[1],

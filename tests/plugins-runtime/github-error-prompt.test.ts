@@ -44,6 +44,33 @@ describe('GitHub plugin failure handling', () => {
     },
   );
 
+  it.each([
+    { name: 'widget', full_name: 'other/widget' },
+    { name: 'widget', owner: { login: 'other' } },
+    { message: 'Not Found' },
+  ])(
+    'does not confirm a missing README with unrelated or invalid metadata: %j',
+    async (metadata) => {
+      const fetch = vi
+        .fn<typeof globalThis.fetch>()
+        .mockResolvedValueOnce(new Response('private upstream details', { status: 404 }))
+        .mockResolvedValueOnce(Response.json(metadata));
+      vi.stubGlobal('fetch', fetch);
+      const result = await new GitHubAdapter().invoke({
+        connection,
+        credential: { credentialHandle: 'handle', accessToken: 'secret-token' },
+        toolName: 'files.get',
+        args: { owner: 'acme', repo: 'widget' },
+        traceId: 'trace',
+      });
+      expect(fetch.mock.calls.map(([url]) => String(url))).toEqual([
+        'https://api.github.com/repos/acme/widget/readme',
+        'https://api.github.com/repos/acme/widget',
+      ]);
+      expect(result).toMatchObject({ ok: false, error: { code: 'TOOL_EXECUTION_FAILED' } });
+    },
+  );
+
   it('distinguishes exhausted GitHub rate limits from denied permission', async () => {
     vi.stubGlobal(
       'fetch',
