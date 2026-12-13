@@ -31,7 +31,7 @@ describe('Kavora chat workspace redesign regressions', () => {
     render(<WorkspaceShell />);
     fireEvent.click(screen.getAllByRole('button', { name: /New thread/ })[0]);
     const textareaBefore = screen.getByLabelText('Message Kavora') as HTMLTextAreaElement;
-    expect(screen.getByRole('heading', { name: 'How are you today?' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'What are you working on?' })).toBeInTheDocument();
     expect(textareaBefore).toHaveAttribute('placeholder', 'Message Kavora…');
 
     textareaBefore.focus();
@@ -40,7 +40,7 @@ describe('Kavora chat workspace redesign regressions', () => {
 
     const textareaAfter = screen.getByLabelText('Message Kavora') as HTMLTextAreaElement;
     expect(textareaAfter).toBe(textareaBefore);
-    expect(screen.queryByRole('heading', { name: 'How are you today?' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: 'What are you working on?' })).not.toBeInTheDocument();
     expect(screen.queryByTestId('intro-shader')).not.toBeInTheDocument();
   });
 
@@ -53,7 +53,7 @@ describe('Kavora chat workspace redesign regressions', () => {
     expect(screen.queryByTestId('intro-shader')).not.toBeInTheDocument();
 
     fireEvent.click(screen.getAllByRole('button', { name: /New thread/ })[0]);
-    expect(screen.getByRole('heading', { name: 'How are you today?' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'What are you working on?' })).toBeInTheDocument();
     expect(screen.queryByTestId('intro-shader')).not.toBeInTheDocument();
   });
 
