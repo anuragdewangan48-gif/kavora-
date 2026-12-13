@@ -109,41 +109,66 @@
 }
 
 /* --------------------------------------------------------------------------
-   5. First-session splash wordmark.
+   5. Non-blocking first paint and optimistic send feedback.
    -------------------------------------------------------------------------- */
-html[data-kavora-splash-seen='true'] .kavora-splash-screen {
+.kavora-splash-screen {
   display: none;
 }
 
-.kavora-splash-wordmark {
-  animation: kavora-splash-hit 600ms cubic-bezier(0.16, 1, 0.3, 1) both;
-  will-change: transform, opacity, filter;
+@media (prefers-reduced-motion: no-preference) {
+  html:not([data-kavora-splash-seen='true']) .kavora-splash-screen {
+    display: grid;
+    visibility: hidden;
+    animation: kavora-splash-exit var(--duration-slow) var(--ease-exit) forwards;
+  }
+
+  html:not([data-kavora-splash-seen='true']) .kavora-splash-wordmark {
+    animation: kavora-splash-hit var(--duration-fast) var(--ease-enter);
+  }
+
+  /* Hide the animated visibility on focus without resetting the splash clock. */
+  body:has(:focus) .kavora-splash-screen {
+    --kavora-splash-visibility: hidden;
+  }
+
+  /* Only the outgoing row adjacent to the active response moves, not the
+     transcript on mount. Animate the icon, not the send/stop hit target. */
+  .message-list.kv-msg-list > .user-turn:has(+ .assistant-turn[data-status='streaming']) .user-row,
+  .kv-composer-box[data-streaming='true'] .kv-composer-send > svg {
+    animation: kv-send-arrive var(--duration-fast) var(--ease-enter);
+  }
+}
+
+@keyframes kavora-splash-exit {
+  0%,
+  35% {
+    opacity: 0.94;
+    visibility: var(--kavora-splash-visibility, visible);
+  }
+  100% {
+    opacity: 0;
+    visibility: hidden;
+  }
 }
 
 @keyframes kavora-splash-hit {
-  0% {
-    opacity: 0;
-    transform: scale(0.9);
-    filter: blur(8px);
+  from {
+    opacity: 0.65;
+    transform: translateY(4px) scale(0.975);
   }
-  68% {
+  to {
     opacity: 1;
-    transform: scale(1.05);
-    filter: blur(0);
-  }
-  100% {
-    opacity: 1;
-    transform: scale(1);
-    filter: blur(0);
+    transform: none;
   }
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .kavora-splash-wordmark {
-    animation: none;
+@keyframes kv-send-arrive {
+  from {
+    opacity: 0.82;
+    transform: translateY(3px);
+  }
+  to {
     opacity: 1;
     transform: none;
-    filter: none;
-    will-change: auto;
   }
 }

@@ -118,6 +118,9 @@ describe('optimistic send', () => {
         onBranch: noop,
       }),
     );
+    const userTurn = view.getByRole('article', { name: 'Your message' });
+    expect(userTurn).toHaveTextContent('Summarize the repo');
+    expect(userTurn.nextElementSibling).toHaveAttribute('data-status', 'streaming');
     expect(view.container.querySelector('.kv-msg-thought')).toHaveAttribute('data-open', 'true');
     expect(view.container.querySelector('[data-thinking-skeleton="true"]')?.textContent).toBe(
       'Thinking...',

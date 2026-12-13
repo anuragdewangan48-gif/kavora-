@@ -97,18 +97,6 @@
   margin-inline: -6px;
   content-visibility: auto;
   contain-intrinsic-size: auto 96px;
-  animation: message-turn-in 240ms var(--ease-standard);
-}
-
-@keyframes message-turn-in {
-  from {
-    opacity: 0;
-    transform: translateY(4px);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0);
-  }
 }
 
 /* Prompt -> answer reads as one unit (20px); answer -> prompt as a new one. */
