@@ -23,13 +23,11 @@ beforeAll(() => {
     value: { writeText: vi.fn().mockResolvedValue(undefined) },
     configurable: true,
   });
-  window.matchMedia = vi
-    .fn()
-    .mockImplementation(() => ({
-      matches: false,
-      addEventListener: vi.fn(),
-      removeEventListener: vi.fn(),
-    }));
+  window.matchMedia = vi.fn().mockImplementation(() => ({
+    matches: false,
+    addEventListener: vi.fn(),
+    removeEventListener: vi.fn(),
+  }));
   window.HTMLElement.prototype.scrollIntoView = vi.fn();
   window.PointerEvent = MouseEvent as typeof PointerEvent;
   window.HTMLElement.prototype.hasPointerCapture = () => false;
@@ -69,43 +67,18 @@ describe('thread share and export', () => {
 
   it('exports the active thread from the command palette', async () => {
     render(<WorkspaceShell />);
-    fireEvent.keyDown(window, { key: 'ArrowDown', altKey: true });
-    expect(
-      screen.getByRole('heading', { level: 2, name: 'Writing that sounds like me' }),
-    ).toBeInTheDocument();
-    fireEvent.keyDown(window, { key: 'k', metaKey: true });
+    fireEvent.click(screen.getByRole('button', { name: 'Open quick search' }));
     const search = await screen.findByRole('combobox');
     fireEvent.change(search, { target: { value: 'Export thread' } });
     fireEvent.keyDown(search, { key: 'Enter' });
     expect(downloadTextFile).toHaveBeenCalledTimes(1);
   });
 
-  it('moves between threads with the Alt arrow shortcut', () => {
+  it('does not intercept browser history keys', () => {
     render(<WorkspaceShell />);
-    fireEvent.keyDown(window, { key: 'ArrowDown', altKey: true });
+    expect(fireEvent.keyDown(window, { key: 'ArrowDown', altKey: true })).toBe(true);
     expect(
-      screen.getByRole('heading', { level: 2, name: 'Writing that sounds like me' }),
-    ).toBeInTheDocument();
-    fireEvent.keyDown(window, { key: 'ArrowDown', altKey: true });
-    expect(
-      screen.getByRole('heading', { level: 2, name: 'Plan a calmer workweek' }),
-    ).toBeInTheDocument();
-    fireEvent.keyDown(window, { key: 'ArrowUp', altKey: true });
-    expect(
-      screen.getByRole('heading', { level: 2, name: 'Writing that sounds like me' }),
-    ).toBeInTheDocument();
-  });
-
-  it('does not switch threads while the user is typing', () => {
-    render(<WorkspaceShell />);
-    fireEvent.keyDown(window, { key: 'ArrowDown', altKey: true });
-    expect(
-      screen.getByRole('heading', { level: 2, name: 'Writing that sounds like me' }),
-    ).toBeInTheDocument();
-    const composer = screen.getByRole('textbox', { name: 'Message Kavora' });
-    fireEvent.keyDown(composer, { key: 'ArrowDown', altKey: true });
-    expect(
-      screen.getByRole('heading', { level: 2, name: 'Writing that sounds like me' }),
+      screen.getByRole('heading', { level: 2, name: 'Product launch roadmap' }),
     ).toBeInTheDocument();
   });
 });

@@ -767,11 +767,6 @@
   background: var(--accent-hover);
 }
 
-.kv-shortcuts-dialog {
-  max-height: 80vh;
-  overflow: auto;
-}
-
 /* Mobile navigation drawer. */
 .kv-dialog.kv-drawer {
   inset: 0 auto 0 0;

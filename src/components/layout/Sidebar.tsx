@@ -80,8 +80,6 @@ export const Sidebar = memo(function Sidebar({
   setTheme: (theme: ThemePreference) => void;
   openSettings: () => void;
   pluginsActive?: boolean;
-  /** Shortcuts stay reachable via the palette and the global shortcut. */
-  openShortcuts: () => void;
 }) {
   // Real browsers never list seeded demo threads, and the single empty
   // placeholder a fresh session starts with stays hidden until the user has
@@ -114,7 +112,7 @@ export const Sidebar = memo(function Sidebar({
         >
           Kavora
         </span>
-        <Tooltip label="Toggle sidebar · ⌘B">
+        <Tooltip label="Toggle sidebar">
           <Button
             className="icon kv-icon-button flex items-center justify-center"
             aria-label={collapsed ? 'Expand sidebar' : 'Close sidebar'}

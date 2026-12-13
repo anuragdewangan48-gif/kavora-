@@ -38,7 +38,6 @@ describe('Kavora UI Audit — Shell & conversation', () => {
           remove: noop,
           setTheme: noop,
           openSettings: noop,
-          openShortcuts: noop,
         }),
       );
 
@@ -412,7 +411,6 @@ describe('Kavora UI Audit — Shell & conversation', () => {
           remove: noop,
           setTheme: noop,
           openSettings: noop,
-          openShortcuts: noop,
         }),
       );
 
@@ -447,7 +445,6 @@ describe('Kavora UI Audit — Shell & conversation', () => {
           remove: noop,
           setTheme: noop,
           openSettings: noop,
-          openShortcuts: noop,
         }),
       );
 
@@ -470,7 +467,7 @@ describe('Kavora UI Audit — Shell & conversation', () => {
     const bannedPalettePattern =
       /\b(?:indigo|violet|purple|blue|cyan|emerald|amber|zinc|slate)-[0-9]{2,3}\b/;
 
-    it('renders CommandPalette on the unified neutral elevated surface with search input, grouped commands, shortcuts, and empty state', () => {
+    it('renders CommandPalette on the unified neutral elevated surface with search input, grouped commands and empty state', () => {
       const paletteSource = readFileSync(
         resolve(process.cwd(), 'src/components/layout/CommandPalette.tsx'),
         'utf8',
@@ -497,7 +494,6 @@ describe('Kavora UI Audit — Shell & conversation', () => {
           toggle: noop,
           setTheme: noop,
           openSettings: noop,
-          openShortcuts: noop,
         }),
       );
 
@@ -519,7 +515,7 @@ describe('Kavora UI Audit — Shell & conversation', () => {
       expect(within(dialog).getByRole('group', { name: 'Threads' })).toBeTruthy();
 
       const shortcuts = dialog.querySelectorAll('[data-slot="command-shortcut"]');
-      expect(shortcuts.length).toBeGreaterThanOrEqual(2);
+      expect(shortcuts.length).toBe(0);
       expect(within(dialog).getByRole('option', { name: 'New thread' })).toBeTruthy();
 
       fireEvent.change(searchInput, { target: { value: 'zzzz-nonexistent-query' } });

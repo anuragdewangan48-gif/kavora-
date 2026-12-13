@@ -46,7 +46,6 @@ const sidebarProps = {
   remove: noop,
   setTheme: noop,
   openSettings: noop,
-  openShortcuts: noop,
 };
 
 describe('shell palette tokens', () => {
@@ -81,7 +80,9 @@ describe('shell palette tokens', () => {
   });
 
   it('defines the menu shadow per theme', () => {
-    expect(darkBlock).toContain('--shadow-menu: 0 0 0 1px rgb(255 255 255 / 0.04), 0 12px 32px -8px rgb(0 0 0 / 0.6);');
+    expect(darkBlock).toContain(
+      '--shadow-menu: 0 0 0 1px rgb(255 255 255 / 0.04), 0 12px 32px -8px rgb(0 0 0 / 0.6);',
+    );
     expect(lightBlock).toContain('--shadow-menu: 0 8px 24px -6px rgb(17 17 16 / 0.14);');
   });
 
@@ -293,7 +294,6 @@ describe('feature removal', () => {
       'src/components/layout/TopBar.tsx',
       'src/components/layout/WorkspaceShell.tsx',
       'src/components/layout/CommandPalette.tsx',
-      'src/components/layout/ShortcutsDialog.tsx',
       'src/components/ui/index.tsx',
       'src/app/layout.tsx',
       'src/app/page.tsx',

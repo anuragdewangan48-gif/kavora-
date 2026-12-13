@@ -7,7 +7,6 @@ import { Button, Dialog, Input } from '@/components/ui';
 import { useWorkspaceContext, WorkspaceProviderBoundary } from './WorkspaceProvider';
 import { isTabletViewport } from '@/lib/utils';
 import { useSpeculativeInput } from '@/hooks/useSpeculativeInput';
-import { useShortcuts } from '@/hooks/use-shortcuts';
 import { copyShareLink, downloadThreadMarkdown } from '@/lib/share-actions';
 import { ComposerDock } from '@/components/chat/ComposerDock';
 import { WelcomeGreeting } from '@/components/chat/WelcomeGreeting';
@@ -21,9 +20,6 @@ import { OfflineBanner } from './OfflineBanner';
 
 const CommandPalette = lazy(() =>
   import('./CommandPalette').then((module) => ({ default: module.CommandPalette })),
-);
-const ShortcutsDialog = lazy(() =>
-  import('./ShortcutsDialog').then((module) => ({ default: module.ShortcutsDialog })),
 );
 
 const EMPTY_MESSAGES: Message[] = [];
@@ -69,7 +65,6 @@ function WorkspaceShellContent() {
   }, []);
   const [drawer, setDrawer] = useState(false);
   const [palette, setPalette] = useState(false);
-  const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [editing, setEditing] = useState<Thread | null>(null);
   const [title, setTitle] = useState('');
   const [extended, setExtended] = useState(settings.defaultExtendedThinking);
@@ -204,16 +199,6 @@ function WorkspaceShellContent() {
     else window.location.assign('/settings');
   }, [router]);
 
-  useShortcuts({
-    'command-palette': () => setPalette((v) => !v),
-    'toggle-sidebar': toggle,
-    'shortcuts-dialog': () => setShortcutsOpen(true),
-    'toggle-extended': () => setExtended((v) => !v),
-    'stop-generation': stop,
-    'previous-thread': () => navigateThread(-1),
-    'next-thread': () => navigateThread(1),
-  });
-
   const select = useCallback(
     (id: string) => {
       setState((s) => ({
@@ -268,7 +253,6 @@ function WorkspaceShellContent() {
     setDrawer(false);
     setPalette(true);
   }, []);
-  const openShortcuts = useCallback(() => setShortcutsOpen(true), []);
   const pinThread = useCallback(
     (id: string) =>
       setState((s) => ({
@@ -346,7 +330,6 @@ function WorkspaceShellContent() {
       reset={resetThreads}
       setTheme={setThemePreference}
       openSettings={openSettings}
-      openShortcuts={openShortcuts}
     />
   );
 
@@ -480,17 +463,11 @@ function WorkspaceShellContent() {
             toggle={toggle}
             setTheme={setThemePreference}
             openSettings={openSettings}
-            openShortcuts={openShortcuts}
             exportActive={activeThread ? () => handleExportThread(activeThread) : undefined}
             shareActive={activeThread ? () => void handleShareThread(activeThread) : undefined}
             nextThread={() => navigateThread(1)}
             previousThread={() => navigateThread(-1)}
           />
-        </Suspense>
-      )}
-      {shortcutsOpen && (
-        <Suspense fallback={null}>
-          <ShortcutsDialog open onOpenChange={setShortcutsOpen} />
         </Suspense>
       )}
       <Dialog

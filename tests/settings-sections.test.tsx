@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { renderToString } from 'react-dom/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
@@ -285,23 +285,11 @@ describe('Settings sections & /settings/voice SSR fix', () => {
     ).toBe(true);
   });
 
-  it('AboutSection opens and closes the accessible Keyboard shortcuts dialog', async () => {
-    render(<AboutSection version="0.1.0" />);
-
-    fireEvent.click(screen.getByRole('button', { name: 'Keyboard shortcuts' }));
-    const dialog = await screen.findByRole('dialog');
-    expect(within(dialog).getByRole('heading', { name: 'Keyboard shortcuts' })).toBeInTheDocument();
-    expect(within(dialog).getByText('Open command palette')).toBeInTheDocument();
-    expect(within(dialog).getByText('Toggle sidebar')).toBeInTheDocument();
-    expect(within(dialog).getByText('Stop generation')).toBeInTheDocument();
-    // Browser-reserved combinations are not advertised.
-    expect(within(dialog).queryByText('New chat')).not.toBeInTheDocument();
-    expect(within(dialog).queryByText('Settings')).not.toBeInTheDocument();
-    expect(within(dialog).queryByText('Dictate by voice')).not.toBeInTheDocument();
-
-    fireEvent.keyDown(dialog, { key: 'Escape' });
-    await waitFor(() => {
-      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
-    });
+  it('AboutSection contains no shortcut reference', () => {
+    render(<AboutSection version="1.2.3" />);
+    expect(screen.getByText('1.2.3')).toBeInTheDocument();
+    expect(screen.queryByText(/keyboard shortcuts|press command/i)).not.toBeInTheDocument();
+    expect(fireEvent.keyDown(window, { key: '/', ctrlKey: true })).toBe(true);
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   });
 });

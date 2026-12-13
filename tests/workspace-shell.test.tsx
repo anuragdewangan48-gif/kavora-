@@ -10,13 +10,11 @@ beforeEach(() => {
 });
 
 beforeAll(() => {
-  window.matchMedia = vi
-    .fn()
-    .mockImplementation(() => ({
-      matches: false,
-      addEventListener: vi.fn(),
-      removeEventListener: vi.fn(),
-    }));
+  window.matchMedia = vi.fn().mockImplementation(() => ({
+    matches: false,
+    addEventListener: vi.fn(),
+    removeEventListener: vi.fn(),
+  }));
   window.HTMLElement.prototype.scrollIntoView = vi.fn();
   window.PointerEvent = MouseEvent as typeof PointerEvent;
   window.HTMLElement.prototype.hasPointerCapture = () => false;
@@ -27,7 +25,7 @@ function openMenu(label: string) {
   fireEvent.pointerDown(screen.getByRole('button', { name: label }), { button: 0, ctrlKey: false });
 }
 describe('workspace shell', () => {
-  it('toggles the sidebar with its button and keyboard shortcut', () => {
+  it('toggles the sidebar with its button', () => {
     render(<WorkspaceShell />);
     fireEvent.click(screen.getByRole('button', { name: 'Close sidebar' }));
     // The collapsed rail is still visible and focusable, so it must remain in
@@ -38,7 +36,7 @@ describe('workspace shell', () => {
     expect(collapsedNav.parentElement).not.toHaveAttribute('aria-hidden', 'true');
     expect(screen.getByRole('button', { name: 'Expand sidebar' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'New thread' })).toBeInTheDocument();
-    fireEvent.keyDown(window, { key: 'b', ctrlKey: true });
+    fireEvent.click(screen.getByRole('button', { name: 'Expand sidebar' }));
     expect(screen.getByRole('button', { name: 'Close sidebar' })).toBeInTheDocument();
   });
   it('switches models through the custom dropdown', async () => {
@@ -49,7 +47,7 @@ describe('workspace shell', () => {
   });
   it('searches threads and selects a result with the keyboard', async () => {
     render(<WorkspaceShell />);
-    fireEvent.keyDown(window, { key: 'k', metaKey: true });
+    fireEvent.click(screen.getByRole('button', { name: 'Open quick search' }));
     const search = await screen.findByRole('combobox');
     fireEvent.change(search, { target: { value: 'mountains' } });
     expect(screen.getAllByRole('option')).toHaveLength(1);

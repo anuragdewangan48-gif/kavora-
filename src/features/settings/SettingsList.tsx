@@ -8,7 +8,6 @@ import {
   CreditCard,
   Database,
   Download,
-  Keyboard,
   LogIn,
   LogOut,
   MessageSquareText,
@@ -166,16 +165,9 @@ const SEARCH_INDEX: SearchEntry[] = [
   {
     id: 'about',
     label: 'About and help',
-    keywords: 'about help version shortcuts keyboard',
+    keywords: 'about help version',
     href: '/settings/about',
     icon: CircleHelp,
-  },
-  {
-    id: 'shortcuts',
-    label: 'Keyboard shortcuts',
-    keywords: 'keyboard shortcuts help keys',
-    href: '/settings/about',
-    icon: Keyboard,
   },
 ];
 

@@ -84,7 +84,7 @@ describe('clean sidebar and command palette without studio navigation', () => {
     expect(screen.queryByRole('button', { name: /Reset demo threads/ })).not.toBeInTheDocument();
   });
 
-  it('shows only clean chat actions in the Cmd+K command palette', () => {
+  it('shows only clean chat actions in the command palette', () => {
     const close = vi.fn();
     render(
       <CommandPalette
@@ -96,7 +96,6 @@ describe('clean sidebar and command palette without studio navigation', () => {
         toggle={vi.fn()}
         setTheme={vi.fn()}
         openSettings={vi.fn()}
-        openShortcuts={vi.fn()}
       />,
     );
 
@@ -104,7 +103,9 @@ describe('clean sidebar and command palette without studio navigation', () => {
     expect(within(results).getByRole('option', { name: 'New thread' })).toBeInTheDocument();
     expect(within(results).getByRole('option', { name: 'Toggle sidebar' })).toBeInTheDocument();
     expect(within(results).getByRole('option', { name: 'Settings' })).toBeInTheDocument();
-    expect(within(results).getByRole('option', { name: 'Keyboard shortcuts' })).toBeInTheDocument();
+    expect(
+      within(results).queryByRole('option', { name: 'Keyboard shortcuts' }),
+    ).not.toBeInTheDocument();
     expect(
       within(results).getByRole('option', { name: 'Switch to Dark theme' }),
     ).toBeInTheDocument();
@@ -141,7 +142,6 @@ describe('clean sidebar and command palette without studio navigation', () => {
         toggle={vi.fn()}
         setTheme={vi.fn()}
         openSettings={vi.fn()}
-        openShortcuts={vi.fn()}
       />,
     );
 

@@ -47,7 +47,7 @@ export const TopBar = memo(function TopBar({
       aria-label="Workspace controls"
     >
       <div className="topbar-side flex shrink-0 items-center gap-1.5">
-        <Tooltip label="Toggle sidebar · ⌘B">
+        <Tooltip label="Toggle sidebar">
           <Button
             className={`icon kv-icon-button ${collapsed ? '' : 'kv-mobile-only'}`}
             aria-label="Open sidebar"
@@ -59,7 +59,10 @@ export const TopBar = memo(function TopBar({
         {showModelPicker && (
           <DropdownMenu
             trigger={
-              <Button className="action kv-model-picker flex items-center" aria-label="Select model">
+              <Button
+                className="action kv-model-picker flex items-center"
+                aria-label="Select model"
+              >
                 <span className="truncate">{models.find((m) => m.id === modelId)?.name}</span>
                 <ChevronDown className="kv-model-chevron h-3.5 w-3.5 shrink-0" aria-hidden="true" />
               </Button>
@@ -88,12 +91,7 @@ export const TopBar = memo(function TopBar({
         </span>
       )}
       {openSearch && (
-        <Button
-          className="icon kv-icon-button"
-          aria-label="Open quick search"
-          aria-keyshortcuts="Meta+K Control+K"
-          onClick={openSearch}
-        >
+        <Button className="icon kv-icon-button" aria-label="Open quick search" onClick={openSearch}>
           <Search className="h-4 w-4 shrink-0" aria-hidden="true" />
         </Button>
       )}

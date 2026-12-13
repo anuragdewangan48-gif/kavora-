@@ -127,7 +127,6 @@ function PluginsWorkspaceContent() {
       remove={remove}
       setTheme={setThemePreference}
       openSettings={() => router.push('/settings')}
-      openShortcuts={noOp}
     />
   );
 
@@ -144,7 +143,6 @@ function PluginsWorkspaceContent() {
             toggle={noOp}
             setTheme={setThemePreference}
             openSettings={() => router.push('/settings')}
-            openShortcuts={noOp}
             nextThread={() => stepThread(1)}
             previousThread={() => stepThread(-1)}
           />

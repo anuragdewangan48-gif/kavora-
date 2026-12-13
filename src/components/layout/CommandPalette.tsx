@@ -11,7 +11,6 @@ type PaletteAction = {
   id: string;
   title: string;
   section: PaletteSection;
-  shortcut?: string;
   keywords?: string;
   run: () => void;
 };
@@ -25,7 +24,6 @@ export function CommandPalette({
   toggle,
   setTheme,
   openSettings,
-  openShortcuts,
   exportActive,
   shareActive,
   nextThread,
@@ -39,7 +37,6 @@ export function CommandPalette({
   toggle: () => void;
   setTheme: (theme: ThemePreference) => void;
   openSettings: () => void;
-  openShortcuts: () => void;
   /** Download the active conversation as Markdown. Omitted without one. */
   exportActive?: () => void;
   /** Clip a read-only share link for the active conversation. */
@@ -54,22 +51,14 @@ export function CommandPalette({
   const normalizedQuery = query.trim().toLowerCase();
   const allActions: PaletteAction[] = [
     { id: 'new', title: 'New thread', section: 'Actions', run: newThread },
-    { id: 'toggle', title: 'Toggle sidebar', section: 'Actions', shortcut: '⌘B', run: toggle },
+    { id: 'toggle', title: 'Toggle sidebar', section: 'Actions', run: toggle },
     { id: 'settings', title: 'Settings', section: 'Actions', run: openSettings },
-    {
-      id: 'shortcuts',
-      title: 'Keyboard shortcuts',
-      section: 'Actions',
-      shortcut: '⌘/',
-      run: openShortcuts,
-    },
     ...(nextThread
       ? [
           {
             id: 'next-thread',
             title: 'Next thread',
             section: 'Actions' as const,
-            shortcut: '⌥↓',
             run: nextThread,
           },
         ]
@@ -80,7 +69,6 @@ export function CommandPalette({
             id: 'previous-thread',
             title: 'Previous thread',
             section: 'Actions' as const,
-            shortcut: '⌥↑',
             run: previousThread,
           },
         ]
@@ -181,12 +169,6 @@ export function CommandPalette({
             }
           }}
         />
-        <kbd
-          aria-hidden="true"
-          className="shrink-0 rounded-md border border-[var(--hairline)] bg-[var(--surface)] px-1.5 py-0.5 font-mono text-xs text-[var(--text-muted)]"
-        >
-          Esc
-        </kbd>
       </div>
       <div
         className="max-h-[var(--palette-height)] overflow-y-auto p-2"
@@ -218,15 +200,6 @@ export function CommandPalette({
                 onClick={() => run(a)}
               >
                 <span className="truncate">{a.title}</span>
-                {a.shortcut && (
-                  <kbd
-                    aria-hidden="true"
-                    data-slot="command-shortcut"
-                    className="ml-auto shrink-0 rounded-md border border-[var(--hairline)] bg-[var(--surface)] px-1.5 py-0.5 font-mono text-xs text-[var(--text-muted)]"
-                  >
-                    {a.shortcut}
-                  </kbd>
-                )}
               </Button>
             ))}
           </div>

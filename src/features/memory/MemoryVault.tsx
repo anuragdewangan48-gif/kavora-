@@ -349,12 +349,6 @@ export function MemoryVault() {
                   placeholder="What should Kavora remember?"
                   value={newContent}
                   onChange={(event) => setNewContent(event.target.value)}
-                  onKeyDown={(event) => {
-                    if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
-                      event.preventDefault();
-                      handleCreate();
-                    }
-                  }}
                 />
               </div>
               <div className="flex flex-wrap items-center justify-between gap-3">

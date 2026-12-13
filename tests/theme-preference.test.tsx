@@ -145,7 +145,7 @@ describe('shared theme-change path', () => {
       </ThemeProvider>,
     );
 
-    fireEvent.keyDown(window, { key: 'k', metaKey: true });
+    fireEvent.click(screen.getByRole('button', { name: 'Open quick search' }));
     fireEvent.click(await screen.findByRole('option', { name: 'Switch to Dark theme' }));
     expect(htmlTheme()).toBe('dark');
     expect(cachedTheme()).toBe('dark');

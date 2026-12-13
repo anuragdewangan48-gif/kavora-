@@ -1,12 +1,4 @@
-import {
-  act,
-  fireEvent,
-  render,
-  renderHook,
-  screen,
-  waitFor,
-  within,
-} from '@testing-library/react';
+import { act, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { WorkspaceShell } from '@/components/layout/WorkspaceShell';
 import { useWorkspace } from '@/hooks/use-workspace';
@@ -174,31 +166,26 @@ describe('workspace integration', () => {
     expect(messages[messages.length - 1].status).toBe('stopped');
   });
 
-  it('opens the Shortcuts dialog via its global shortcut', async () => {
-    render(<WorkspaceShell />);
-    expect(screen.getByRole('button', { name: /^Settings/ })).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: /^Shortcuts/ })).not.toBeInTheDocument();
-
-    // Shortcuts dialog via its global shortcut.
-    fireEvent.keyDown(window, { key: '/', ctrlKey: true });
-    const shortcutsHeading = await screen.findByRole('heading', { name: 'Keyboard shortcuts' });
-    expect(shortcutsHeading).toBeInTheDocument();
-    const shortcutsDialog = await screen.findByRole('dialog');
-    // Only shortcuts a browser lets the page receive.
-    expect(within(shortcutsDialog).getAllByRole('listitem')).toHaveLength(7);
-    fireEvent.click(screen.getByRole('button', { name: 'Close dialog' }));
-
-    // The prompt minimap is no longer part of the shell.
-    expect(screen.queryByRole('navigation', { name: 'Prompt minimap' })).not.toBeInTheDocument();
-  });
-
-  it('opens Settings and Shortcuts from the command palette', async () => {
-    render(<WorkspaceShell />);
-    fireEvent.keyDown(window, { key: 'k', metaKey: true });
-    const search = await screen.findByRole('combobox');
-    fireEvent.change(search, { target: { value: 'keyboard' } });
-    fireEvent.click(screen.getByRole('option', { name: 'Keyboard shortcuts' }));
-    expect(await screen.findByRole('heading', { name: 'Keyboard shortcuts' })).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Close dialog' }));
+  it('keeps shortcut hints and global handlers out of the workspace', async () => {
+    const { container } = render(<WorkspaceShell />);
+    for (const event of [
+      { key: 'k', metaKey: true },
+      { key: 'b', ctrlKey: true },
+      { key: '/', ctrlKey: true },
+      { key: 'ArrowDown', altKey: true },
+      { key: 'E', ctrlKey: true, shiftKey: true },
+      { key: 'Backspace', ctrlKey: true, shiftKey: true },
+    ]) {
+      expect(fireEvent.keyDown(window, event)).toBe(true);
+    }
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Open quick search' }));
+    const dialog = await screen.findByRole('dialog');
+    expect(
+      dialog.querySelector('kbd, [aria-keyshortcuts], [data-slot="command-shortcut"]'),
+    ).toBeNull();
+    expect(dialog).not.toHaveTextContent(/keyboard shortcuts|[⌘⌥⇧]/i);
+    expect(container.querySelector('[aria-keyshortcuts]')).toBeNull();
+    expect(screen.getByRole('option', { name: 'Settings' })).toBeInTheDocument();
   });
 });
