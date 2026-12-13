@@ -243,7 +243,8 @@ export const ComposerDock = memo(function ComposerDock({
   onDraftChange?: (draft: string) => void;
 }) {
   const [draft, setDraft] = useState(initialDraft);
-  const [inputFocused, setInputFocused] = useState(false);
+  const [isComposing, setIsComposing] = useState(false);
+  const [submissionNonce, setSubmissionNonce] = useState(0);
   const [attachments, setAttachments] = useState<ProcessedAttachment[]>([]);
   const [attachmentsBusy, setAttachmentsBusy] = useState(false);
   const [attachmentReset, setAttachmentReset] = useState(0);
@@ -373,6 +374,7 @@ export const ComposerDock = memo(function ComposerDock({
       draftBufferRef.current = '';
       draftRef.current = '';
       setDraft('');
+      setSubmissionNonce((value) => value + 1);
       onDraftChangeRef.current?.('');
       setAttachments([]);
       setAttachmentReset((value) => value + 1);
@@ -464,6 +466,7 @@ export const ComposerDock = memo(function ComposerDock({
       )
     ) {
       updateDraft('');
+      setSubmissionNonce((value) => value + 1);
       setAttachments([]);
       setAttachmentReset((value) => value + 1);
       if (!isMobileInputContext()) {
@@ -582,13 +585,13 @@ export const ComposerDock = memo(function ComposerDock({
             maxLength={MAX_DRAFT_LENGTH}
             value={draft}
             onChange={(e) => updateDraft(e.target.value)}
-            onFocus={() => setInputFocused(true)}
-            onBlur={() => setInputFocused(false)}
             onCompositionStart={() => {
               isComposingRef.current = true;
+              setIsComposing(true);
             }}
             onCompositionEnd={() => {
               isComposingRef.current = false;
+              setIsComposing(false);
             }}
             onKeyDown={(e) => {
               if (
@@ -606,11 +609,11 @@ export const ComposerDock = memo(function ComposerDock({
               }
             }}
           />
-          {!draft &&
-            !inputFocused &&
-            !streaming &&
-            dictation.status !== 'listening' &&
-            dictation.status !== 'transcribing' && <AnimatedPromptPlaceholder />}
+          <AnimatedPromptPlaceholder
+            isEmpty={draft.length === 0 && !isComposing}
+            isDictating={dictation.status === 'listening' || dictation.status === 'transcribing'}
+            submissionNonce={submissionNonce}
+          />
         </div>
         <div className="kv-composer-attachments">
           <AttachmentTray

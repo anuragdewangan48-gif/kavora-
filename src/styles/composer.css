@@ -808,49 +808,77 @@
   top: 10px;
   left: 4px;
   right: 4px;
-  display: flex;
-  align-items: center;
-  width: max-content;
-  max-width: calc(100% - 8px);
+  display: block;
+  height: 24px;
+  overflow: hidden;
   color: var(--text-faint);
   font-size: 16px;
   line-height: 24px;
+  font-weight: 400;
+  letter-spacing: 0;
   pointer-events: none;
-  white-space: nowrap;
-  transition:
-    opacity 180ms ease,
-    transform 180ms ease;
+  user-select: none;
 }
 
-.kv-composer-prompt-transition {
-  opacity: 0;
-  transform: translateY(-2px);
+.kv-composer-prompt[data-state='hidden'] {
+  display: none;
 }
 
-.kv-composer-prompt-text {
+.kv-composer-prompt-item {
+  position: absolute;
+  inset: 0;
+  display: block;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.kv-composer-prompt-caret {
-  flex: none;
-  width: 1px;
-  height: 1em;
-  margin-left: 2px;
-  background: var(--accent);
-  opacity: 0.55;
-  animation: kv-composer-caret-pulse 2s ease-in-out infinite;
+.kv-composer-prompt-active {
+  opacity: 1;
+  transform: translate3d(0, 0, 0);
 }
 
-.kv-composer-prompt-paused .kv-composer-prompt-caret {
+.kv-composer-prompt-idle {
+  opacity: 0;
+  visibility: hidden;
+  transform: translate3d(0, 10px, 0);
+}
+
+.kv-composer-prompt-enter {
+  will-change: transform, opacity;
+  animation: kv-composer-prompt-enter 320ms var(--ease-enter, cubic-bezier(0.22, 1, 0.36, 1)) 30ms
+    both;
+}
+
+.kv-composer-prompt-exit {
+  will-change: transform, opacity;
+  animation: kv-composer-prompt-exit 260ms var(--ease-standard, cubic-bezier(0.2, 0, 0, 1)) both;
+}
+
+.kv-composer-prompt-paused .kv-composer-prompt-item {
   animation-play-state: paused;
 }
 
-@keyframes kv-composer-caret-pulse {
-  50% {
-    opacity: 0.25;
+@keyframes kv-composer-prompt-enter {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 10px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes kv-composer-prompt-exit {
+  from {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+  to {
+    opacity: 0;
+    transform: translate3d(0, -10px, 0);
   }
 }
 
