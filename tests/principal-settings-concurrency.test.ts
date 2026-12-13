@@ -13,7 +13,9 @@ function request(patch: unknown, expectedVersion?: number): Request {
   });
   if (expectedVersion !== undefined) headers.set('if-match', `"${expectedVersion}"`);
   return new Request('https://settings.test/api/settings', {
-    method: 'PATCH', headers, body: JSON.stringify(patch),
+    method: 'PATCH',
+    headers,
+    body: JSON.stringify(patch),
   });
 }
 
@@ -33,14 +35,22 @@ afterEach(() => {
 
 describe('settings optimistic concurrency', () => {
   it('rejects a stale If-Match version before issuing a write', async () => {
-    const fetchMock = vi.fn<typeof fetch>(async () => Response.json([{
-      data: { appearance: { theme: 'dark' } }, version: 5, updated_at: '2026-12-03T00:00:00Z',
-    }]));
+    const fetchMock = vi.fn<typeof fetch>(async () =>
+      Response.json([
+        {
+          data: { appearance: { theme: 'dark' } },
+          version: 5,
+          updated_at: '2026-12-03T00:00:00Z',
+        },
+      ]),
+    );
     vi.stubGlobal('fetch', fetchMock);
 
     const response = await PATCH(request({ appearance: { theme: 'light' } }, 4));
     expect(response.status).toBe(409);
-    await expect(response.json()).resolves.toMatchObject({ error: { code: 'VERSION_CONFLICT', currentVersion: 5 } });
+    await expect(response.json()).resolves.toMatchObject({
+      error: { code: 'VERSION_CONFLICT', currentVersion: 5 },
+    });
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
@@ -57,6 +67,94 @@ describe('settings optimistic concurrency', () => {
     const response = await PATCH(request({ chat: { defaultExtendedThinking: false } }));
     expect(response.status).toBe(409);
     await expect(response.json()).resolves.toMatchObject({ error: { code: 'VERSION_CONFLICT' } });
+  });
+
+  it('acknowledges an outdated device mutation without overwriting the newer preference', async () => {
+    const newerAt = Date.now();
+    const fetchMock = vi.fn<typeof fetch>(async (_input, init) => {
+      expect(init?.method).toBeUndefined();
+      return Response.json([
+        {
+          data: { appearance: { theme: 'dark' } },
+          version: 9,
+          updated_at: new Date(newerAt).toISOString(),
+          field_versions: {
+            'appearance.theme': { at: newerAt, id: 'new-device-write-0001' },
+          },
+        },
+      ]);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const staleRequest = new Request('https://settings.test/api/settings', {
+      method: 'PATCH',
+      headers: {
+        authorization: 'Bearer user-token',
+        'content-type': 'application/json',
+        'x-settings-write-at': String(newerAt - 1_000),
+        'x-settings-write-id': 'old-device-write-0001',
+      },
+      body: JSON.stringify({ appearance: { theme: 'light' } }),
+    });
+    const response = await PATCH(staleRequest);
+
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toMatchObject({
+      data: { appearance: { theme: 'dark' } },
+      version: 9,
+      accepted: false,
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not let a newer mutation to one field block an older disjoint field update', async () => {
+    const newerAt = Date.now();
+    const fetchMock = vi.fn<typeof fetch>(async (_input, init) => {
+      if (!init?.method) {
+        return Response.json([
+          {
+            data: { appearance: { theme: 'dark', textSize: 'default' } },
+            settings: { appearance: { theme: 'dark', textSize: 'default' } },
+            version: 9,
+            updated_at: new Date(newerAt).toISOString(),
+            field_versions: {
+              'appearance.theme': { at: newerAt, id: 'new-device-write-0001' },
+            },
+          },
+        ]);
+      }
+      expect(init.method).toBe('PATCH');
+      expect(JSON.parse(String(init.body))).toMatchObject({
+        data: { appearance: { theme: 'dark', textSize: 'large' } },
+        settings: { appearance: { theme: 'dark', textSize: 'large' } },
+        field_versions: expect.objectContaining({
+          'appearance.textSize': expect.objectContaining({
+            id: expect.stringContaining('old-device-write-0001'),
+          }),
+          'appearance.theme': expect.objectContaining({ id: 'new-device-write-0001' }),
+        }),
+      });
+      return Response.json([{ updated_at: new Date().toISOString() }]);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const response = await PATCH(
+      new Request('https://settings.test/api/settings', {
+        method: 'PATCH',
+        headers: {
+          authorization: 'Bearer user-token',
+          'content-type': 'application/json',
+          'x-settings-write-at': String(newerAt - 1_000),
+          'x-settings-write-id': 'old-device-write-0001',
+        },
+        body: JSON.stringify({ appearance: { textSize: 'large' } }),
+      }),
+    );
+
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toMatchObject({
+      data: { appearance: { theme: 'dark', textSize: 'large' } },
+    });
   });
 
   it('does not upsert over a concurrent first write', async () => {

@@ -4,6 +4,8 @@ import { ThemeProvider } from '@/components/layout/theme-provider';
 import { Toaster } from '@/components/ui/sonner';
 import { WorkspaceShell } from '@/components/layout/WorkspaceShell';
 import { AppearanceSection } from '@/features/settings/sections/AppearanceSection';
+import { useThemePreference } from '@/features/settings/use-theme-preference';
+import { signInWithPassword, signOut } from '@/features/settings/use-settings';
 import { SETTINGS_CACHE_KEY } from '@/features/settings/settings-schema';
 
 const OLD_SERVER_SETTINGS = {
@@ -79,6 +81,23 @@ function openMenu(label: string) {
   fireEvent.pointerDown(screen.getByRole('button', { name: label }), { button: 0, ctrlKey: false });
 }
 
+function RapidThemeChanger() {
+  const { setThemePreference } = useThemePreference();
+  return (
+    <button
+      type="button"
+      onClick={() => {
+        const choices = ['dark', 'light', 'system'];
+        for (let index = 0; index < 20; index += 1) {
+          setThemePreference(choices[index % choices.length]);
+        }
+      }}
+    >
+      Rapidly change theme
+    </button>
+  );
+}
+
 function stubMatchMedia(matches: boolean) {
   window.matchMedia = vi.fn().mockImplementation(() => ({
     matches,
@@ -110,6 +129,7 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
   document.documentElement.className = '';
 });
 
@@ -228,6 +248,101 @@ describe('shared theme-change path', () => {
     );
   });
 
+  it('coalesces 20 rapid signed-in theme changes into one final write', async () => {
+    seedAuthSession();
+    const patches: Array<Record<string, unknown>> = [];
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input) === '/api/settings' && init?.method === 'PATCH') {
+        patches.push(JSON.parse(String(init.body)) as Record<string, unknown>);
+        return Response.json({
+          data: OLD_SERVER_SETTINGS,
+          version: 2,
+          updatedAt: new Date().toISOString(),
+        });
+      }
+      if (String(input) === '/api/settings') {
+        return Response.json({
+          data: OLD_SERVER_SETTINGS,
+          version: 1,
+          updatedAt: '2026-01-01T00:00:00.000Z',
+        });
+      }
+      return new Response('not found', { status: 404 });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    render(
+      <ThemeProvider>
+        <RapidThemeChanger />
+      </ThemeProvider>,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Rapidly change theme' }));
+
+    await waitFor(() => expect(patches).toHaveLength(1), { timeout: 3000 });
+    expect(patches[0]).toEqual({ appearance: { theme: 'light' } });
+    expect(cachedTheme()).toBe('light');
+  });
+
+  it('signs out and back in cleanly, then syncs with the renewed account token', async () => {
+    seedAuthSession();
+    vi.stubEnv('NEXT_PUBLIC_SUPABASE_URL', 'https://testref.supabase.co');
+    vi.stubEnv('NEXT_PUBLIC_SUPABASE_ANON_KEY', 'public-test-key');
+    localStorage.setItem(
+      SETTINGS_CACHE_KEY,
+      JSON.stringify({
+        data: OLD_SERVER_SETTINGS,
+        updatedAt: Date.now(),
+        syncPending: true,
+        accountId: 'user-123',
+      }),
+    );
+    const patchHeaders: Headers[] = [];
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.includes('/auth/v1/logout')) return new Response(null, { status: 204 });
+      if (url.includes('/auth/v1/token?grant_type=password')) {
+        return Response.json({
+          access_token: 'signed-in-again-token',
+          refresh_token: 'refresh-again-token',
+          expires_at: Math.floor(Date.now() / 1000) + 3600,
+          user: { id: 'user-123', email: 'areeba@example.com', user_metadata: {} },
+        });
+      }
+      if (url === '/api/settings' && init?.method === 'PATCH') {
+        patchHeaders.push(new Headers(init.headers));
+        return Response.json({
+          data: OLD_SERVER_SETTINGS,
+          version: 2,
+          updatedAt: new Date().toISOString(),
+        });
+      }
+      if (url === '/api/settings') {
+        return Response.json({
+          data: OLD_SERVER_SETTINGS,
+          version: 1,
+          updatedAt: '2026-01-01T00:00:00.000Z',
+        });
+      }
+      return new Response('not found', { status: 404 });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    await signOut();
+    expect(localStorage.getItem(SETTINGS_CACHE_KEY)).toBeNull();
+    await expect(signInWithPassword('areeba@example.com', 'password')).resolves.toMatchObject({
+      id: 'user-123',
+    });
+
+    render(
+      <ThemeProvider>
+        <RapidThemeChanger />
+      </ThemeProvider>,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Rapidly change theme' }));
+    await waitFor(() => expect(patchHeaders.length).toBeGreaterThan(0), { timeout: 3000 });
+    expect(patchHeaders[0].get('authorization')).toBe('Bearer signed-in-again-token');
+  });
+
   it('a stale server copy cannot overwrite a freshly chosen theme', async () => {
     seedAuthSession();
     stubSettingsFetch();
@@ -262,11 +377,18 @@ describe('shared theme-change path', () => {
     expect(cachedTheme()).toBe('dark');
   });
 
-  it('keeps a theme change local when the settings API rejects the account sync', async () => {
+  it('preserves local settings through temporary network failure and syncs after reconnect', async () => {
     seedAuthSession();
+    let offline = true;
     const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       if (String(input) === '/api/settings' && init?.method === 'PATCH') {
-        return Response.json({ error: { code: 'STORAGE_UNAVAILABLE' } }, { status: 503 });
+        if (offline)
+          return Response.json({ error: { code: 'STORAGE_UNAVAILABLE' } }, { status: 503 });
+        return Response.json({
+          data: OLD_SERVER_SETTINGS,
+          version: 2,
+          updatedAt: new Date().toISOString(),
+        });
       }
       if (String(input) === '/api/settings') {
         return Response.json({
@@ -293,11 +415,27 @@ describe('shared theme-change path', () => {
     expect(localStorage.getItem('theme')).toBe('dark');
 
     expect(
-      await screen.findByText('Could not sync settings. Your change is saved on this device.'),
+      await screen.findByText(
+        'Could not sync settings. Your change is saved on this device.',
+        {},
+        { timeout: 3000 },
+      ),
     ).toBeInTheDocument();
     expect(htmlTheme()).toBe('dark');
     expect(localStorage.getItem('theme')).toBe('dark');
     expect(cachedTheme()).toBe('dark');
+    expect(JSON.parse(localStorage.getItem(SETTINGS_CACHE_KEY) ?? '{}').syncPending).toBe(true);
+
+    offline = false;
+    window.dispatchEvent(new Event('online'));
+    await waitFor(() => {
+      const patches = fetchMock.mock.calls.filter(([, init]) => init?.method === 'PATCH');
+      expect(patches.length).toBeGreaterThan(4);
+    });
+    await waitFor(() =>
+      expect(JSON.parse(localStorage.getItem(SETTINGS_CACHE_KEY) ?? '{}').syncPending).toBe(false),
+    );
+    expect(htmlTheme()).toBe('dark');
   });
 
   it('defaults to Light even when the operating system prefers Dark', async () => {

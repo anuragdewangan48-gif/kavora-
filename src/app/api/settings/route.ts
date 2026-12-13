@@ -58,9 +58,54 @@ interface StoredRow {
   settings?: unknown;
   version?: unknown;
   updated_at?: unknown;
+  field_versions?: unknown;
 }
 
 type SettingsOperation = 'select' | 'insert' | 'update';
+
+type SettingsFieldPath =
+  | 'appearance.theme'
+  | 'appearance.textSize'
+  | 'chat.responseStyle'
+  | 'chat.defaultExtendedThinking'
+  | 'chat.webSearchDefault'
+  | 'chat.deepResearchDefault'
+  | 'chat.systemInstructions';
+
+type FieldVersions = Partial<Record<SettingsFieldPath, { at: number; id: string }>>;
+
+const SETTINGS_FIELD_PATHS: ReadonlyArray<{
+  section: 'appearance' | 'chat';
+  key: string;
+  path: SettingsFieldPath;
+}> = [
+  { section: 'appearance', key: 'theme', path: 'appearance.theme' },
+  { section: 'appearance', key: 'textSize', path: 'appearance.textSize' },
+  { section: 'chat', key: 'responseStyle', path: 'chat.responseStyle' },
+  { section: 'chat', key: 'defaultExtendedThinking', path: 'chat.defaultExtendedThinking' },
+  { section: 'chat', key: 'webSearchDefault', path: 'chat.webSearchDefault' },
+  { section: 'chat', key: 'deepResearchDefault', path: 'chat.deepResearchDefault' },
+  { section: 'chat', key: 'systemInstructions', path: 'chat.systemInstructions' },
+];
+
+function parseFieldVersions(value: unknown): FieldVersions {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return {};
+  const parsed: FieldVersions = {};
+  for (const { path } of SETTINGS_FIELD_PATHS) {
+    const entry = (value as Record<string, unknown>)[path];
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) continue;
+    const { at, id } = entry as { at?: unknown; id?: unknown };
+    if (
+      typeof at === 'number' &&
+      Number.isSafeInteger(at) &&
+      typeof id === 'string' &&
+      /^[A-Za-z0-9._:-]{8,128}$/.test(id)
+    ) {
+      parsed[path] = { at, id };
+    }
+  }
+  return parsed;
+}
 
 /** Keep Supabase diagnostics useful without logging upstream details or secrets. */
 async function logSupabaseRejection(
@@ -106,12 +151,17 @@ async function readStoredRow(
   userId: string,
   token: string,
   signal: AbortSignal,
-): Promise<{ data: unknown; version: number; updatedAt: string | null } | null> {
+): Promise<{
+  data: unknown;
+  version: number;
+  updatedAt: string | null;
+  fieldVersions: Record<string, { at: number; id: string }>;
+} | null> {
   const config = supabaseConfig();
   if (!config) return null;
   try {
     const response = await fetch(
-      `${config.url}/rest/v1/user_settings?user_id=eq.${encodeURIComponent(userId)}&select=data,settings,version,updated_at`,
+      `${config.url}/rest/v1/user_settings?user_id=eq.${encodeURIComponent(userId)}&select=data,settings,version,updated_at,field_versions`,
       {
         headers: { apikey: config.key, Authorization: `Bearer ${token}` },
         signal: AbortSignal.any([signal, AbortSignal.timeout(10_000)]),
@@ -130,6 +180,7 @@ async function readStoredRow(
       data: storedSettingsData(row),
       version: typeof row.version === 'number' ? row.version : 1,
       updatedAt: typeof row.updated_at === 'string' ? row.updated_at : null,
+      fieldVersions: parseFieldVersions(row.field_versions),
     };
   } catch {
     throw new Error('Settings read failed');
@@ -148,6 +199,7 @@ async function writeStoredRow(
   data: unknown,
   version: number,
   expectedVersion: number | null,
+  fieldVersions: FieldVersions,
   signal: AbortSignal,
 ): Promise<SettingsWriteResult> {
   const config = supabaseConfig();
@@ -169,8 +221,24 @@ async function writeStoredRow(
       },
       body: JSON.stringify(
         existing
-          ? { user_id: userId, owner_id: userId, data, settings: data, version }
-          : [{ user_id: userId, owner_id: userId, data, settings: data, version }],
+          ? {
+              user_id: userId,
+              owner_id: userId,
+              data,
+              settings: data,
+              version,
+              field_versions: fieldVersions,
+            }
+          : [
+              {
+                user_id: userId,
+                owner_id: userId,
+                data,
+                settings: data,
+                version,
+                field_versions: fieldVersions,
+              },
+            ],
       ),
       signal: AbortSignal.any([signal, AbortSignal.timeout(10_000)]),
       cache: 'no-store',
@@ -215,6 +283,71 @@ function versionConflictResponse(headers: Headers, currentVersion?: number): Res
 function bearerToken(request: Request): string {
   const header = request.headers.get('authorization') ?? '';
   return header.startsWith('Bearer ') ? header.slice('Bearer '.length).trim() : '';
+}
+
+function settingsWriteOrder(
+  request: Request,
+): { clientUpdatedAt: number; clientWriteId: string } | null {
+  const rawAt = request.headers.get('x-settings-write-at');
+  const rawId = request.headers.get('x-settings-write-id');
+  // Older clients and internal callers remain compatible; they are ordered by
+  // server arrival time and cannot supply an unvalidated conflict key.
+  if (rawAt === null && rawId === null) {
+    return { clientUpdatedAt: Date.now(), clientWriteId: `server-${crypto.randomUUID()}` };
+  }
+  if (
+    rawAt === null ||
+    rawId === null ||
+    !/^\d{1,16}$/.test(rawAt) ||
+    !/^[A-Za-z0-9._:-]{8,128}$/.test(rawId)
+  ) {
+    return null;
+  }
+  const clientUpdatedAt = Number(rawAt);
+  const now = Date.now();
+  if (
+    !Number.isSafeInteger(clientUpdatedAt) ||
+    clientUpdatedAt < 0 ||
+    clientUpdatedAt > now + 5 * 60_000
+  ) {
+    return null;
+  }
+  return { clientUpdatedAt, clientWriteId: rawId };
+}
+
+function countSettingsFields(patch: ReturnType<typeof settingsPatchSchema.parse>): number {
+  const sections = patch as Record<string, Record<string, unknown> | undefined>;
+  return SETTINGS_FIELD_PATHS.reduce(
+    (count, { section, key }) =>
+      count + Number(Boolean(sections[section] && Object.hasOwn(sections[section]!, key))),
+    0,
+  );
+}
+
+function acceptNewerFields(
+  patch: ReturnType<typeof settingsPatchSchema.parse>,
+  currentVersions: FieldVersions,
+  incoming: { clientUpdatedAt: number; clientWriteId: string },
+): { patch: ReturnType<typeof settingsPatchSchema.parse>; fieldVersions: FieldVersions } {
+  const accepted: ReturnType<typeof settingsPatchSchema.parse> = {};
+  const fieldVersions: FieldVersions = { ...currentVersions };
+  const acceptedSections = accepted as Record<string, Record<string, unknown>>;
+  const patchSections = patch as Record<string, Record<string, unknown> | undefined>;
+
+  for (const { section, key, path } of SETTINGS_FIELD_PATHS) {
+    const sectionPatch = patchSections[section];
+    if (!sectionPatch || !Object.hasOwn(sectionPatch, key)) continue;
+    const previous = currentVersions[path];
+    const isOlder = previous
+      ? incoming.clientUpdatedAt < previous.at ||
+        (incoming.clientUpdatedAt === previous.at && incoming.clientWriteId <= previous.id)
+      : false;
+    if (isOlder) continue;
+    acceptedSections[section] ??= {};
+    acceptedSections[section][key] = sectionPatch[key];
+    fieldVersions[path] = { at: incoming.clientUpdatedAt, id: incoming.clientWriteId };
+  }
+  return { patch: accepted, fieldVersions };
 }
 
 /**
@@ -316,6 +449,14 @@ export async function PATCH(request: Request): Promise<Response> {
     );
   }
 
+  const writeOrder = settingsWriteOrder(request);
+  if (!writeOrder) {
+    return Response.json(
+      { error: { code: 'VALIDATION_ERROR', message: 'Invalid settings mutation order.' } },
+      { status: 400, headers },
+    );
+  }
+
   let stored: Awaited<ReturnType<typeof readStoredRow>>;
   try {
     stored = await readStoredRow(user.id, bearerToken(request), request.signal);
@@ -345,7 +486,25 @@ export async function PATCH(request: Request): Promise<Response> {
   }
 
   const current = stored ? parseStoredSettings(stored.data) : DEFAULT_SETTINGS;
-  const merged = mergeSettings(current, parsed.data);
+  const { patch: acceptedPatch, fieldVersions } = acceptNewerFields(
+    parsed.data,
+    stored?.fieldVersions ?? {},
+    writeOrder,
+  );
+  if (!acceptedPatch.appearance && !acceptedPatch.chat) {
+    headers.set('ETag', `"${currentVersion}"`);
+    return Response.json(
+      {
+        data: current,
+        version: currentVersion,
+        updatedAt: stored?.updatedAt ?? null,
+        accepted: false,
+      },
+      { headers },
+    );
+  }
+
+  const merged = mergeSettings(current, acceptedPatch);
   const version = currentVersion + 1;
   const saved = await writeStoredRow(
     user.id,
@@ -353,6 +512,7 @@ export async function PATCH(request: Request): Promise<Response> {
     merged,
     version,
     stored?.version ?? null,
+    fieldVersions,
     request.signal,
   );
   if (saved.status === 'conflict') return versionConflictResponse(headers);
@@ -364,7 +524,12 @@ export async function PATCH(request: Request): Promise<Response> {
   }
   headers.set('ETag', `"${version}"`);
   return Response.json(
-    { data: merged, version, updatedAt: saved.updatedAt ?? new Date().toISOString() },
+    {
+      data: merged,
+      version,
+      updatedAt: saved.updatedAt ?? new Date().toISOString(),
+      accepted: countSettingsFields(acceptedPatch) === countSettingsFields(parsed.data),
+    },
     { headers },
   );
 }
