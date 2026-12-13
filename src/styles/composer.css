@@ -799,7 +799,7 @@
   min-width: 0;
 }
 
-.kv-composer-input-wrap:has(.kv-composer-prompt) .kv-composer-input::placeholder {
+.kv-composer-input-wrap:not(:focus-within):has(.kv-composer-prompt) .kv-composer-input::placeholder {
   color: transparent;
 }
 
@@ -820,7 +820,8 @@
   user-select: none;
 }
 
-.kv-composer-prompt[data-state='hidden'] {
+.kv-composer-prompt[data-state='hidden'],
+.kv-composer-input-wrap:focus-within .kv-composer-prompt {
   display: none;
 }
 
@@ -830,7 +831,7 @@
   display: block;
   min-width: 0;
   overflow: hidden;
-  text-overflow: ellipsis;
+  text-overflow: clip;
   white-space: nowrap;
 }
 

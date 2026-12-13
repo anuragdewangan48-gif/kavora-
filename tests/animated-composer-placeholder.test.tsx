@@ -80,7 +80,7 @@ describe('intelligent animated composer placeholder', () => {
     const input = screen.getByLabelText('Message Kavora') as HTMLTextAreaElement;
     const layer = container.querySelector('[data-testid="animated-prompt"]')!;
 
-    // Focusing an empty composer keeps the placeholder visible.
+    // The decorative layer remains mounted while focus styling hides it.
     fireEvent.focus(input);
     expect(layer).toHaveAttribute('data-state', 'visible');
 

@@ -3,14 +3,14 @@
 import { memo, useEffect, useLayoutEffect, useRef, useState } from 'react';
 
 export const ROTATING_PLACEHOLDER_PROMPTS = [
-  'Explain something complicated in simple terms...',
-  'Help me write a professional email...',
-  'Research a topic and compare the findings...',
-  'Summarize this document...',
-  'Find and fix an error in my code...',
-  'Turn my idea into a clear action plan...',
-  'Analyze this information and find insights...',
-  'Help me understand a difficult concept...',
+  'Explain something complicated in simple terms',
+  'Help me write a professional email',
+  'Research a topic and compare the findings',
+  'Summarize this document',
+  'Find and fix an error in my code',
+  'Turn my idea into a clear action plan',
+  'Analyze this information and find insights',
+  'Help me understand a difficult concept',
 ] as const;
 
 export const ROTATION_INTERVAL_MS = 2800;
