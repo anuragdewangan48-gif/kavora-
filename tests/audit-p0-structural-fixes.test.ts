@@ -44,22 +44,23 @@ const flagshipBoxRule = (): string => {
   return match[1];
 };
 
-describe('P0.1 — Instrument Serif is self-hosted through next/font/local', () => {
+describe('P0.1 — Newsreader is self-hosted through next/font/local', () => {
   it('loads the existing local font asset with swap and a metric-adjusted fallback', () => {
     expect(layout).toMatch(/import\s+localFont\s+from\s+'next\/font\/local'/);
     expect(layout).toMatch(
-      /@fontsource\/instrument-serif\/files\/instrument-serif-latin-400-normal\.woff2/,
+      /@fontsource-variable\/newsreader\/files\/newsreader-latin-wght-normal\.woff2/,
     );
+    expect(layout).toMatch(/weight:\s*'200 800'/);
     expect(layout).toMatch(/display:\s*'swap'/);
-    expect(layout).toMatch(/variable:\s*'--font-instrument-serif'/);
+    expect(layout).toMatch(/variable:\s*'--font-newsreader'/);
     expect(layout).toMatch(/adjustFontFallback:\s*'Times New Roman'/);
-    expect(layout).not.toMatch(/next\/font\/google|Newsreader/);
+    expect(layout).not.toMatch(/next\/font\/google/);
   });
 
-  it('wires --font-display to the local Instrument Serif variable', () => {
-    expect(tokens).toMatch(/--font-display:\s*var\(--font-instrument-serif\), Georgia, serif;/);
+  it('wires --font-display to the local Newsreader variable', () => {
+    expect(tokens).toMatch(/--font-display:\s*var\(--font-newsreader\), Georgia, serif;/);
     expect(premium).not.toContain('--font-display');
-    expect(tokens).not.toContain("--font-newsreader: 'Newsreader Variable'");
+    expect(tokens).not.toContain('--font-instrument-serif');
   });
 });
 

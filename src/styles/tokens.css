@@ -119,7 +119,7 @@
     --font-code: var(--font-jetbrains), monospace;
     --font-mono: var(--font-code);
     --font-heading: var(--font-ui);
-    --font-display: var(--font-instrument-serif), Georgia, serif;
+    --font-display: var(--font-newsreader), Georgia, serif;
     --font-greeting: var(--font-display);
     --background: var(--bg);
     --foreground: var(--text);
