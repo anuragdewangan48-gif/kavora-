@@ -1,31 +1,18 @@
-import { useId, useRef, useState, type CSSProperties, type MouseEvent } from 'react';
+import { useEffect, useId, useRef, useState, type CSSProperties, type MouseEvent } from 'react';
 import { CalendarRange, ChevronRight, Lightbulb, PenLine, type LucideIcon } from 'lucide-react';
 import { ProviderMark } from '@/components/plugins/ProviderMark';
 import { Dialog } from '@/components/ui';
 import { GitHubStarterForm } from './GitHubStarterForm';
 
-export interface StarterChoice {
-  /** Short plain-language label shown in the chooser. */
-  label: string;
-  /** The full prompt handed to the composer when this choice is picked. */
-  prompt: string;
-}
-
 interface StarterCard {
-  /** Chip label — plain language, never internal jargon. */
   title: string;
-  /** One line on what the category is for (chooser subhead + full hint). */
   description: string;
-  /** Concise visible outcome that makes the welcome list scannable. */
   summary: string;
 }
 
 export interface StarterPrompt extends StarterCard {
   kind: 'text';
-  /** The default draft; always `choices[0].prompt`, filled by `defineStarter`. */
   prompt: string;
-  /** The choose step: every prompt the user can launch from this category. */
-  choices: readonly StarterChoice[];
   icon: LucideIcon;
   extended: boolean;
 }
@@ -34,92 +21,47 @@ interface GitHubStarter extends StarterCard {
   kind: 'github';
 }
 
-/** Author the choices once; the category default is simply its first choice. */
-function defineStarter(starter: Omit<StarterPrompt, 'kind' | 'prompt'>): StarterPrompt {
-  return { ...starter, kind: 'text', prompt: starter.choices[0].prompt };
-}
-
 export const TEXT_STARTER_PROMPTS: readonly StarterPrompt[] = [
-  defineStarter({
-    title: 'Understand a topic',
-    description: 'Turn any confusing topic into one clear mental model.',
-    summary: 'Plain-language explanations',
+  {
+    kind: 'text',
+    title: 'Research',
+    summary: 'Answers, ideas, and comparisons',
+    description: 'Explore topics, find answers and compare ideas.',
+    prompt: 'Research the topic I provide, explain the key findings clearly, and compare perspectives where useful.',
     icon: Lightbulb,
     extended: true,
-    choices: [
-      {
-        label: 'How solar panels turn sunlight into electricity',
-        prompt:
-          'Explain how solar panels turn sunlight into electricity, starting from the one idea that makes the rest click, then build up step by step with a concrete example I can picture.',
-      },
-      {
-        label: 'What actually happens when you get a vaccine',
-        prompt:
-          'Explain what happens in your body after a vaccine shot, from the first immune response through lasting protection, in plain language with one analogy that makes it stick.',
-      },
-      {
-        label: 'How compound interest grows savings over time',
-        prompt:
-          'Explain how compound interest grows savings over time with a concrete number example I can reuse, and show where the usual double-your-money rule of thumb breaks down.',
-      },
-    ],
-  }),
-  defineStarter({
-    title: 'Draft a message',
-    description: 'Draft an email, message, or post that sounds like me.',
-    summary: 'Emails, notes, and replies',
+  },
+  {
+    kind: 'text',
+    title: 'Write',
+    summary: 'Emails, documents, and content',
+    description: 'Create emails, documents and polished writing.',
+    prompt: 'Help me write or improve the content I describe. Make it clear, polished and appropriate for its intended audience.',
     icon: PenLine,
     extended: true,
-    choices: [
-      {
-        label: 'A polite email declining an invitation',
-        prompt:
-          'Write a polite email declining a social invitation: warm and brief, with an honest reason that does not sound evasive, and a suggestion to catch up another time.',
-      },
-      {
-        label: 'A message to my landlord about a repair',
-        prompt:
-          'Write a short message to my landlord about a repair that has been waiting three weeks, referencing what was promised before and asking for a specific date it will be done.',
-      },
-      {
-        label: 'A thank-you note after a job interview',
-        prompt:
-          'Write a concise thank-you note after a job interview that mentions one specific thing we discussed, restates my interest, and does not sound like a generic template.',
-      },
-    ],
-  }),
-  defineStarter({
-    title: 'Plan next steps',
-    description: 'Break a goal into practical steps and a workable schedule.',
-    summary: 'Checklists and schedules',
+  },
+  {
+    kind: 'text',
+    title: 'Analyze',
+    summary: 'Files, summaries, and insights',
+    description: 'Summarize files and uncover useful insights.',
+    prompt: 'Analyze the file or text I provide. Summarize the important information, extract key insights and explain the findings clearly.',
     icon: CalendarRange,
     extended: true,
-    choices: [
-      {
-        label: 'A weekend trip on a tight budget',
-        prompt:
-          'Plan a two-day weekend trip on a tight budget: a realistic itinerary with costs, travel time, one thing to book early, and a cheaper alternative for each major expense.',
-      },
-      {
-        label: 'My study schedule for next month',
-        prompt:
-          'Plan a study schedule for the next month around my existing commitments: weekly chunks, daily sessions that fit my energy, and review days before each deadline.',
-      },
-      {
-        label: 'Moving to a new city, step by step',
-        prompt:
-          'Plan a move to a new city step by step, starting six weeks out: documents, budget, what to pack first, and the three things people most often forget until it is too late.',
-      },
-    ],
-  }),
+  },
 ];
+
+// Intrinsic widths of the original labels at the mobile breakpoint, measured
+// before changing the copy. Desktop grid tracks remain untouched.
+const MOBILE_BREAKPOINT = 767;
+const MOBILE_CHIP_MIN_WIDTHS = [180.6875, 162.71875, 156.09375, 160.203125];
 
 export const STARTER_PROMPTS: readonly (StarterPrompt | GitHubStarter)[] = [
   ...TEXT_STARTER_PROMPTS,
   {
     kind: 'github',
-    title: 'Review my repo',
-    description: 'Review a connected GitHub repository for practical improvements.',
+    title: 'Review repo',
+    description: 'Inspect GitHub repositories, code and issues without modifying anything.',
     summary: 'Read-only GitHub review',
   },
 ];
@@ -138,24 +80,30 @@ export function StarterPrompts({
   const summaryId = useId();
   // The chip that opened the chooser — focus returns here on a plain dismiss.
   const chipRef = useRef<HTMLButtonElement | null>(null);
-  const firstChoiceRef = useRef<HTMLButtonElement | null>(null);
+  const [mobile, setMobile] = useState(false);
+  useEffect(() => {
+    if (typeof window.matchMedia !== 'function') return;
+    const query = window.matchMedia(`(max-width: ${MOBILE_BREAKPOINT}px)`);
+    const update = () => setMobile(query.matches);
+    update();
+    query.addEventListener('change', update);
+    return () => query.removeEventListener('change', update);
+  }, []);
   const pickedRef = useRef(false);
 
   const handleOpen = (
     starter: StarterPrompt | GitHubStarter,
     event: MouseEvent<HTMLButtonElement>,
   ) => {
+    if (disabled) return;
+    if (starter.kind === 'text') {
+      onSelect(starter);
+      return;
+    }
     chipRef.current = event.currentTarget;
     pickedRef.current = false;
     setActive(starter);
     setOpen(true);
-  };
-
-  const handlePick = (choice: StarterChoice) => {
-    if (active?.kind !== 'text' || disabled) return;
-    pickedRef.current = true;
-    onSelect({ ...active, prompt: choice.prompt });
-    setOpen(false);
   };
 
   const handleGitHubSend = (prompt: string, repository: string) => {
@@ -163,14 +111,6 @@ export function StarterPrompts({
     pickedRef.current = true;
     setOpen(false);
     return true;
-  };
-
-  const handleOpenAutoFocus = (event: Event) => {
-    if (active?.kind !== 'text') return;
-    // Land on the first choice, not the close button: this dialog exists to
-    // pick one of the listed prompts.
-    event.preventDefault();
-    firstChoiceRef.current?.focus();
   };
 
   const handleCloseAutoFocus = (event: Event) => {
@@ -197,11 +137,11 @@ export function StarterPrompts({
               key={starter.title}
               type="button"
               className="kv-starter-chip"
-              style={{ '--i': index } as CSSProperties}
+              style={{ '--i': index, ...(mobile ? { minWidth: MOBILE_CHIP_MIN_WIDTHS[index] } : {}) } as CSSProperties}
               title={starter.description}
               aria-label={starter.title}
               aria-describedby={descriptionId}
-              aria-haspopup="dialog"
+              aria-haspopup={starter.kind === 'github' ? 'dialog' : undefined}
               disabled={disabled}
               onClick={(event) => handleOpen(starter, event)}
             >
@@ -239,28 +179,11 @@ export function StarterPrompts({
         onOpenChange={setOpen}
         title={active?.title ?? ''}
         contentClassName="kv-starter-sheet"
-        onOpenAutoFocus={handleOpenAutoFocus}
         onCloseAutoFocus={handleCloseAutoFocus}
       >
         <p className="kv-starter-dialog-desc">{active?.description}</p>
         {active?.kind === 'github' ? (
           open && <GitHubStarterForm disabled={disabled} onSend={handleGitHubSend} />
-        ) : active?.kind === 'text' ? (
-          <ul className="kv-starter-choices">
-            {active.choices.map((choice, index) => (
-              <li key={choice.label}>
-                <button
-                  ref={index === 0 ? firstChoiceRef : undefined}
-                  type="button"
-                  className="kv-starter-choice"
-                  onClick={() => handlePick(choice)}
-                >
-                  <span>{choice.label}</span>
-                  <ChevronRight aria-hidden="true" size={15} />
-                </button>
-              </li>
-            ))}
-          </ul>
         ) : null}
       </Dialog>
     </section>

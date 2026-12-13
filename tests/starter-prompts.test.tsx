@@ -19,113 +19,47 @@ vi.mock('@/features/plugins/ui/api', async (importOriginal) => ({
 }));
 
 describe('authored starter prompts', () => {
-  it('offers four distinct, fully authored workflow categories', () => {
-    expect(STARTER_PROMPTS.map((starter) => starter.title)).toEqual([
-      'Understand a topic',
-      'Draft a message',
-      'Plan next steps',
-      'Review my repo',
-    ]);
-    const allPrompts = TEXT_STARTER_PROMPTS.flatMap((starter) =>
-      starter.choices.map((choice) => choice.prompt),
-    );
-    expect(new Set(allPrompts).size).toBe(allPrompts.length);
-    for (const starter of TEXT_STARTER_PROMPTS) {
-      expect(starter.title.length).toBeGreaterThan(12);
-      expect(starter.description.length).toBeGreaterThan(30);
-      expect(starter.choices.length).toBeGreaterThanOrEqual(3);
-      // The category's default prompt is its first choice — one authored string,
-      // never a drifted copy.
-      expect(starter.choices[0].prompt).toBe(starter.prompt);
-      for (const choice of starter.choices) {
-        expect(choice.label.length).toBeGreaterThan(20);
-        expect(choice.prompt.length).toBeGreaterThan(100);
-      }
-    }
-  });
-
-  it('asks which prompt to run instead of injecting on chip click', async () => {
+  it('offers the exact content and immediately selects each draft', () => {
     const onSelect = vi.fn();
     render(<StarterPrompts onSelect={onSelect} onGitHubSend={() => false} />);
-    const starter = TEXT_STARTER_PROMPTS[0];
-
-    const chip = screen.getByRole('button', { name: starter.title });
-    expect(chip).toHaveAttribute('aria-haspopup', 'dialog');
-    fireEvent.click(chip);
-
-    const dialog = await screen.findByRole('dialog');
-    expect(onSelect).not.toHaveBeenCalled();
-    expect(within(dialog).getByRole('heading', { name: starter.title })).toBeInTheDocument();
-    for (const choice of starter.choices) {
-      expect(within(dialog).getByRole('button', { name: choice.label })).toBeInTheDocument();
-    }
-
-    // Picking a choice launches exactly that prompt, with the category's mode.
-    const choice = starter.choices[1];
-    fireEvent.click(within(dialog).getByRole('button', { name: choice.label }));
-    expect(onSelect).toHaveBeenCalledTimes(1);
-    expect(onSelect).toHaveBeenCalledWith(
-      expect.objectContaining({
-        title: starter.title,
-        prompt: choice.prompt,
-        extended: true,
-      }),
-    );
-    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
-  });
-
-  it('offers every text category through the same choose step', async () => {
-    const onSelect = vi.fn();
-    render(<StarterPrompts onSelect={onSelect} onGitHubSend={() => false} />);
-
-    for (const [index, starter] of TEXT_STARTER_PROMPTS.entries()) {
-      fireEvent.click(screen.getByRole('button', { name: starter.title }));
-      const dialog = await screen.findByRole('dialog');
-      fireEvent.click(within(dialog).getByRole('button', { name: starter.choices[0].label }));
+    const expected = [
+      ['Research', 'Answers, ideas, and comparisons', 'Explore topics, find answers and compare ideas.', 'Research the topic I provide, explain the key findings clearly, and compare perspectives where useful.'],
+      ['Write', 'Emails, documents, and content', 'Create emails, documents and polished writing.', 'Help me write or improve the content I describe. Make it clear, polished and appropriate for its intended audience.'],
+      ['Analyze', 'Files, summaries, and insights', 'Summarize files and uncover useful insights.', 'Analyze the file or text I provide. Summarize the important information, extract key insights and explain the findings clearly.'],
+    ];
+    expect(STARTER_PROMPTS.map((starter) => starter.title)).toEqual([...expected.map((item) => item[0]), 'Review repo']);
+    for (const [index, [title, summary, description, prompt]] of expected.entries()) {
+      const chip = screen.getByRole('button', { name: title });
+      expect(chip).toHaveAccessibleDescription(summary);
+      expect(chip).toHaveAttribute('title', description);
+      expect(chip).not.toHaveAttribute('aria-haspopup');
+      fireEvent.click(chip);
       expect(onSelect).toHaveBeenCalledTimes(index + 1);
-      expect(onSelect).toHaveBeenLastCalledWith(
-        expect.objectContaining({
-          title: starter.title,
-          prompt: starter.choices[0].prompt,
-          extended: true,
-        }),
-      );
-      await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+      expect(onSelect).toHaveBeenLastCalledWith(expect.objectContaining({ title, prompt }));
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     }
+    expect(TEXT_STARTER_PROMPTS).toHaveLength(3);
+    const github = screen.getByRole('button', { name: 'Review repo' });
+    expect(github).toHaveAccessibleDescription('Read-only GitHub review');
+    expect(github).toHaveAttribute('title', 'Inspect GitHub repositories, code and issues without modifying anything.');
+    expect(github).toHaveAttribute('aria-haspopup', 'dialog');
   });
 
-  it('returns focus to the chip when dismissed without a pick', async () => {
+  it('returns focus to the GitHub chip on dismissal', async () => {
+    load.mockResolvedValue(snapshot());
     render(<StarterPrompts onSelect={vi.fn()} onGitHubSend={() => false} />);
-    const chip = screen.getByRole('button', { name: TEXT_STARTER_PROMPTS[0].title });
+    const chip = screen.getByRole('button', { name: 'Review repo' });
     chip.focus();
     fireEvent.click(chip);
     const dialog = await screen.findByRole('dialog');
     fireEvent.keyDown(dialog, { key: 'Escape' });
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
-    // FocusScope restores focus in a setTimeout after unmount.
     await waitFor(() => expect(chip).toHaveFocus());
-  });
-
-  it('does not steal focus back to the chip after a pick', async () => {
-    render(<StarterPrompts onSelect={vi.fn()} onGitHubSend={() => false} />);
-    const chip = screen.getByRole('button', { name: TEXT_STARTER_PROMPTS[0].title });
-    chip.focus();
-    fireEvent.click(chip);
-    const dialog = await screen.findByRole('dialog');
-    fireEvent.click(
-      within(dialog).getByRole('button', { name: TEXT_STARTER_PROMPTS[0].choices[0].label }),
-    );
-    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
-    // Past the FocusScope restore window: focus must stay where the composer
-    // draft-injection effect put it, never bounce back to the chip.
-    await new Promise((resolve) => setTimeout(resolve, 10));
-    expect(chip).not.toHaveFocus();
   });
 
   it('disables every chip and blocks the flow while busy', () => {
     const onSelect = vi.fn();
     render(<StarterPrompts onSelect={onSelect} onGitHubSend={() => false} disabled />);
-
     const chips = screen.getAllByRole('button');
     expect(chips).toHaveLength(STARTER_PROMPTS.length);
     for (const chip of chips) {
@@ -137,7 +71,7 @@ describe('authored starter prompts', () => {
   });
 });
 
-const githubTitle = 'Review my repo';
+const githubTitle = 'Review repo';
 const github: PluginConnection = {
   id: 'github-connection',
   provider: 'github',

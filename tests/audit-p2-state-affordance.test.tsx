@@ -113,14 +113,11 @@ describe('P2.2 — the empty state mounts chips and the subtitle', () => {
   it('fills the composer with the chosen starter prompt', async () => {
     render(<WorkspaceShell />);
     fireEvent.click(screen.getAllByRole('button', { name: /New thread/ })[0]);
-    // The chip no longer injects: it opens a chooser, and only picking a
-    // choice fills the composer (P2.2's "chosen starter prompt").
-    fireEvent.click(screen.getByRole('button', { name: 'Understand a topic' }));
-    const dialog = await screen.findByRole('dialog');
-    fireEvent.click(within(dialog).getByRole('button', { name: /solar panels/i }));
+    fireEvent.click(screen.getByRole('button', { name: 'Research' }));
     await waitFor(() => {
       const textarea = screen.getByLabelText('Message Kavora') as HTMLTextAreaElement;
-      expect(textarea.value).toContain('solar panels');
+      expect(textarea.value).toBe('Research the topic I provide, explain the key findings clearly, and compare perspectives where useful.');
+      expect(textarea).toHaveFocus();
     });
   });
 });
