@@ -54,16 +54,16 @@ describe('shell palette tokens', () => {
   const lightBlock = tokens.slice(tokens.indexOf('.light {'));
 
   it.each([
-    ['bg', '#0e0e10', '#fcfcfc'],
-    ['surface', '#161618', '#f7f7f8'],
-    ['elevated', '#1e1e21', '#ffffff'],
-    ['border', '#2c2c30', '#e3e3e7'],
-    ['hairline', '#212124', '#ececef'],
-    ['text', '#ededef', '#0e0e10'],
-    ['text-muted', '#a3a3aa', '#52525a'],
-    ['text-faint', '#8c8c94', '#62626a'],
+    ['bg', '#0e0d12', '#fcfcfc'],
+    ['surface', '#16151b', '#f7f7f8'],
+    ['elevated', '#1e1d24', '#ffffff'],
+    ['border', '#2c2b34', '#e3e3e7'],
+    ['hairline', '#211f27', '#ececef'],
+    ['text', '#ededf1', '#0e0e10'],
+    ['text-muted', '#a4a3ad', '#52525a'],
+    ['text-faint', '#8d8c97', '#62626a'],
     ['accent', '#f2f2f3', '#18181b'],
-    ['accent-contrast', '#0e0e10', '#ffffff'],
+    ['accent-contrast', '#0e0d12', '#ffffff'],
     ['kv-web', '#5ec4b6', '#0b7a6c'],
     ['kv-think', '#c9a7ff', '#6d3fd1'],
   ])('defines --%s for dark and light themes', (name, dark, light) => {
@@ -72,8 +72,8 @@ describe('shell palette tokens', () => {
   });
 
   it('defines exact hover and active overlays per theme', () => {
-    expect(darkBlock).toContain('--hover: rgb(242 240 235 / 0.05);');
-    expect(darkBlock).toContain('--active: rgb(242 240 235 / 0.09);');
+    expect(darkBlock).toContain('--hover: rgb(236 233 255 / 0.05);');
+    expect(darkBlock).toContain('--active: rgb(236 233 255 / 0.09);');
     expect(lightBlock).toContain('--hover: rgb(26 25 23 / 0.05);');
     expect(lightBlock).toContain('--active: rgb(26 25 23 / 0.08);');
     expect(shell).not.toContain('--hover: rgb(');

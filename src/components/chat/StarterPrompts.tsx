@@ -1,4 +1,4 @@
-import { useId, useRef, useState, type MouseEvent } from 'react';
+import { useId, useRef, useState, type CSSProperties, type MouseEvent } from 'react';
 import { CalendarRange, ChevronRight, Lightbulb, PenLine, type LucideIcon } from 'lucide-react';
 import { ProviderMark } from '@/components/plugins/ProviderMark';
 import { Dialog } from '@/components/ui';
@@ -197,6 +197,7 @@ export function StarterPrompts({
               key={starter.title}
               type="button"
               className="kv-starter-chip"
+              style={{ '--i': index } as CSSProperties}
               title={starter.description}
               aria-label={starter.title}
               aria-describedby={descriptionId}
@@ -237,6 +238,7 @@ export function StarterPrompts({
         open={open}
         onOpenChange={setOpen}
         title={active?.title ?? ''}
+        contentClassName="kv-starter-sheet"
         onOpenAutoFocus={handleOpenAutoFocus}
         onCloseAutoFocus={handleCloseAutoFocus}
       >

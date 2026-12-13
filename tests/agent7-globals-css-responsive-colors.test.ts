@@ -225,8 +225,8 @@ describe('Agent 7: globals.css multi-color chatbar & mobile responsive utilities
     const rootMatch = tokensCss.match(/:root\s*\{([\s\S]*?)\}/);
     expect(rootMatch).not.toBeNull();
     const rootBlock = rootMatch?.[1] ?? '';
-    expect(rootBlock).toMatch(/--text-faint:\s*#8c8c94;/i);
-    expect(rootBlock).toMatch(/--hairline:\s*#212124;/i);
+    expect(rootBlock).toMatch(/--text-faint:\s*#8d8c97;/i);
+    expect(rootBlock).toMatch(/--hairline:\s*#211f27;/i);
 
     // Light theme block checks ([data-theme="light"], .light)
     expect(tokensCss).toMatch(/\[data-theme=['"]light['"]\]/);
@@ -238,7 +238,7 @@ describe('Agent 7: globals.css multi-color chatbar & mobile responsive utilities
     expect(lightBlock).toMatch(/--hairline:\s*#ececef;/i);
 
     // Contrast sanity checks against theme backgrounds
-    expect(contrastRatio('#8c8c94', '#0e0e10')).toBeGreaterThan(4.5);
+    expect(contrastRatio('#8d8c97', '#0e0d12')).toBeGreaterThan(4.5);
     expect(contrastRatio('#62626a', '#fcfcfc')).toBeGreaterThan(4.5);
 
     // 4px geometry spacing contract in :root
