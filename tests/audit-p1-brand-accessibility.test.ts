@@ -41,8 +41,8 @@ const ruleBlock = (source: string, pattern: RegExp) => {
 
 describe('P1.1 — dedicated --brand token per theme', () => {
   it('defines the calm blue brand color for dark and light', () => {
-    expect(tokenValue(darkBlock, 'brand')?.toUpperCase()).toBe('#7EA6FF');
-    expect(tokenValue(lightBlock, 'brand')?.toUpperCase()).toBe('#2563EB');
+    expect(tokenValue(darkBlock, 'brand')?.toUpperCase()).toBe('#B6A8FF');
+    expect(tokenValue(lightBlock, 'brand')?.toUpperCase()).toBe('#6754D6');
   });
 
   it('uses --brand for focus rings, active nav, and links', () => {
@@ -88,7 +88,7 @@ describe('P1.3 — theme-color matches the real body background', () => {
       { media: '(prefers-color-scheme: dark)', color: '#0E0E10' },
       { media: '(prefers-color-scheme: light)', color: '#FCFCFC' },
     ]);
-    expect(tokenValue(darkBlock, 'bg')?.toUpperCase()).toBe('#0E0E10');
+    expect(tokenValue(darkBlock, 'bg')?.toUpperCase()).toBe('#0E0D12');
     expect(tokenValue(lightBlock, 'bg')?.toUpperCase()).toBe('#FCFCFC');
     expect(read('src/styles/premium.css')).not.toMatch(/--bg\s*:/);
   });

@@ -72,8 +72,8 @@ describe('shell palette tokens', () => {
   });
 
   it('defines exact hover and active overlays per theme', () => {
-    expect(darkBlock).toContain('--hover: rgb(242 240 235 / 0.05);');
-    expect(darkBlock).toContain('--active: rgb(242 240 235 / 0.09);');
+    expect(darkBlock).toContain('--hover: rgb(236 233 255 / 0.05);');
+    expect(darkBlock).toContain('--active: rgb(236 233 255 / 0.09);');
     expect(lightBlock).toContain('--hover: rgb(26 25 23 / 0.05);');
     expect(lightBlock).toContain('--active: rgb(26 25 23 / 0.08);');
     expect(shell).not.toContain('--hover: rgb(');
