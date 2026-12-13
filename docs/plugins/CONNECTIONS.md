@@ -2,7 +2,7 @@
 
 Architecture, security model, provider OAuth setup, schema and runtime integration for per-user connections. For rollout/history reconciliation, backup, health and recovery see the [production runbook](../PRODUCTION_RUNBOOK.md); for actual test boundaries see [Testing](../TESTING.md).
 
-> For the exact HTTP request/response contract consumed by frontend UI components (Agent 1), see [`docs/plugins/CONNECTION-API.md`](./CONNECTION-API.md).
+> For the exact HTTP request/response contract consumed by frontend UI components, see [`docs/plugins/CONNECTION-API.md`](./CONNECTION-API.md).
 
 ---
 
@@ -174,7 +174,7 @@ OAuth providers share the one registered callback route.
 
 ---
 
-## 6. Runtime Integration Guide (for Agent 3 Tool Execution)
+## 6. Runtime Integration Guide (tool execution)
 
 Import exclusively in server-side runtime code from `@/server/plugins/connections`:
 
@@ -225,7 +225,7 @@ if (recovery.recovered && recovery.credential) {
 - `src/server/plugins/providers/{http,github,supabase,vercel,linear,figma,registry}.ts` — Hardened HTTPS transport, 5 official OAuth 2.0 provider adapters, and descriptor registry.
 - `src/app/api/tools/route.ts` — Extended with discriminated plugin connection actions while preserving all legacy tool contracts.
 - `tests/plugins-connections/{helpers,crypto.test,migration-security.test,providers.test,service-isolation.test,tools-route.test,store.test}.ts` — Security and regression test suites (zero real credentials).
-- `docs/plugins/CONNECTION-API.md` — Early-committed frontend/API contract checkpoint for Agent 1.
+- `docs/plugins/CONNECTION-API.md` — Early-committed frontend/API contract checkpoint.
 - `docs/plugins/CONNECTIONS.md` — This connection guide.
 - `tests/db/`, `vitest.db.config.ts`, `docs/TESTING.md` — Real PostgreSQL migration/role/RPC/concurrent OAuth tests and their limitations.
 - `docs/PRODUCTION_RUNBOOK.md` — Deployment ordering, history reconciliation, health, key/backup recovery.

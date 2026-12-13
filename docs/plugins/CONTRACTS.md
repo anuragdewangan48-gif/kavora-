@@ -1,7 +1,9 @@
 # Kavora Plugin Contracts
 
-**Status: FROZEN (v1).** Changes require a coordinated update across Agent 2
-(provider adapters), Agent 3 (orchestrator runtime) and Agent 4 (chat route).
+**Status: FROZEN (v1).** Changes require a coordinated update across the provider adapters
+(`src/server/plugins/providers/**`, `src/server/plugins/registry/**`), the
+orchestrator runtime (`src/server/plugins/runtime/**`) and the chat route
+(`src/server/plugins/chat.ts`).
 
 | Layer | File | Importable from |
 | --- | --- | --- |
@@ -100,7 +102,7 @@ The runtime rejects any attempt to widen scope: a connection whose `ownerId`
 differs from the request owner yields `OWNER_MISMATCH` (never a silent skip, and
 never a fallback to another owner's connection).
 
-## 5. Provider adapter interface (Agent 2)
+## 5. Provider adapter interface
 
 ```ts
 interface PluginProviderAdapter {
@@ -133,7 +135,7 @@ Adapters opt in by registering in the runtime's adapter map
 `providers()` with `adapterAvailable: false` and produce `ADAPTER_UNAVAILABLE`
 if planned.
 
-## 6. Runtime interface (Agent 4)
+## 6. Runtime interface
 
 ```ts
 interface PluginOrchestratorRuntime {

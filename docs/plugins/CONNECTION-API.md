@@ -1,8 +1,8 @@
 # Kavora Plugin Connection API Contract
 
-> **Status:** Published Checkpoint Contract (Agent 2 — Secure Plugin Connections)
+> **Status:** Published Checkpoint Contract (secure plugin connections)
 > **Endpoint:** `/api/tools` (existing App Router route — zero new routes under `src/app/api/**`)
-> **Branch note:** Session branch `arena/0d7924e0-kavora` (branched from `main` at `3b23dda`). Agent 3 contract files (`src/features/plugins/contracts.ts`, `src/server/plugins/contracts.ts`) are not yet present on `main`; canonical TypeScript definitions live in `src/server/plugins/connections/types.ts` and are designed for direct alignment once `feat/plugins-orchestrator` lands.
+> **Branch note:** Session branch `arena/0d7924e0-kavora` (branched from `main` at `3b23dda`). The shared plugin contract files (`src/features/plugins/contracts.ts`, `src/server/plugins/contracts.ts`) were not present on `main` when this checkpoint was written; canonical TypeScript definitions live in `src/server/plugins/connections/types.ts` and are designed for direct alignment once `feat/plugins-orchestrator` lands.
 
 ---
 
@@ -105,7 +105,7 @@ interface PublicPluginConnection {
 
 ### `PluginProviderDescriptor`
 
-Providers do **not** share identical authentication, scope, expiry, or revocation capabilities. Agent 1 must render capability cues strictly from this descriptor:
+Providers do **not** share identical authentication, scope, expiry, or revocation capabilities. UI code must render capability cues strictly from this descriptor:
 
 ```ts
 interface PluginProviderDescriptor {
@@ -270,7 +270,7 @@ Content-Type: application/json
 }
 ```
 
-> **Agent 1 guidance:** Navigate the top-level browser window (not an embedded WebView — Figma explicitly forbids WebViews) to `authorizationUrl`. Never construct the OAuth URL client-side.
+> **UI guidance:** Navigate the top-level browser window (not an embedded WebView — Figma explicitly forbids WebViews) to `authorizationUrl`. Never construct the OAuth URL client-side.
 
 ---
 
@@ -375,7 +375,7 @@ Content-Type: application/json
 }
 ```
 
-For **Figma** (no public OAuth revocation endpoint), `remoteRevocation` is `"unsupported"` and Agent 1 should link the user to `manualRevocationUrl` (`https://www.figma.com/settings`) if they also want to revoke the grant in Figma.
+For **Figma** (no public OAuth revocation endpoint), `remoteRevocation` is `"unsupported"` and the UI should link the user to `manualRevocationUrl` (`https://www.figma.com/settings`) if they also want to revoke the grant in Figma.
 
 ---
 

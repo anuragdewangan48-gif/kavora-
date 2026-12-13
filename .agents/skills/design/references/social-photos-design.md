@@ -31,7 +31,7 @@ Create TODO tasks with the runtime's native task list. Break down into:
 - Screenshot export task(s) — can parallelize per file
 - Report generation task
 
-Spawn parallel subagents for independent tasks (e.g., multiple HTML files for different sizes).
+Work through independent tasks one after another (e.g., multiple HTML files for different sizes).
 
 ### Step 2: Analyze Requirements
 

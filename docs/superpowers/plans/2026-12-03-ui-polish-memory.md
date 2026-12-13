@@ -1,6 +1,6 @@
 # UI Polish, Honest Shortcuts, and Memory Redesign — Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+> **For agentic workers:** Execute this plan task-by-task, verifying each step's expected output before moving on (see `AGENTS.md`). Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Make Kavora's workspace and Memory page feel hand-made rather than templated, remove keyboard shortcuts a browser silently steals, and give Memory a simple add-first page.
 

@@ -153,7 +153,7 @@ Not every provider should use MCP: GitHub and Supabase use direct official APIs
 (`transport: 'direct-api'` in the provider catalog). Both plug into the same
 internal tool contract.
 
-## 6. Agent 4 integration (copy-paste)
+## 6. Chat route integration (copy-paste)
 
 ```ts
 // once per server process
@@ -203,19 +203,19 @@ measurements with a fake adapter**, not production provider numbers.
 | 3 steps × 60 ms fake latency, one parallel stage | 61 ms (**3.00×**, peak concurrency 3) |
 | Tool discovery with 15 ms fake latency, cold vs warm cache | 18.8 ms → 1.1 ms (**~17×** fewer round trips) |
 
-No claim is made about real GitHub/Supabase latency: Agent 2's adapters are not
-integrated, so provider-level timings are unmeasured.
+No claim is made about real GitHub/Supabase latency: these measurements ran
+against test doubles, so provider-level timings are unmeasured.
 
 ## 8. Known limitations
 
 1. **No provider is wired yet.** `adapterAvailable` is `false` for every
-   provider until Agent 2 registers adapters. All provider behaviour in this PR
+   provider until a provider adapter is registered. All provider behaviour in this PR
    is exercised through test doubles.
 2. **Credentials come from an optional adapter hook.** `PluginProviderAdapter`
    does not include a credential method (frozen contract); the runtime uses an
    additive optional `resolveCredential` and fails closed with
-   `CONNECTION_NOT_USABLE` when it is absent. If Agent 2 prefers a separate
-   credential store, only `runtime/credentials.ts` changes.
+   `CONNECTION_NOT_USABLE` when it is absent. If a separate credential store is
+   preferred, only `runtime/credentials.ts` changes.
 3. **Intent analysis is lexical.** It handles the documented GitHub/issue/DB
    phrasings well and degrades to "no plan" (inert) for unusual wording. It cannot
    resolve pronouns or multi-repository requests.
