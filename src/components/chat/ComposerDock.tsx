@@ -17,6 +17,7 @@ import {
 import { toast } from 'sonner';
 import { DropdownMenu, MenuItem } from '@/components/ui';
 import { AttachmentTray } from './AttachmentTray';
+import { AnimatedPromptPlaceholder } from './AnimatedPromptPlaceholder';
 import type { ProcessedAttachment } from '@/features/attachments/contracts';
 import { Textarea } from '@/components/ui/textarea';
 import { models } from '@/config/models';
@@ -242,6 +243,7 @@ export const ComposerDock = memo(function ComposerDock({
   onDraftChange?: (draft: string) => void;
 }) {
   const [draft, setDraft] = useState(initialDraft);
+  const [inputFocused, setInputFocused] = useState(false);
   const [attachments, setAttachments] = useState<ProcessedAttachment[]>([]);
   const [attachmentsBusy, setAttachmentsBusy] = useState(false);
   const [attachmentReset, setAttachmentReset] = useState(0);
@@ -571,36 +573,45 @@ export const ComposerDock = memo(function ComposerDock({
             )}
           </div>
         )}
-        <Textarea
-          ref={textarea}
-          id="composer-message"
-          className="kv-composer-input border-0 bg-transparent p-0 min-h-12 resize-none rounded-none outline-none text-base leading-6 placeholder:text-[var(--text-faint)] focus-visible:border-transparent md:text-base"
-          placeholder="Message Kavora…"
-          maxLength={MAX_DRAFT_LENGTH}
-          value={draft}
-          onChange={(e) => updateDraft(e.target.value)}
-          onCompositionStart={() => {
-            isComposingRef.current = true;
-          }}
-          onCompositionEnd={() => {
-            isComposingRef.current = false;
-          }}
-          onKeyDown={(e) => {
-            if (
-              e.key === 'Enter' &&
-              !e.shiftKey &&
-              !e.nativeEvent.isComposing &&
-              !isComposingRef.current &&
-              e.keyCode !== 229
-            ) {
-              if (isMobileInputContext()) {
-                return;
+        <div className="kv-composer-input-wrap">
+          <Textarea
+            ref={textarea}
+            id="composer-message"
+            className="kv-composer-input border-0 bg-transparent p-0 min-h-12 resize-none rounded-none outline-none text-base leading-6 placeholder:text-[var(--text-faint)] focus-visible:border-transparent md:text-base"
+            placeholder="Message Kavora…"
+            maxLength={MAX_DRAFT_LENGTH}
+            value={draft}
+            onChange={(e) => updateDraft(e.target.value)}
+            onFocus={() => setInputFocused(true)}
+            onBlur={() => setInputFocused(false)}
+            onCompositionStart={() => {
+              isComposingRef.current = true;
+            }}
+            onCompositionEnd={() => {
+              isComposingRef.current = false;
+            }}
+            onKeyDown={(e) => {
+              if (
+                e.key === 'Enter' &&
+                !e.shiftKey &&
+                !e.nativeEvent.isComposing &&
+                !isComposingRef.current &&
+                e.keyCode !== 229
+              ) {
+                if (isMobileInputContext()) {
+                  return;
+                }
+                e.preventDefault();
+                if (!streamingRef.current) send();
               }
-              e.preventDefault();
-              if (!streamingRef.current) send();
-            }
-          }}
-        />
+            }}
+          />
+          {!draft &&
+            !inputFocused &&
+            !streaming &&
+            dictation.status !== 'listening' &&
+            dictation.status !== 'transcribing' && <AnimatedPromptPlaceholder />}
+        </div>
         <div className="kv-composer-attachments">
           <AttachmentTray
             attachments={attachments}
