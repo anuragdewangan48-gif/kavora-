@@ -14,6 +14,8 @@ export function ThemeProvider({
       attribute="class"
       defaultTheme="light"
       enableSystem
+      enableColorScheme
+      disableTransitionOnChange
       storageKey="theme"
       // next-themes emits a blocking inline script to apply the stored theme
       // before first paint. Under the nonce-based CSP in src/proxy.ts that

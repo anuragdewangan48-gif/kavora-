@@ -267,9 +267,14 @@ export interface UseSettingsResult {
  */
 export function useSettings(): UseSettingsResult {
   const { setTheme } = useTheme();
-  const setThemeRef = useRef(setTheme);
+  const setThemeRef = useRef<(theme: string) => void>(setTheme);
   useEffect(() => {
-    setThemeRef.current = setTheme;
+    // Skip no-op re-applies (focus/60s server refresh) so an unchanged theme
+    // is never re-applied and cannot flash.
+    setThemeRef.current = (theme: string) => {
+      if (readNextThemesPreference() === theme) return;
+      setTheme(theme);
+    };
   }, [setTheme]);
   const [data, setData] = useState<KavoraSettings>(DEFAULT_SETTINGS);
   const [user, setUser] = useState<SettingsUser | null>(null);
