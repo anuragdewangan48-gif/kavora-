@@ -22,6 +22,14 @@ import {
 } from '@/lib/ai/answer-enhancer';
 import { resetRateLimitStore } from '@/lib/ai/rate-limit';
 
+const pageFetcher = vi.hoisted(() => ({
+  fetchFullPage: vi.fn(),
+}));
+
+vi.mock('@/server/search/page-fetcher', () => ({
+  fetchFullPage: pageFetcher.fetchFullPage,
+}));
+
 const WIKI = 'https://en.wikipedia.org/api/rest_v1/page/summary/';
 const JUPITER_IMAGE =
   'https://upload.wikimedia.org/wikipedia/commons/2/2b/Jupiter_and_its_shrunken_Great_Red_Spot.jpg';
@@ -109,6 +117,14 @@ const isWikipediaCall = (input: Parameters<typeof fetch>[0]) => String(input).st
 beforeEach(() => {
   clearVisualCache();
   resetRateLimitStore();
+  pageFetcher.fetchFullPage.mockReset();
+  pageFetcher.fetchFullPage.mockImplementation(async (url: string) => ({
+    ok: false,
+    url,
+    status: 0,
+    retrievedAt: '2026-12-13T12:00:00.000Z',
+    error: 'network_error',
+  }));
   vi.stubEnv('OPENAI_API_KEY', '');
   vi.stubEnv('ANTHROPIC_API_KEY', '');
   vi.stubEnv('GEMINI_API_KEY', '');
@@ -453,7 +469,10 @@ describe('non-visual prompts skip visual fetching', () => {
 
     await POST(
       chatRequest(
-        { messages: [{ role: 'user', content: 'fix this TypeScript syntax error' }], modelId: 'kavora-pro' },
+        {
+          messages: [{ role: 'user', content: 'fix this TypeScript syntax error' }],
+          modelId: 'kavora-pro',
+        },
         'craft-client',
         { 'x-kavora-provider': 'openai', 'x-kavora-api-key': 'sk-test-craft-key' },
       ),

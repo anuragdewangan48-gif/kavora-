@@ -64,6 +64,7 @@ export const RETRYABLE_SEARCH_ERRORS: Readonly<Record<WebSearchErrorCode, boolea
   offline: true,
   // Retrying an empty answer is worthwhile: the failure is model-side, not input-side.
   empty_response: true,
+  page_read_failed: true,
 };
 
 /** Whether the user can retry a failed search. */
@@ -125,9 +126,20 @@ export function sanitizeSearchState(input: unknown): SearchState | undefined {
           message: searchErrorMessage(errorRecord.code, String(errorRecord.message ?? '')),
         }
       : undefined;
+  const sourceKind =
+    record.sourceKind === 'search' || record.sourceKind === 'page' ? record.sourceKind : undefined;
+  const pagesRead =
+    typeof record.pagesRead === 'number' &&
+    Number.isInteger(record.pagesRead) &&
+    record.pagesRead >= 0 &&
+    record.pagesRead <= MAX_WEB_SOURCES
+      ? record.pagesRead
+      : undefined;
   return {
     status: record.status as SearchState['status'],
     ...(sources.length ? { sources } : {}),
+    ...(sourceKind ? { sourceKind } : {}),
+    ...(pagesRead !== undefined ? { pagesRead } : {}),
     ...(error ? { error } : {}),
   };
 }

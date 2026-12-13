@@ -169,9 +169,16 @@ describe('chat spec', () => {
     expect(container.querySelector('.search-status-dot')).toBeNull();
   });
 
-  it('shows Reading N sources while synthesizing', () => {
-    render(createElement(SearchStatusLine, { status: 'synthesizing', sourceCount: 2 }));
-    expect(screen.getByRole('status')).toHaveTextContent(/Reading 2 sources/);
+  it('shows page-read progress while synthesizing search results', () => {
+    render(
+      createElement(SearchStatusLine, {
+        status: 'synthesizing',
+        sourceCount: 2,
+        sourceKind: 'search',
+        pagesRead: 1,
+      }),
+    );
+    expect(screen.getByRole('status')).toHaveTextContent(/Using 1 page from 2 web results/);
   });
 
   it('shows Searched the web before the action row for search turns', () => {

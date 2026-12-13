@@ -278,7 +278,12 @@ export const MessageTurn = memo(function MessageTurn({
       </div>
       {showSearchIndicator && activeSearch && (
         <div data-streaming-indicator="true">
-          <SearchStatusLine status={activeSearch} sourceCount={sources.length} />
+          <SearchStatusLine
+            status={activeSearch}
+            sourceCount={sources.length}
+            sourceKind={search?.sourceKind}
+            pagesRead={search?.pagesRead}
+          />
         </div>
       )}
       {showResearchPanel && research && (
@@ -371,7 +376,13 @@ export const MessageTurn = memo(function MessageTurn({
           {isSearchTurn && (
             <p className="kv-msg-searched">
               <Globe aria-hidden="true" />
-              <span>Searched the web</span>
+              <span>
+                {search?.sourceKind === 'page'
+                  ? `Read ${search.pagesRead ?? sources.length} web ${search.pagesRead === 1 ? 'page' : 'pages'}`
+                  : search?.pagesRead && search.pagesRead > 0
+                    ? `Searched the web · read ${search.pagesRead} ${search.pagesRead === 1 ? 'page' : 'pages'}`
+                    : 'Searched the web'}
+              </span>
             </p>
           )}
           {isDeepResearchTurn && (
@@ -380,7 +391,14 @@ export const MessageTurn = memo(function MessageTurn({
               <span>Researched with Multi-Hop Deep Research</span>
             </p>
           )}
-          {sources.length > 0 && <SourceList messageId={message.id} sources={sources} />}
+          {sources.length > 0 && (
+            <SourceList
+              messageId={message.id}
+              sources={sources}
+              sourceKind={research ? 'page' : search?.sourceKind}
+              pagesRead={research ? sources.length : search?.pagesRead}
+            />
+          )}
         </div>
       )}
       {showResponseActions && (

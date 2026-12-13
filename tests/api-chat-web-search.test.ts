@@ -5,6 +5,14 @@ import { THOUGHT_PROTOCOL_PROMPT } from '@/lib/ai/thought-stream';
 import { webSearchRateLimiter, WEB_SEARCH_RATE_LIMIT } from '@/server/search/web-search';
 import type { WebSource, WebSearchErrorCode } from '@/types/web-search';
 
+const pageFetcher = vi.hoisted(() => ({
+  fetchFullPage: vi.fn(),
+}));
+
+vi.mock('@/server/search/page-fetcher', () => ({
+  fetchFullPage: pageFetcher.fetchFullPage,
+}));
+
 type StreamEvent = {
   type: string;
   status?: 'searching' | 'synthesizing' | 'complete' | 'error';
@@ -101,6 +109,14 @@ const searchBody = (extra: Record<string, unknown> = {}) => ({
 beforeEach(() => {
   resetRateLimitStore();
   webSearchRateLimiter.reset();
+  pageFetcher.fetchFullPage.mockReset();
+  pageFetcher.fetchFullPage.mockImplementation(async (url: string) => ({
+    ok: false,
+    url,
+    status: 0,
+    retrievedAt: '2026-12-13T12:00:00.000Z',
+    error: 'network_error',
+  }));
   vi.stubEnv('OPENAI_API_KEY', OPENAI_KEY);
   vi.stubEnv('ANTHROPIC_API_KEY', '');
   vi.stubEnv('GEMINI_API_KEY', '');
@@ -140,7 +156,9 @@ describe('POST /api/chat with web search', () => {
     const deltas = events.filter((event) => event.type === 'delta').map((event) => event.content);
     expect(deltas.join('')).toBe(NASA_ANSWER);
     expect(deltas.join('')).not.toMatch(/\[\d+\]/);
-    expect(events.some(({ type }) => type === 'thought_delta' || type === 'thought_end')).toBe(false);
+    expect(events.some(({ type }) => type === 'thought_delta' || type === 'thought_end')).toBe(
+      false,
+    );
 
     const meta = events.find((event) => event.type === 'meta') as { usage?: unknown } | undefined;
     expect(meta?.usage).toMatchObject({ mode: 'live' });
@@ -171,7 +189,7 @@ describe('POST /api/chat with web search', () => {
     // The model must know its own tool fetched the results so it never claims
     // it cannot search the web or that the user pasted the results.
     expect(system).toContain('full web search capabilities');
-    expect(system).toContain('never say the user provided these results');
+    expect(system).toContain('the user did not provide those results');
     expect(grounding).toContain('<search_results>');
     expect(grounding).toContain('untrusted third-party text');
     expect(grounding).toContain(
@@ -252,7 +270,7 @@ describe('POST /api/chat with web search', () => {
     };
     const system = body.messages.find(({ role }) => role === 'system')?.content ?? '';
     expect(system).toContain(
-      'The provided web search results are a starting point. If they are incomplete, use your own internal knowledge to fill in the gaps and synthesize a complete answer. Do not output "Evidence Matrices" or complain about missing data to the user.',
+      'The provided search results are a starting point. If they are incomplete, use your own internal knowledge to fill in the gaps and synthesize a complete answer. Do not output "Evidence Matrices" or complain about missing data to the user.',
     );
     expect(system).toContain('clearly distinguish retrieved facts from background knowledge');
     expect(system).toContain('never invent citations, quotations, URLs, or current facts');

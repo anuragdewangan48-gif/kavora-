@@ -48,10 +48,10 @@ function sse(frames: Array<Record<string, unknown>>): Response {
 }
 
 const successFrames = () => [
-  { type: 'search', status: 'searching' },
-  { type: 'search', status: 'synthesizing', sources: SOURCES },
+  { type: 'search', status: 'searching', sourceKind: 'search' },
+  { type: 'search', status: 'synthesizing', sourceKind: 'search', pagesRead: 1, sources: SOURCES },
   { type: 'delta', content: SEARCH_ANSWER },
-  { type: 'search', status: 'complete', sources: SOURCES },
+  { type: 'search', status: 'complete', sourceKind: 'search', pagesRead: 1, sources: SOURCES },
   {
     type: 'meta',
     usage: { promptTokens: 10, completionTokens: 8, totalTokens: 18, latencyMs: 5, mode: 'live' },
@@ -165,7 +165,7 @@ describe('search execution and sources', () => {
     expect(trigger).toHaveAttribute('aria-expanded', 'false');
     expect(trigger).toHaveAttribute(
       'title',
-      'Built from search result snippets. The pages themselves were not opened or verified.',
+      '1 of 2 result pages were fetched and read; other sources may be snippets only.',
     );
     fireEvent.click(trigger);
     expect(trigger).toHaveAttribute('aria-expanded', 'true');

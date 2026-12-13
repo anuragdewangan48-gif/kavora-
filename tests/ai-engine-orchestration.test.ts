@@ -482,13 +482,24 @@ describe('context budget at the orchestration level', () => {
     });
     vi.stubGlobal('fetch', upstream);
     const events = await drain(
-      createChatStream({
-        messages: [{ role: 'user', content: 'What is new in solar physics?' }],
-        modelId: 'kavora',
-        extendedThinking: false,
-        webSearch: true,
-        providerConfig: { provider: 'openai', apiKey: KEY },
-      }),
+      createChatStream(
+        {
+          messages: [{ role: 'user', content: 'What is new in solar physics?' }],
+          modelId: 'kavora',
+          extendedThinking: false,
+          webSearch: true,
+          providerConfig: { provider: 'openai', apiKey: KEY },
+        },
+        {
+          pageReader: async (url) => ({
+            ok: false,
+            url,
+            status: 0,
+            retrievedAt: '2026-12-13T12:00:00.000Z',
+            error: 'network_error',
+          }),
+        },
+      ),
     );
     expect(textOf(events)).toBe(
       'The [solar physics update](https://example.com/injection) has new data.',
@@ -509,7 +520,7 @@ describe('context budget at the orchestration level', () => {
     expect(system).not.toContain(injection);
     expect(system).toContain('descriptive inline Markdown link');
     expect(system).toContain('bracketed numeric citations');
-    expect(system).toContain('The provided web search results are a starting point.');
+    expect(system).toContain('The provided search results are a starting point.');
     expect(system).toContain(THOUGHT_PROTOCOL_PROMPT);
     expect(system).not.toContain('Cite each claim');
     expect(system).not.toMatch(/\[\d+\]/);

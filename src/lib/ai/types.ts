@@ -46,6 +46,10 @@ export type ChatStreamEvent =
       type: 'search';
       status: 'searching' | 'synthesizing' | 'complete' | 'error';
       sources?: WebSource[];
+      /** Search results vs. a user-shared URL read directly by Kavora. */
+      sourceKind?: 'search' | 'page';
+      /** Full page bodies fetched live; remaining listed sources may be snippets only. */
+      pagesRead?: number;
       error?: { code: WebSearchErrorCode; message: string };
     }
   | { type: 'delta'; content: string }

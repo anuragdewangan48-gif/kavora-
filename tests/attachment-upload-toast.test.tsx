@@ -32,3 +32,21 @@ describe('oversized attachment feedback', () => {
     expect(screen.queryByText('large.txt')).not.toBeInTheDocument();
   });
 });
+
+describe('file picker open signal', () => {
+  it('does not reopen the native picker when streaming disables and re-enables the tray', () => {
+    const click = vi.spyOn(HTMLInputElement.prototype, 'click').mockImplementation(() => {});
+    const props = {
+      attachments: [],
+      onChange: vi.fn(),
+      openSignal: 1,
+    };
+    const { rerender } = render(<AttachmentTray {...props} disabled={false} />);
+
+    expect(click).toHaveBeenCalledTimes(1);
+    rerender(<AttachmentTray {...props} disabled />);
+    rerender(<AttachmentTray {...props} disabled={false} />);
+
+    expect(click).toHaveBeenCalledTimes(1);
+  });
+});

@@ -100,6 +100,7 @@ export function AttachmentTray({
   disabled?: boolean;
 }) {
   const input = useRef<HTMLInputElement>(null);
+  const lastHandledOpenSignal = useRef(0);
   const [items, setItems] = useState<TrayItem[]>([]);
   const [dragging, setDragging] = useState(false);
   const itemsRef = useRef<TrayItem[]>([]);
@@ -114,7 +115,9 @@ export function AttachmentTray({
   }, [onChange]);
 
   useEffect(() => {
-    if (openSignal === 0 || disabled) return;
+    if (openSignal === 0 || openSignal === lastHandledOpenSignal.current) return;
+    lastHandledOpenSignal.current = openSignal;
+    if (disabled) return;
     input.current?.click();
   }, [openSignal, disabled]);
 

@@ -11,6 +11,8 @@ const ERROR_HINTS: Partial<Record<WebSearchErrorCode, string>> = {
   rate_limited: 'Wait a moment before trying again.',
   quota_exhausted: 'Turn off Web Search to chat without live sources until the quota resets.',
   timeout: 'The provider was slow. Try again in a moment.',
+  page_read_failed:
+    'Try again, or open the page in a browser if it requires sign-in or JavaScript.',
 };
 
 /**
@@ -20,14 +22,25 @@ const ERROR_HINTS: Partial<Record<WebSearchErrorCode, string>> = {
 export function SearchStatusLine({
   status,
   sourceCount,
+  sourceKind,
+  pagesRead,
 }: {
   status: 'searching' | 'synthesizing';
   sourceCount: number;
+  sourceKind?: 'search' | 'page';
+  pagesRead?: number;
 }) {
+  const pageLabel = (count: number) => `${count} ${count === 1 ? 'page' : 'pages'}`;
   const label =
     status === 'searching'
-      ? 'Searching the web'
-      : `Reading ${sourceCount} ${sourceCount === 1 ? 'source' : 'sources'}`;
+      ? sourceKind === 'page'
+        ? 'Opening the page you shared'
+        : 'Searching the web'
+      : sourceKind === 'page'
+        ? `Using ${pageLabel(pagesRead ?? sourceCount)} you shared`
+        : pagesRead && pagesRead > 0
+          ? `Using ${pageLabel(pagesRead)} from ${sourceCount} web results`
+          : `Using ${sourceCount} search result ${sourceCount === 1 ? 'snippet' : 'snippets'}`;
   return (
     <div className="search-status kv-src-status" role="status" data-status={status}>
       <Globe aria-hidden="true" />
@@ -83,9 +96,25 @@ export function faviconUrl(domain: string): string {
  * Compact source stack: a small summary trigger with overlapping domain
  * favicons expands into single-column rows.
  */
-export function SourceList({ messageId, sources }: { messageId: string; sources: WebSource[] }) {
+export function SourceList({
+  messageId,
+  sources,
+  sourceKind,
+  pagesRead,
+}: {
+  messageId: string;
+  sources: WebSource[];
+  sourceKind?: 'search' | 'page';
+  pagesRead?: number;
+}) {
   const [expanded, setExpanded] = useState(false);
   const panelId = useId();
+  const title =
+    sourceKind === 'page'
+      ? `${pagesRead ?? sources.length} page(s) fetched and read by Kavora during this turn.`
+      : pagesRead && pagesRead > 0
+        ? `${pagesRead} of ${sources.length} result pages were fetched and read; other sources may be snippets only.`
+        : 'Built from search result snippets. The pages themselves were not opened or verified.';
   const visible = sources.flatMap((source, index) => {
     const href = safeSourceUrl(source.url);
     return href ? [{ source, href, number: index + 1 }] : [];
@@ -99,7 +128,7 @@ export function SourceList({ messageId, sources }: { messageId: string; sources:
         aria-expanded={expanded}
         aria-controls={panelId}
         onClick={() => setExpanded((value) => !value)}
-        title="Built from search result snippets. The pages themselves were not opened or verified."
+        title={title}
         className="kv-src-pill inline-flex h-7 items-center rounded-full border border-[var(--hairline)] bg-[var(--surface)] leading-4 font-medium text-[var(--text)] hover:bg-[var(--hover)]"
       >
         <span aria-hidden="true" className="kv-src-pill-favicons flex -space-x-1">

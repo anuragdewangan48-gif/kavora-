@@ -31,6 +31,8 @@ export const WEB_SEARCH_ERROR_CODES = [
   'offline',
   /** The model closed the stream without producing any visible answer text. */
   'empty_response',
+  /** The page reader could not retrieve usable text from a user-shared URL. */
+  'page_read_failed',
 ] as const;
 
 export type WebSearchErrorCode = (typeof WEB_SEARCH_ERROR_CODES)[number];
@@ -41,6 +43,10 @@ export type SearchStatus = 'idle' | 'searching' | 'synthesizing' | 'complete' | 
 export type SearchState = {
   status: Exclude<SearchStatus, 'idle'>;
   sources?: WebSource[];
+  /** Indicates whether the listed evidence came from search results or user-shared pages. */
+  sourceKind?: 'search' | 'page';
+  /** Number of page bodies fetched live for this turn (other sources may be snippets only). */
+  pagesRead?: number;
   error?: { code: WebSearchErrorCode; message: string };
 };
 
@@ -62,4 +68,6 @@ export const WEB_SEARCH_ERROR_MESSAGES: Readonly<Record<WebSearchErrorCode, stri
   interrupted: 'The search was interrupted before it finished.',
   offline: 'You appear to be offline. Reconnect to search the web.',
   empty_response: 'The model returned an empty response. Try again, or rephrase the request.',
+  page_read_failed:
+    'Kavora could not read this page. It may require sign-in, block automated access, or use an unsupported format.',
 };
