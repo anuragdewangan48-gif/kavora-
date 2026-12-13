@@ -156,7 +156,6 @@ describe('deep-answer writing contract content', () => {
   it('keeps clean formatting: bare section labels and Markdown bullets for lists', () => {
     expect(KAVORA_LONGFORM_WRITING_RULES).toContain('plain-text section labels');
     expect(KAVORA_LONGFORM_WRITING_RULES).toContain('use clean Markdown bullet points for lists');
-    expect(KAVORA_LONGFORM_WRITING_RULES).toContain('clean-formatting contract');
   });
 
   it('carries the researched anti-slop blocklist', () => {
@@ -223,7 +222,7 @@ describe('engine injection (mock upstream)', () => {
     await runByok(fake, user('What is the capital of France?'));
     const prompt = systemPromptOf(chatBody(fake));
     expect(prompt).not.toContain(CONTRACT_MARKER);
-    expect(prompt).toContain('Match depth to the question');
+    expect(prompt).toContain('Keep everyday replies brief');
   });
 
   it('withholds the contract for code requests', async () => {

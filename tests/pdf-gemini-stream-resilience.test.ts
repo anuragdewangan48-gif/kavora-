@@ -181,8 +181,8 @@ describe('PDF Gemini stream resilience', () => {
       await readReady(reader);
       const firstModelFrame = await reader.read();
       const firstText = new TextDecoder().decode(firstModelFrame.value);
-      expect(firstText).toContain('"type":"thought_delta"');
-      expect(firstText).toContain('Reading the first page.');
+      expect(firstText).toContain('The total is 725.');
+      expect(firstText).not.toContain('Reading the first page.');
 
       await vi.advanceTimersByTimeAsync(60_000);
       const beforeCompletion = await drainAvailable(reader);

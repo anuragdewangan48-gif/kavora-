@@ -7,7 +7,6 @@
  */
 import { describe, expect, it } from 'vitest';
 import { KAVORA_LONGFORM_WRITING_RULES, KAVORA_SYSTEM_PROMPT } from '@/config/persona';
-import { ANSWER_CRAFT_DIRECTIVES } from '@/lib/ai/answer-enhancer';
 import { buildEvidenceBlock } from '@/lib/ai/evidence';
 import { buildPromptBlock, extractFindings } from '@/server/plugins/runtime/verification';
 
@@ -17,7 +16,7 @@ describe('natural AI writing contract', () => {
     expect(KAVORA_LONGFORM_WRITING_RULES).toContain('use clean Markdown bullet points for lists');
     expect(KAVORA_LONGFORM_WRITING_RULES).not.toContain('plain-text-only contract');
     expect(KAVORA_SYSTEM_PROMPT).not.toMatch(/Cite sources with the identifiers/i);
-    expect(ANSWER_CRAFT_DIRECTIVES).not.toMatch(/Use \[n\] citations/i);
+    expect(KAVORA_SYSTEM_PROMPT).not.toContain('Mandatory thinking block');
   });
 });
 

@@ -195,7 +195,7 @@ describe('native PDF attachment routing', () => {
     }
   });
 
-  it('emits the first Gemini <thought> token before the rest of the PDF answer arrives', async () => {
+  it('keeps Gemini thought text private while streaming the PDF answer', async () => {
     const encoder = new TextEncoder();
     const geminiFrame = (text: string) =>
       `data: ${JSON.stringify({ candidates: [{ content: { parts: [{ text }] } }] })}\n\n`;
@@ -212,17 +212,6 @@ describe('native PDF attachment routing', () => {
     vi.stubGlobal('fetch', upstream);
 
     const response = await postChat(chatHttpRequest());
-    const reader = response.body!.getReader();
-    expect(new TextDecoder().decode((await reader.read()).value)).toBe(': ready\n\n');
-
-    // The first Gemini text frame is rewritten and flushed immediately; it does
-    // not wait for the closing tag, the answer, or the upstream [DONE] frame.
-    const firstModelFrame = await reader.read();
-    const firstText = new TextDecoder().decode(firstModelFrame.value);
-    expect(firstText).toContain('"type":"thought_delta"');
-    expect(firstText).toContain('Reading page one.');
-    expect(firstText).not.toContain('"type":"done"');
-
     upstreamController!.enqueue(
       encoder.encode(
         geminiFrame(' Then page two.</thought>The reported total is 725.') + 'data: [DONE]\n\n',
@@ -230,26 +219,13 @@ describe('native PDF attachment routing', () => {
     );
     upstreamController!.close();
 
-    const remainingStream = new ReadableStream<Uint8Array>({
-      start(controller) {
-        controller.enqueue(encoder.encode(firstText));
-      },
-      async pull(controller) {
-        const next = await reader.read();
-        if (next.done) controller.close();
-        else controller.enqueue(next.value);
-      },
-    });
-    const events = await readEvents(remainingStream);
-    const thought = events
-      .filter((event) => event.type === 'thought_delta')
-      .map((event) => event.content)
-      .join('');
+    const events = await readEvents(response.body!);
+    expect(JSON.stringify(events)).not.toContain('Reading page one');
+    expect(events.some(({ type }) => String(type).startsWith('thought_'))).toBe(false);
     const answer = events
-      .filter((event) => event.type === 'text_delta')
+      .filter((event) => event.type === 'delta' || event.type === 'text_delta')
       .map((event) => event.content)
       .join('');
-    expect(thought).toBe('Reading page one. Then page two.');
     expect(answer).toBe('The reported total is 725.');
     expect(events.at(-1)?.type).toBe('done');
   });

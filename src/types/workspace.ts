@@ -53,13 +53,11 @@ export type Message = {
   role: 'user' | 'assistant';
   content: string;
   thoughts?: string[];
-  /**
-   * Assistant turns: the reasoning transcript streamed between the model's
-   * `<thought>` tags (`thought_delta` frames). Persisted on the message so the
-   * always-expanded ThinkingBlock survives reloads; never part of the answer.
-   */
+  /** Public progress summary from a turn with Think Longer or Web Search enabled. */
   thought?: string;
-  /** Milliseconds the <thought> phase ran before the final answer began. */
+  /** Only show summaries received in explicit modes; legacy transcripts stay hidden. */
+  showThoughtSummary?: boolean;
+  /** Milliseconds the progress-summary phase ran before the final answer began. */
   thoughtMs?: number;
   status?: 'complete' | 'streaming' | 'stopped' | 'error';
   /** Structured error attached when a turn fails. */

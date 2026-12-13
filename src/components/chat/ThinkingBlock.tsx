@@ -1,5 +1,5 @@
 'use client';
-/** The model's <thought> reasoning block: permanently visible, expanded by default. */
+/** A neutral waiting indicator, or an expandable public progress summary. */
 import { memo, useEffect, useRef, useState } from 'react';
 import { ChevronDown } from 'lucide-react';
 
@@ -46,15 +46,17 @@ export const ThinkingBlock = memo(function ThinkingBlock({
       data-active={active ? 'true' : 'false'}
       {...(streaming ? { 'data-streaming-indicator': 'true' } : {})}
     >
-      <button
-        type="button"
-        className="kv-msg-thought-toggle"
-        aria-expanded={open}
-        onClick={() => setOpen((value) => !value)}
-      >
-        <ChevronDown aria-hidden="true" className="kv-msg-thought-chevron" />
-        <span className="kv-msg-thought-summary">{summary}</span>
-      </button>
+      {text.length > 0 && (
+        <button
+          type="button"
+          className="kv-msg-thought-toggle"
+          aria-expanded={open}
+          onClick={() => setOpen((value) => !value)}
+        >
+          <ChevronDown aria-hidden="true" className="kv-msg-thought-chevron" />
+          <span className="kv-msg-thought-summary">{summary}</span>
+        </button>
+      )}
       {open && (
         <div
           ref={bodyRef}

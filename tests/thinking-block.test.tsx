@@ -116,12 +116,27 @@ describe('ThinkingBlock', () => {
 });
 
 describe('MessageTurn thinking block', () => {
+  it('does not show raw thoughts saved before summaries were limited to explicit modes', () => {
+    const { container } = render(
+      turn({
+        id: 'legacy',
+        role: 'assistant',
+        content: 'Hi!',
+        thought: 'Private deliberation',
+        status: 'complete',
+      }),
+    );
+    expect(container.textContent).toContain('Hi!');
+    expect(container.textContent).not.toContain('Private deliberation');
+    expect(container.querySelector('.kv-msg-thought')).toBeNull();
+  });
   it('keeps the thinking block fully expanded above the answer once the turn finished', () => {
     const { container } = render(
       turn({
         id: 'a1',
         role: 'assistant',
         content: 'The answer is 42.',
+        showThoughtSummary: true,
         thought: 'First check the edge cases.',
         thoughtMs: 3000,
         status: 'complete',
@@ -144,6 +159,7 @@ describe('MessageTurn thinking block', () => {
         id: 'a1',
         role: 'assistant',
         content: 'The answer is ',
+        showThoughtSummary: true,
         thought: 'First check the edge cases.',
         thoughtMs: 3000,
         status: 'streaming',
@@ -161,6 +177,7 @@ describe('MessageTurn thinking block', () => {
         id: 'a1',
         role: 'assistant',
         content: '',
+        showThoughtSummary: true,
         thought: 'Weighing the options',
         status: 'streaming',
       }),
@@ -192,6 +209,7 @@ describe('MessageTurn thinking block', () => {
         id: 'a1',
         role: 'assistant',
         content: '',
+        showThoughtSummary: true,
         thought: 'First token of reasoning',
         status: 'streaming',
       }),

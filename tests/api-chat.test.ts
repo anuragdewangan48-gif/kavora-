@@ -92,7 +92,8 @@ describe('POST /api/chat', () => {
       ),
     );
     const second = await reader.read();
-    expect(new TextDecoder().decode(second.value)).toContain('thought_delta');
+    expect(new TextDecoder().decode(second.value)).toContain('Done.');
+    expect(new TextDecoder().decode(second.value)).not.toContain('Check.');
     await reader.cancel();
   });
 

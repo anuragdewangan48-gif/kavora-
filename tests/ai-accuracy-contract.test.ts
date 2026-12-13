@@ -5,9 +5,9 @@ import { detectAnswerDepth } from '@/lib/ai/longform-intent';
 
 describe('Kavora deep-answer accuracy protocol', () => {
   it('enforces global intent/tool verification, explicit uncertainty, and anti-hallucination in KAVORA_SYSTEM_PROMPT', () => {
-    expect(KAVORA_SYSTEM_PROMPT).toContain(
-      "Before answering, verify the user's intent and available tools. If you are unsure, state your uncertainty clearly. Do not hallucinate.",
-    );
+    expect(KAVORA_SYSTEM_PROMPT).toContain("Check the user's intent and available tools.");
+    expect(KAVORA_SYSTEM_PROMPT).toContain('State uncertainty');
+    expect(KAVORA_SYSTEM_PROMPT).toContain('Do not invent facts, figures, citations, or tool results.');
   });
 
   it('requires evidence discipline and calibrated uncertainty', () => {

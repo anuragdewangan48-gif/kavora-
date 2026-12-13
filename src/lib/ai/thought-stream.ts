@@ -1,15 +1,7 @@
 /**
- * Mandatory reasoning protocol for the `/api/chat` SSE stream.
- *
- * Supports TWO streaming reasoning encodings transparently:
- *   1. `<thought>…</thought>` XML blocks (default on standard turns), and
- *   2. Strict JSON structured output `{"thought":"…","answer":"…"}` (enforced
- *      via `response_format: { type: 'json_object' }` on Think Longer turns).
- *
- * In both encodings, reasoning text streams live as `thought_delta` frames,
- * closing reasoning emits `thought_end`, and visible answer text streams as
- * `text_delta`. Turns that never open either reasoning envelope pass through
- * byte-for-byte unchanged so existing consumers keep the exact original contract.
+ * Splits optional, explicitly requested progress summaries from answers.
+ * Ordinary chat drops reasoning frames and provider reasoning envelopes while
+ * preserving answer deltas and server-owned progress events.
  */
 
 import { PlainTextSanitizer } from '@/lib/ai/plain-text';
@@ -85,22 +77,13 @@ export class ThoughtContentSanitizer {
   }
 }
 
-/**
- * Added to the system prompt of standard turns. Verbatim protocol the interceptor
- * depends on: the model must open every single response with a `<thought>`
- * block carrying its reasoning — no exceptions, not even for a greeting.
- */
+/** Request a short user-facing approach summary in Web Search mode. */
 export const THOUGHT_PROTOCOL_PROMPT =
-  'You must ALWAYS begin your response with a <thought> block containing your reasoning, even for simple greetings like "hi" — every single response, with no exceptions. Inside the <thought> and </thought> tags, reason through the request: what the user is asking, the key considerations, checks and edge cases, and the approach for the answer. After the closing tag, provide your final answer.';
+  'For this Web Search turn, optionally start with a brief public approach summary inside <thought> and </thought> tags. Mention only what the reader needs to know about the sources or method. Do not include private reasoning or step-by-step deliberation. Write the answer outside those tags.';
 
-/**
- * Added to the system prompt on `extendedThinking` (Think Longer) turns when
- * `response_format: { type: 'json_object' }` is active. Requires valid JSON
- * matching `{"thought": string, "answer": string}` with `"thought"` first so
- * reasoning tokens stream immediately before `"answer"`.
- */
+/** Request structured answer and progress fields in Think Longer mode. */
 export const STRUCTURED_THOUGHT_JSON_PROMPT =
-  'Respond strictly as a single valid JSON object with exactly two string keys in this exact order: {"thought": "...", "answer": "..."}. Put your step-by-step analysis, verification, and edge-case checks inside "thought", and put the complete, accurate user-facing response inside "answer". Do not wrap the JSON in markdown fences or emit any text outside the JSON object.';
+  'Respond strictly as a single valid JSON object with exactly two string keys in this exact order: {"thought": "...", "answer": "..."}. In "thought", write at most two sentences summarizing the approach or checks in public-facing language, or an empty string if there is nothing useful to report. Do not include private reasoning or step-by-step deliberation. Put the complete user-facing response in "answer". Do not wrap the JSON in markdown fences or emit any text outside the JSON object.';
 
 type ContentEventType = 'delta' | 'text_delta' | 'thought_delta';
 
@@ -297,11 +280,14 @@ export class ThoughtStreamInterceptor {
   /** Undecided trailing tag fragment (`<tho`, `</th`, …) awaiting more content. */
   private held = '';
   private mode: 'text' | 'thought' = 'text';
+  private closeTag = THOUGHT_CLOSE_TAG;
   private sawThought = false;
   /** Initial detection state for `{"thought":"...","answer":"..."}` JSON streams. */
   private jsonDetectState: 'undecided' | 'disabled' | 'active' = 'undecided';
   private jsonDetectBuffer = '';
   private jsonUnwrapper: StreamingJsonThoughtUnwrapper | null = null;
+
+  constructor(private readonly showSummary = true) {}
 
   push(chunk: Uint8Array): Uint8Array {
     this.frameBuffer += this.decoder.decode(chunk, { stream: true });
@@ -324,12 +310,14 @@ export class ThoughtStreamInterceptor {
       out += this.processXmlContent(buffered);
     }
     if (this.jsonDetectState === 'active' && this.jsonUnwrapper) {
-      out += renderSegments(this.jsonUnwrapper.finalize());
+      out += renderSegments(this.jsonUnwrapper.finalize(), this.showSummary);
       return out;
     }
     out += this.flushPending();
     if (this.mode === 'thought') {
-      out += frameText({ type: 'thought_end' });
+      if (this.showSummary && this.closeTag === THOUGHT_CLOSE_TAG) {
+        out += frameText({ type: 'thought_end' });
+      }
       this.mode = 'text';
     }
     return out;
@@ -365,8 +353,19 @@ export class ThoughtStreamInterceptor {
       return `${frame}\n\n`;
     }
     const record = event && typeof event === 'object' ? (event as Record<string, unknown>) : null;
-    if (record && record.type === 'delta' && typeof record.content === 'string') {
+    if (
+      record &&
+      (record.type === 'delta' || record.type === 'text_delta') &&
+      typeof record.content === 'string'
+    ) {
       return this.handleDeltaFrame(frame, record.content);
+    }
+    if (
+      !this.showSummary &&
+      record &&
+      ['thought_start', 'thought_delta', 'thought_end'].includes(String(record.type))
+    ) {
+      return '';
     }
     let settle = '';
     if (record && TERMINAL_FRAME_TYPES.has(String(record.type))) {
@@ -377,7 +376,7 @@ export class ThoughtStreamInterceptor {
 
   private handleDeltaFrame(rawFrame: string, content: string): string {
     if (this.jsonDetectState === 'active' && this.jsonUnwrapper) {
-      return renderSegments(this.jsonUnwrapper.consume(content));
+      return renderSegments(this.jsonUnwrapper.consume(content), this.showSummary);
     }
 
     if (this.jsonDetectState === 'undecided') {
@@ -388,7 +387,10 @@ export class ThoughtStreamInterceptor {
         this.jsonDetectBuffer = '';
         this.sawThought = true;
         this.jsonUnwrapper = new StreamingJsonThoughtUnwrapper();
-        return renderSegments(this.jsonUnwrapper.consume(combined.slice(headerMatch[0].length)));
+        return renderSegments(
+          this.jsonUnwrapper.consume(combined.slice(headerMatch[0].length)),
+          this.showSummary,
+        );
       }
       if (couldStillBecomeJsonThought(combined)) {
         this.jsonDetectBuffer = combined;
@@ -424,7 +426,10 @@ export class ThoughtStreamInterceptor {
   private flushPending(): string {
     const content = this.held;
     this.held = '';
-    return content ? frameText({ type: this.currentContentType(), content }) : '';
+    if (this.mode === 'thought' && this.closeTag !== THOUGHT_CLOSE_TAG) return '';
+    return content && (this.mode !== 'thought' || this.showSummary)
+      ? frameText({ type: this.currentContentType(), content })
+      : '';
   }
 
   private processXmlContent(content: string): string {
@@ -441,44 +446,56 @@ export class ThoughtStreamInterceptor {
     let index = 0;
     while (index < buf.length) {
       if (this.mode === 'thought') {
-        const close = buf.indexOf(THOUGHT_CLOSE_TAG, index);
+        const close = buf.indexOf(this.closeTag, index);
+        const publicSummary = this.closeTag === THOUGHT_CLOSE_TAG;
         if (close === -1) {
-          const fragment = tailFragment(buf.slice(index), THOUGHT_CLOSE_TAG);
-          pushContent('thought_delta', buf.slice(index, buf.length - fragment.length));
+          const fragment = tailFragment(buf.slice(index), this.closeTag);
+          if (publicSummary) {
+            pushContent('thought_delta', buf.slice(index, buf.length - fragment.length));
+          }
           this.held = fragment;
-          index = buf.length;
           break;
         }
-        pushContent('thought_delta', buf.slice(index, close));
-        segments.push({ kind: 'event', event: 'thought_end' });
+        if (publicSummary) {
+          pushContent('thought_delta', buf.slice(index, close));
+          segments.push({ kind: 'event', event: 'thought_end' });
+        }
         this.mode = 'text';
-        index = close + THOUGHT_CLOSE_TAG.length;
+        index = close + this.closeTag.length;
       } else {
-        const open = buf.indexOf(THOUGHT_OPEN_TAG, index);
-        if (open === -1) {
-          const fragment = tailFragment(buf.slice(index), THOUGHT_OPEN_TAG);
+        const opening = /<thought>|<think>/.exec(buf.slice(index));
+        if (!opening) {
+          const tail = buf.slice(index);
+          const thoughtTail = tailFragment(tail, THOUGHT_OPEN_TAG);
+          const thinkTail = tailFragment(tail, '<think>');
+          const fragment = thoughtTail.length > thinkTail.length ? thoughtTail : thinkTail;
           pushContent(this.textType(), buf.slice(index, buf.length - fragment.length));
           this.held = fragment;
           break;
         }
+        const open = index + opening.index;
         pushContent(this.textType(), buf.slice(index, open));
         this.mode = 'thought';
+        this.closeTag = opening[0] === THOUGHT_OPEN_TAG ? THOUGHT_CLOSE_TAG : '</think>';
         this.sawThought = true;
-        index = open + THOUGHT_OPEN_TAG.length;
+        index = open + opening[0].length;
       }
     }
 
-    return renderSegments(segments);
+    return renderSegments(segments, this.showSummary);
   }
 }
 
-function renderSegments(segments: Segment[]): string {
+function renderSegments(segments: Segment[], showSummary: boolean): string {
   return segments
-    .map((segment) =>
-      segment.kind === 'content'
-        ? frameText({ type: segment.type, content: segment.content })
-        : frameText({ type: segment.event }),
-    )
+    .map((segment) => {
+      if (segment.kind === 'content') {
+        if (!showSummary && segment.type === 'thought_delta') return '';
+        return frameText({ type: segment.type, content: segment.content });
+      }
+      if (!showSummary && segment.event === 'thought_end') return '';
+      return frameText({ type: segment.event });
+    })
     .join('');
 }
 

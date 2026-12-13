@@ -494,7 +494,7 @@ export function useSpeculativeInput(options: UseSpeculativeInputOptions = {}): U
         return;
       }
       if (trimmed === lastDispatchedRef.current) return;
-      // Greetings and thanks never need a model: the engine answers them instantly.
+      // Let the submitted turn handle short social replies instead of pre-generating them.
       if (analyzePrompt({ prompt: trimmed }).isTrivial) {
         setStatus('skipped', 'greeting');
         return;

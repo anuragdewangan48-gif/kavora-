@@ -32,7 +32,7 @@ function classification(messages: ChatMessage[]) {
   return classifySpeed(messages);
 }
 
-describe('instant pleasantries', () => {
+describe('fast pleasantries', () => {
   it.each([
     ['hi', 'greeting'],
     ['Hello Kavora!', 'greeting'],
@@ -42,22 +42,20 @@ describe('instant pleasantries', () => {
     ['thanks a lot!', 'thanks'],
     ['thank you so much', 'thanks'],
     ['Thanks!', 'thanks'],
-  ])('%j is answered instantly as %s', (text, kind) => {
+  ])('%j uses the fast lane without network tools (%s)', (text, kind) => {
     expect(instantKind(user(text))).toBe(kind);
     const result = plan(text);
     expect(result).toMatchObject({
-      tier: 'instant',
-      firstTokenMs: 0,
-      maxOutputTokens: 0,
+      tier: 'fast',
+      firstTokenMs: 9_000,
+      maxOutputTokens: 1_536,
       thinkingLevel: 'minimal',
       allowNetworkTools: false,
-      slimPrompt: true,
     });
   });
 
   it('does not treat a question that merely opens with a greeting as a pleasantry', () => {
     expect(instantKind(user('Hi, can you explain how HTTP/2 multiplexing works?'))).toBeNull();
-    expect(plan('Hi, can you explain how HTTP/2 multiplexing works?').tier).not.toBe('instant');
   });
 
   it('honours an explicit extended-thinking request even on a greeting', () => {
@@ -66,7 +64,7 @@ describe('instant pleasantries', () => {
     expect(result).toMatchObject({ tier: 'deep', thinkingLevel: 'high' });
   });
 
-  it('does not choose an instant plan when an attachment accompanies a greeting', () => {
+  it('preserves the route for a greeting with an attachment', () => {
     expect(plan('Hii', { hasAttachments: true })).toMatchObject({
       tier: 'fast',
       firstTokenMs: 9_000,
@@ -86,7 +84,6 @@ describe('web search turns keep their plan', () => {
       maxOutputTokens: 3_072,
       thinkingLevel: 'low',
       allowNetworkTools: false,
-      slimPrompt: false,
     });
   });
 
@@ -179,7 +176,6 @@ describe('follow-ups inherit the weight of the answer they build on', () => {
       thinkingLevel: 'low',
       firstTokenMs: 18_000,
       maxOutputTokens: 8_192,
-      slimPrompt: false,
     });
   });
 
@@ -234,7 +230,6 @@ describe('tier, thinking depth, and first-token budgets', () => {
       maxOutputTokens: 1_536,
       thinkingLevel: 'minimal',
       allowNetworkTools: false,
-      slimPrompt: true,
     });
   });
 
@@ -244,7 +239,6 @@ describe('tier, thinking depth, and first-token budgets', () => {
       thinkingLevel: 'low',
       maxOutputTokens: 3_072,
       firstTokenMs: 9_000,
-      slimPrompt: true,
     });
   });
 
@@ -257,7 +251,6 @@ describe('tier, thinking depth, and first-token budgets', () => {
       thinkingLevel: 'low',
       firstTokenMs: 18_000,
       maxOutputTokens: 8_192,
-      slimPrompt: false,
     });
   });
 
@@ -307,8 +300,7 @@ describe('tier, thinking depth, and first-token budgets', () => {
       expect(result.totalTargetMs).toBeGreaterThan(result.firstTokenTargetMs);
       // The target is what a healthy lane should meet; the budget is what a
       // stalled lane gets before failover, so the budget must be the looser one.
-      if (result.tier !== 'instant')
-        expect(result.firstTokenMs).toBeGreaterThan(result.firstTokenTargetMs);
+      expect(result.firstTokenMs).toBeGreaterThan(result.firstTokenTargetMs);
     }
   });
 

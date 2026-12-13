@@ -21,7 +21,7 @@ import type { ChatMessage } from '@/lib/ai/types';
 // the browser and trivial to test.
 // ============================================================================
 
-export type SpeedTier = 'instant' | 'fast' | 'deep';
+export type SpeedTier = 'fast' | 'deep';
 export type ThinkingLevel = 'minimal' | 'low' | 'high';
 
 /** Coarse difficulty of the latest turn. `simple`/`moderate` stay on the fast lane; `complex` goes deep. */
@@ -50,8 +50,6 @@ export interface SpeedPlan {
   thinkingLevel: ThinkingLevel;
   /** Allow network tool lookups (live intelligence) before answering. */
   allowNetworkTools: boolean;
-  /** Skip the long style-enhancer system prompt. */
-  slimPrompt: boolean;
   /** Force a short connected-tool command onto the fast provider lane. */
   fastRoute?: true;
 }
@@ -194,7 +192,6 @@ const OUTPUT_TOKENS = {
 
 /** Service objectives for telemetry and the generating UI state (ms). */
 const TARGETS = {
-  instant: { firstTokenMs: 200, totalMs: 1_000 },
   fastSimple: { firstTokenMs: 1_500, totalMs: 12_000 },
   fastModerate: { firstTokenMs: 1_500, totalMs: 15_000 },
   deepStandardThinking: { firstTokenMs: 2_500, totalMs: 45_000 },
@@ -405,14 +402,14 @@ export interface PlanSpeedInput {
   extendedThinking: boolean;
   modelId: string;
   webSearch?: boolean;
-  /** Prevent a text-only instant reply when the current turn also carries files. */
+  /** Keep attachment turns out of the text-only fast path. */
   hasAttachments?: boolean;
 }
 
 /**
  * Decide the speed plan for one turn.
  *
- * Precedence: web search > attachment-free instant pleasantries > explicit
+ * Precedence: web search > attachment-free pleasantries on the fast lane > explicit
  * extended thinking or the Pro profile (the user asked for the deep model) > prompt complexity.
  * Everything else stays on the fast lane, with the output budget and thinking
  * depth scaled to how hard the turn actually is.
@@ -437,24 +434,21 @@ export function planSpeed(input: PlanSpeedInput): SpeedPlan {
       maxOutputTokens: highThinking ? OUTPUT_TOKENS.deep : OUTPUT_TOKENS.webSearch,
       thinkingLevel: highThinking ? 'high' : 'low',
       allowNetworkTools: false,
-      slimPrompt: false,
     };
   }
 
   const classification = classifySpeed(input.messages);
 
-  // A text-only pleasantry can be answered locally, but an attachment needs a
-  // model even when the accompanying text is just a greeting.
+  // Keep pleasantries fast and off the lookup path, but let the model answer in context.
   if (!input.extendedThinking && !input.hasAttachments && classification.instantKind) {
     return {
-      tier: 'instant',
-      firstTokenMs: 0,
-      firstTokenTargetMs: TARGETS.instant.firstTokenMs,
-      totalTargetMs: TARGETS.instant.totalMs,
-      maxOutputTokens: 0,
+      tier: 'fast',
+      firstTokenMs: FIRST_TOKEN_BUDGET_MS.fast,
+      firstTokenTargetMs: TARGETS.fastSimple.firstTokenMs,
+      totalTargetMs: TARGETS.fastSimple.totalMs,
+      maxOutputTokens: OUTPUT_TOKENS.fastSimple,
       thinkingLevel: 'minimal',
       allowNetworkTools: false,
-      slimPrompt: true,
     };
   }
 
@@ -471,7 +465,6 @@ export function planSpeed(input: PlanSpeedInput): SpeedPlan {
       maxOutputTokens: OUTPUT_TOKENS.fastSimple,
       thinkingLevel: 'minimal',
       allowNetworkTools: classification.needsCurrentFacts,
-      slimPrompt: true,
       fastRoute: true,
     };
   }
@@ -504,7 +497,6 @@ export function planSpeed(input: PlanSpeedInput): SpeedPlan {
       // Only the built-in keyless lane acts on this flag (BYOK/server lanes never
       // run pre-answer lookups), so gate it on the turn actually needing facts.
       allowNetworkTools: classification.needsLiveFacts,
-      slimPrompt: false,
     };
   }
 
@@ -519,6 +511,5 @@ export function planSpeed(input: PlanSpeedInput): SpeedPlan {
     // A question about something that changes (prices, releases, scores) is
     // worth the lookup even on the fast lane; everything else stays offline.
     allowNetworkTools: classification.needsCurrentFacts,
-    slimPrompt: true,
   };
 }

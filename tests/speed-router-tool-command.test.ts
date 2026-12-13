@@ -79,7 +79,6 @@ describe('tool-command fast routing', () => {
       maxOutputTokens: 1_536,
       thinkingLevel: 'minimal',
       allowNetworkTools: false,
-      slimPrompt: true,
       fastRoute: true,
     });
   });
@@ -91,7 +90,7 @@ describe('tool-command fast routing', () => {
       'Check my Supabase tables',
       'What are my GitHub repos?',
     ]) {
-      expect(plan(text)).toMatchObject({ tier: 'fast', fastRoute: true, slimPrompt: true });
+      expect(plan(text)).toMatchObject({ tier: 'fast', fastRoute: true });
     }
   });
 
@@ -122,7 +121,7 @@ describe('tool-command fast routing', () => {
 
   it('leaves web-search turns on their own plan', () => {
     const result = plan('Check my repo GitHub', { webSearch: true });
-    expect(result).toMatchObject({ tier: 'fast', allowNetworkTools: false, slimPrompt: false });
+    expect(result).toMatchObject({ tier: 'fast', allowNetworkTools: false });
     expect(result.fastRoute).toBeUndefined();
   });
 

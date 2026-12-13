@@ -52,7 +52,7 @@ describe('MessageTurn thinking indicator', () => {
     expect(indicator).toHaveAttribute('data-streaming-indicator', 'true');
     expect(indicator).toHaveAttribute('data-active', 'true');
     expect(indicator).toHaveAttribute('data-open', 'true');
-    expect(indicator).toHaveTextContent('Thinking Process');
+    expect(indicator).not.toHaveTextContent('Thinking Process');
     expect(indicator).toHaveTextContent('Thinking...');
     expect(container.querySelector('[data-thinking-skeleton="true"]')).toHaveTextContent(
       'Thinking...',

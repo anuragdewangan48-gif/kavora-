@@ -62,6 +62,26 @@ describe('ThoughtContentSanitizer', () => {
 });
 
 describe('ThoughtStreamInterceptor', () => {
+  it('drops split provider reasoning and keeps tool progress and the answer in ordinary chat', () => {
+    const parser = new ThoughtStreamInterceptor(false);
+    const push = (value: string) => frames(parser.push(encoder.encode(value)));
+
+    expect(push(delta('<thi'))).toEqual([]);
+    expect(push(delta('nk>private content</thi'))).toEqual([]);
+    expect(push('data: {"type":"tool_start","label":"Checking GitHub"}\n\n')).toEqual([
+      { type: 'tool_start', label: 'Checking GitHub' },
+    ]);
+    expect(push(delta('nk>Answer.'))).toEqual([{ type: 'text_delta', content: 'Answer.' }]);
+    expect(push('data: {"type":"thought_delta","content":"private frame"}\n\n')).toEqual([]);
+    expect(frames(parser.flush())).toEqual([]);
+  });
+
+  it('does not flush an unfinished private block on an ordinary turn', () => {
+    const parser = new ThoughtStreamInterceptor(false);
+    expect(frames(parser.push(encoder.encode(delta('<thought>unfinished</tho'))))).toEqual([]);
+    expect(frames(parser.flush())).toEqual([]);
+  });
+
   it('emits available summary text immediately while holding only an ambiguous tag suffix', () => {
     const interceptor = new ThoughtStreamInterceptor();
     const first = interceptor.push(encoder.encode(delta('<thought>Public summary</tho')));

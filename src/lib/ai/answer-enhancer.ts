@@ -79,21 +79,6 @@ export interface VisualContext {
   visual: ResolvedVisual | null;
 }
 
-export interface EnhancedPromptOptions {
-  /** Retained for compatibility; visual data no longer adds a prompt directive. */
-  visual?: ResolvedVisual | null;
-}
-
-/* ------------------------------------------------------------------------- */
-/* Elite answer directives                                                    */
-/* ------------------------------------------------------------------------- */
-
-/**
- * Appended to the server system prompt for every turn. Deliberately short:
- * prompt tokens are latency, so this buys structure without bloating the turn.
- */
-export const ANSWER_CRAFT_DIRECTIVES = `Answer directly and concisely when a quick fact is needed, and naturally, thoroughly, and accurately whenever depth helps, in the user's language. Lead with the exact answer and the decisive reason, then stop; never pad. Reason carefully, verify key facts and edge cases, and include concrete examples where helpful. For coding, ship complete, production-ready code in one block, state the approach in one or two clauses before it, and name the edge cases that actually matter. Avoid greetings, filler, hedging, and emoji. Use clean formatting: no asterisks, no hash headings, no bold or italic markers. Use Markdown bullet points for lists. Code goes in code fences only. Never output raw JSON, source IDs, or bracketed citations in your final response. Never use LaTeX or dollar signs; write formulas in plain text. No section labels or verification steps unless asked.`;
-
 /* ------------------------------------------------------------------------- */
 /* Visual intent detection                                                    */
 /* ------------------------------------------------------------------------- */
@@ -523,22 +508,6 @@ export function ensureVisualMarkdownInAnswer(
   if (hasVisualMarkdown(text)) return text;
   const block = buildVisualMarkdownBlock(visual);
   return text ? `${block}\n\n${text}` : block;
-}
-
-/* ------------------------------------------------------------------------- */
-/* System prompt augmentation                                                 */
-/* ------------------------------------------------------------------------- */
-
-/**
- * Build concise answer-style guidance appended to Kavora's system prompt.
- */
-export function buildEnhancedSystemPrompt(
-  basePrompt: string,
-  options: EnhancedPromptOptions = {},
-): string {
-  void options;
-  const base = typeof basePrompt === 'string' ? basePrompt.trim() : '';
-  return [base, ANSWER_CRAFT_DIRECTIVES].filter(Boolean).join('\n\n');
 }
 
 /* ------------------------------------------------------------------------- */

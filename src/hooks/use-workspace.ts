@@ -1282,8 +1282,7 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
       let providerText = '';
       let pendingDelta = '';
       let pendingThought = '';
-      // Raw chain-of-thought: the transcript accumulates in `message.thought`,
-      // sealed with a measured `message.thoughtMs` when the block closes.
+      // Optional public progress summary, separate from the answer.
       let thoughtStartedAt: number | null = null;
       let thoughtSealed = false;
       let rafId: number | null = null;
@@ -1403,7 +1402,11 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
         }
         const chunk = pendingThought;
         pendingThought = '';
-        patchMessage(threadId, replyId, (m) => ({ ...m, thought: (m.thought ?? '') + chunk }));
+        patchMessage(threadId, replyId, (m) => ({
+          ...m,
+          thought: (m.thought ?? '') + chunk,
+          showThoughtSummary: true,
+        }));
       };
 
       /** Seal the <thought> block with its measured duration (idempotent). */
@@ -1806,19 +1809,20 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
             }
             switch (event.type) {
               case 'thought_start':
-                if (thoughtStartedAt === null) thoughtStartedAt = Date.now();
+                if (!deepResearch && (extended || webSearch) && thoughtStartedAt === null) {
+                  thoughtStartedAt = Date.now();
+                }
                 break;
               case 'thought_delta':
-                // Reasoning transcript: keep it separate from the answer.
+                if (deepResearch || (!extended && !webSearch)) break;
                 clearPdfReading();
                 flushPendingDelta();
                 scheduleThought(event.content);
                 break;
               case 'thought_end':
-                // The <thought> block closed: seal its duration so the UI can
-                // mark the finished reasoning trace above the answer.
-                flushPendingDelta();
-                sealThought();
+                if (deepResearch || (!extended && !webSearch)) break;
+                  flushPendingDelta();
+                  sealThought();
                 break;
               case 'reasoning':
                 flushPendingDelta();

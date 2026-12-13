@@ -65,7 +65,7 @@ describe('GitHub plugin failure handling', () => {
 
   it('keeps the core system prompt concise and free of canned-reply instructions', () => {
     expect(KAVORA_SYSTEM_PROMPT).toContain('Kavora');
-    expect(KAVORA_SYSTEM_PROMPT).toContain('Never give generic or canned replies');
+    expect(KAVORA_SYSTEM_PROMPT).toContain('Keep everyday replies brief');
   });
 });
 

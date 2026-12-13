@@ -1,5 +1,4 @@
 import {
-  buildEnhancedSystemPrompt,
   detectVisualIntent,
   isVisualEnhancementEnabled,
   latestUserMessage,
@@ -36,7 +35,6 @@ import {
 } from '@/server/plugins/chat';
 import {
   STRUCTURED_THOUGHT_JSON_PROMPT,
-  THOUGHT_PROTOCOL_PROMPT,
   ThoughtStreamInterceptor,
 } from '@/lib/ai/thought-stream';
 import { hasBearerAuthorization } from '@/server/plugins/connections/auth';
@@ -284,21 +282,14 @@ export async function POST(request: Request): Promise<Response> {
     byok: hasByok,
   });
 
-  // Trim redundant historical whitespace and add concise answer style guidance.
-  // Short, fast turns skip the long style prompt so the first token arrives sooner.
-  // Think Longer (`extendedThinking`) enforces strict JSON `{"thought","answer"}`
-  // structured output so reasoning and final answers never malform; standard
-  // turns keep the `<thought>…</thought>` block protocol.
-  const thoughtProtocol =
-    validation.data.extendedThinking && !validation.data.webSearch
-      ? STRUCTURED_THOUGHT_JSON_PROMPT
-      : THOUGHT_PROTOCOL_PROMPT;
+  const showThoughtSummary = Boolean(validation.data.extendedThinking || validation.data.webSearch);
   const enhancedRequest: ValidatedChatRequest = {
     ...validation.data,
     messages: trimRedundantContext(validation.data.messages),
     systemInstructions: [
-      plan.slimPrompt ? '' : buildEnhancedSystemPrompt(''),
-      thoughtProtocol,
+      validation.data.extendedThinking && !validation.data.webSearch
+        ? STRUCTURED_THOUGHT_JSON_PROMPT
+        : '',
       validation.data.responseStyle === 'concise'
         ? 'Prefer concise answers when compatible with the higher-priority rules.'
         : '',
@@ -500,7 +491,6 @@ export async function POST(request: Request): Promise<Response> {
           });
           // Findings are appended only when the pre-execution pass produced any;
           // a turn with nothing to report keeps its original system prompt.
-          // The <thought> protocol is already attached to every turn.
           const modelRequest: ValidatedChatRequest = pluginContext?.promptBlock
             ? {
                 ...enhancedRequest,
@@ -544,10 +534,8 @@ export async function POST(request: Request): Promise<Response> {
             : stream;
           const reader = sourceStream.getReader();
           streamReader = reader;
-          // Intercept the engine's `delta` frames: a model <thought> block is
-          // re-framed as `thought_delta`/`thought_end`, answer text after it as
-          // `text_delta`, and everything else passes through untouched.
-          const thoughtStream = new ThoughtStreamInterceptor();
+          // Strip reasoning envelopes in ordinary chat while preserving the answer.
+          const thoughtStream = new ThoughtStreamInterceptor(showThoughtSummary);
           while (true) {
             // Any tool frame produced while the model stream was being read is
             // published first, so a `tool_start` never arrives after its text.

@@ -30,7 +30,7 @@ import {
   type ProviderToolDefinition,
   type ProviderUsage,
 } from '@/lib/ai/provider-client';
-import { instantKind, planSpeed, type SpeedPlan } from '@/lib/ai/speed-router';
+import { planSpeed, type SpeedPlan } from '@/lib/ai/speed-router';
 import type { ChatMessage, ChatStreamEvent, EngineMode, ModelId } from '@/lib/ai/types';
 import type { ValidatedChatRequest } from '@/lib/ai/validation';
 import type { LiveIntelligenceResult } from '@/server/tools/live-intelligence';
@@ -732,16 +732,6 @@ async function emitText(
   }
 }
 
-/**
- * Open an engine-composed answer with its mandatory `<thought>` block. Live
- * model streams carry their own block; canned and synthesized answers get one
- * here so every message has a thinking block, even a bare greeting.
- */
-function emitThought(reasoning: string, emit: (event: ChatStreamEvent) => void): void {
-  emit({ type: 'thought_delta', content: reasoning });
-  emit({ type: 'thought_end' });
-}
-
 function compactPrompt(value: string, maxLength = 220): string {
   const normalized = value.replace(/\s+/g, ' ').trim();
   if (normalized.length <= maxLength) return normalized;
@@ -1081,14 +1071,6 @@ function extractAnalyzeCodeInput(prompt: string): AnalyzeCodeStructureInput | un
 
 const GREETING_PATTERN =
   /^(hi+|hello+|hey+|yo+|sup|good\s+(morning|afternoon|evening)|thanks|thank\s+you|how\s+are\s+you|what\s+can\s+you\s+do|who\s+are\s+you|help)[\s!?.]*$/i;
-const KAVORA_GREETING =
-  "Hey! I'm Kavora. How can I help you today? We can research a topic, write or audit code, model system performance, or design an architecture together.";
-/** <thought> reasoning for the canned greeting reply — every message thinks. */
-const GREETING_THOUGHT =
-  'The user sent a simple greeting. A short, warm reply that offers help is the right response here.';
-/** <thought> reasoning for the canned thanks reply — every message thinks. */
-const THANKS_THOUGHT =
-  'The user is thanking me. A brief acknowledgment and an offer to keep helping fits best here.';
 
 export function planReActToolCalls(
   request: ValidatedChatRequest,
@@ -1622,7 +1604,6 @@ function synthesizeLocally(request: ValidatedChatRequest): {
       `## ${subject}\n\n${explanation}`,
       'Connecting the topic to its mechanism and trade-offs.',
     );
-  if (GREETING_PATTERN.test(prompt.trim())) return result(KAVORA_GREETING);
   if (wantsCode)
     return result(
       `I don’t have a reliable offline implementation for ${focus}. What is one example input and the expected output? A connected model can generate code for requests outside the offline engine’s supported algorithms.`,
@@ -1766,7 +1747,7 @@ const WEB_SEARCH_RULES = [
   'You have seen search-result snippets only. Do not say that you opened, read, or verified any page.',
   'For Web Search, write a clean, readable report with Markdown headings and bullet points as appropriate, and honor any explicitly requested format. This Web Search formatting overrides earlier no-headings, no-section, and no-table styling rules.',
   'Never output a database-style table of sources unless the user explicitly asks for one.',
-  'When sources conflict, briefly summarize your approach inside <thought> and </thought> tags before answering. Keep step-by-step deliberation out of the final answer; briefly state any material disagreement that affects the conclusion.',
+  'When sources conflict, state the material disagreement in the answer and explain how it affects the conclusion.',
 ].join('\n');
 
 interface WebSearchTurnOptions {
@@ -1844,16 +1825,7 @@ async function runWebSearchTurn(
     prepared = buildProviderRequest({
       request,
       messages: options.messages,
-      // Web Search can be a fast turn, but it still needs the same public
-      // approach-summary protocol as deep and plugin turns. Avoid duplicates
-      // when the route already attached that protocol.
-      basePrompt: [
-        basePrompt,
-        basePrompt.includes(THOUGHT_PROTOCOL_PROMPT) ? '' : THOUGHT_PROTOCOL_PROMPT,
-        WEB_SEARCH_RULES,
-      ]
-        .filter(Boolean)
-        .join('\n\n'),
+      basePrompt: [basePrompt, THOUGHT_PROTOCOL_PROMPT, WEB_SEARCH_RULES].join('\n\n'),
       evidenceText: buildSearchGrounding(sources),
       lane: options.byok ? 'byok' : 'built-in',
     });
@@ -2096,13 +2068,6 @@ export function createChatStream(
         let estimatedPromptTokens = estimateTokens(
           [systemPromptFor(request), ...messages.map((message) => message.content)].join('\n'),
         );
-        const instantReplyKind =
-          plan.tier === 'instant' &&
-          !request.extendedThinking &&
-          !request.webSearch &&
-          !request.attachments?.length
-            ? instantKind(request.messages)
-            : null;
 
         /** Switch the turn to the extracted-text fallback chain (at most once). */
         const retryWithExtractedPdfText = async (): Promise<boolean> => {
@@ -2117,18 +2082,7 @@ export function createChatStream(
         };
 
         try {
-          if (instantReplyKind) {
-            mode = 'synthesizer';
-            credentials = undefined;
-            finalText =
-              instantReplyKind === 'thanks'
-                ? "You're welcome! I'm here if you'd like help with anything else."
-                : KAVORA_GREETING;
-            emitThought(instantReplyKind === 'thanks' ? THANKS_THOUGHT : GREETING_THOUGHT, emit);
-            await emitText(finalText, abortController.signal, emit);
-          }
-
-          while (!instantReplyKind) {
+          while (true) {
             const passHasNativePdf = Boolean(
               activeRequest.attachments?.some((item) => item.kind === 'pdf' && item.pdfBase64),
             );
@@ -2726,20 +2680,10 @@ export function createChatStream(
             if (abortController.signal.aborted) return;
 
             if (reactResult.synthesizedResponse) {
-              // Every message opens with its <thought> block, including
-              // answers composed from verified tool observations.
-              emitThought(
-                'Worked through the request and checked the key points with the available tools, then composed the final answer from those results.',
-                emit,
-              );
               finalText = reactResult.synthesizedResponse;
               await emitText(finalText, abortController.signal, emit);
             } else {
               const synthesis = synthesizeLocally(request);
-              emitThought(
-                'Reasoned through the request and composed the answer from the conversation context and local knowledge.',
-                emit,
-              );
               for (const step of synthesis.reasoningSteps) emit({ type: 'reasoning', step });
               finalText = synthesis.response;
               await emitText(finalText, abortController.signal, emit);
@@ -2776,10 +2720,6 @@ export function createChatStream(
                 type: 'reasoning',
                 step: 'Recovering from an unexpected response-generation error.',
               });
-              emitThought(
-                'The response pipeline failed unexpectedly. The honest move is to say so plainly and suggest a retry.',
-                emit,
-              );
               finalText = safeFallback;
               await emitText(finalText, abortController.signal, emit);
             }

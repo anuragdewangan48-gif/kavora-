@@ -226,11 +226,8 @@ export const MessageTurn = memo(function MessageTurn({
     ? (message.tools ?? []).findLast((activity) => activity.state === 'running')
     : undefined;
   const showToolActivity = Boolean(runningTool) && !showSearchIndicator && !researchInFlight;
-  // Raw chain-of-thought: an optimistic expanded block with a pulsing
-  // "Thinking..." placeholder appears immediately on Send before the first
-  // `thought_delta` arrives, updates live as reasoning streams, and stays fully
-  // expanded above the answer afterward — only a manual click ever collapses it.
-  const thoughtText = message.thought ?? '';
+  // Legacy private transcripts have no explicit-mode summary marker.
+  const thoughtText = message.showThoughtSummary === true ? (message.thought ?? '') : '';
   const hasThought = thoughtText.length > 0;
   const showOptimisticThought =
     streaming &&

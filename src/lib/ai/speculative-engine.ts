@@ -953,7 +953,7 @@ async function executeSpeculation(
   entry.route = describeRoute(decision, lanes);
 
   if (decision.instant) {
-    // Greetings and thanks are answered without a model; nothing to pre-compute.
+    // Short social replies are not worth a speculative provider call.
     entry.status = 'skipped';
     cache.set(entry);
     deadline.dispose();
@@ -982,7 +982,10 @@ async function executeSpeculation(
     entry.status = 'skipped';
     entry.error = 'Speculation cancelled before completion.';
   } else if (spendAllowed && chunkResult.status === 'fulfilled' && chunkResult.value) {
-    entry.firstChunk = chunkResult.value.text.slice(0, SPECULATION_FIRST_CHUNK_MAX_CHARS);
+    const prefix = chunkResult.value.text.slice(0, SPECULATION_FIRST_CHUNK_MAX_CHARS);
+    // A speculative prefix bypasses the chat stream parser. Do not display a
+    // possible reasoning envelope, even when its opening delimiter is partial.
+    entry.firstChunk = prefix.includes('<') || prefix.trimStart().startsWith('{') ? '' : prefix;
     if (chunkResult.value.ttftMs !== undefined) entry.ttftMs = Math.round(chunkResult.value.ttftMs);
     if (chunkResult.value.error && !entry.firstChunk)
       entry.error = chunkResult.value.error.slice(0, 300);

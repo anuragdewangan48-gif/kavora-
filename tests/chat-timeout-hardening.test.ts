@@ -9,8 +9,7 @@
  * - A lane that has produced no chunk within 2.5s is hedged by the next lane,
  *   and the first lane to emit a chunk wins while the slower lane is aborted
  *   with its own AbortController.
- * - Short greetings with filler words ("hii bro") are answered instantly with
- *   no provider call at all.
+ * - Pleasantries use the live provider when one is available.
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createChatStream } from '@/lib/ai/engine';
@@ -20,7 +19,6 @@ import {
   streamBuiltInFreeProvider,
   streamProvider,
 } from '@/lib/ai/provider-client';
-import { instantKind, planSpeed } from '@/lib/ai/speed-router';
 
 const sseResponse = (frames: unknown[]) =>
   new Response(frames.map((f) => `data: ${JSON.stringify(f)}\n\n`).join('') + 'data: [DONE]\n\n', {
@@ -204,87 +202,35 @@ describe('lane hedging', () => {
   });
 });
 
-describe('instant greetings', () => {
-  it('answers "hii bro" instantly with no provider call', async () => {
-    const messages = [{ role: 'user' as const, content: 'hii bro' }];
-    expect(instantKind(messages)).toBe('greeting');
-    const plan = planSpeed({ messages, modelId: 'kavora', extendedThinking: false });
-    expect(plan.tier).toBe('instant');
-    expect(plan.firstTokenMs).toBe(0);
-
-    const upstream = vi.fn<typeof fetch>();
-    vi.stubGlobal('fetch', upstream);
+describe('greeting routing', () => {
+  it.each([
+    ['Hii', 'Hey!'],
+    ['Thanks!', 'Anytime.'],
+    ['Who are you?', 'I am Kavora.'],
+    ['What can you do?', 'I can help with your writing.'],
+  ])('lets the configured provider answer %j in context', async (content, answer) => {
+    const upstream = vi.fn<typeof fetch>(async () => sseResponse([textFrame(answer)]));
+    const messages = [
+      { role: 'user' as const, content: 'Help me draft a note.' },
+      { role: 'assistant' as const, content: 'Let’s draft one.' },
+      { role: 'user' as const, content },
+    ];
     const events = await drain(
       createChatStream(
-        { messages, modelId: 'kavora', extendedThinking: false },
+        {
+          messages,
+          modelId: 'kavora',
+          extendedThinking: false,
+          providerConfig: { provider: 'groq', apiKey: 'gsk-greeting-test-0001' },
+        },
         { fetchImpl: upstream },
       ),
     );
-
-    expect(textOf(events)).not.toBe('');
+    expect(upstream).toHaveBeenCalledTimes(1);
+    expect(String(upstream.mock.calls[0]?.[1]?.body)).toContain('Help me draft a note.');
+    expect(textOf(events)).toBe(answer);
+    expect(events.some(({ type }) => String(type).startsWith('thought_'))).toBe(false);
     expect(events.at(-1)?.type).toBe('done');
-  });
-
-  it.each([
-    ['Hii', "Hey! I'm Kavora."],
-    ['Thanks!', "You're welcome!"],
-  ])(
-    'answers the pleasantry %j locally even when a provider is configured',
-    async (content, expected) => {
-      vi.stubEnv('GROQ_API_KEY', 'gsk-instant-greeting-test-0001');
-      vi.stubEnv('GEMINI_API_KEY', '');
-      vi.stubEnv('NVIDIA_API_KEY', '');
-      vi.stubEnv('OPENAI_API_KEY', '');
-      vi.stubEnv('ANTHROPIC_API_KEY', '');
-      vi.stubEnv('OPENROUTER_API_KEY', '');
-
-      const upstream = vi.fn<typeof fetch>(async () => sseResponse([textFrame('Remote answer.')]));
-      const messages = [{ role: 'user' as const, content }];
-      const events = await drain(
-        createChatStream(
-          { messages, modelId: 'kavora', extendedThinking: false },
-          { fetchImpl: upstream },
-        ),
-      );
-
-      expect(upstream).not.toHaveBeenCalled();
-      expect(textOf(events)).toContain(expected);
-      expect(events.at(-1)?.type).toBe('done');
-      const usage = events.find((event) => event.type === 'meta')?.usage as
-        Record<string, unknown> | undefined;
-      expect(usage).toMatchObject({ mode: 'synthesizer' });
-      expect(usage).not.toHaveProperty('provider');
-    },
-  );
-
-  it('does not query the built-in live lane for an instant greeting', async () => {
-    for (const key of [
-      'GROQ_API_KEY',
-      'GEMINI_API_KEY',
-      'NVIDIA_API_KEY',
-      'OPENAI_API_KEY',
-      'ANTHROPIC_API_KEY',
-      'OPENROUTER_API_KEY',
-    ]) {
-      vi.stubEnv(key, '');
-    }
-    const upstream = vi.fn<typeof fetch>();
-    const events = await drain(
-      createChatStream(
-        {
-          messages: [{ role: 'user', content: 'Hii' }],
-          modelId: 'kavora',
-          extendedThinking: false,
-        },
-        {
-          headers: new Headers({ 'x-kavora-default-live': 'true' }),
-          fetchImpl: upstream,
-        },
-      ),
-    );
-
-    expect(upstream).not.toHaveBeenCalled();
-    expect(textOf(events)).toContain("Hey! I'm Kavora.");
   });
 
   it('keeps an attached image on the model path instead of treating its caption as a greeting', async () => {

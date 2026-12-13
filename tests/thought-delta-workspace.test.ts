@@ -51,7 +51,7 @@ describe('thought streaming into the workspace state', () => {
     await waitFor(() => expect(result.current.ready).toBe(true));
     act(() => result.current.newThread());
     await act(async () => {
-      expect(result.current.send('Compare the trade-offs.', false)).toBe(true);
+      expect(result.current.send('Compare the trade-offs.', true)).toBe(true);
     });
     await waitFor(() => expect(result.current.streaming).toBe(false));
 
@@ -90,7 +90,7 @@ describe('thought streaming into the workspace state', () => {
     await waitFor(() => expect(result.current.ready).toBe(true));
     act(() => result.current.newThread());
     await act(async () => {
-      expect(result.current.send('Compare the trade-offs.', false)).toBe(true);
+      expect(result.current.send('Compare the trade-offs.', true)).toBe(true);
     });
     await waitFor(() => expect(result.current.streaming).toBe(false));
 
@@ -104,9 +104,11 @@ describe('thought streaming into the workspace state', () => {
     expect(errors[0]?.code).toBe('empty_response');
   });
 
-  it('leaves thoughtless turns on the plain delta path', async () => {
+  it('ignores legacy thought frames in ordinary chat', async () => {
     vi.spyOn(globalThis, 'fetch').mockResolvedValue(
       sseResponse([
+        'data: {"type":"thought_delta","content":"Legacy private thought"}\n\n',
+        'data: {"type":"thought_end"}\n\n',
         'data: {"type":"delta","content":"Just an answer."}\n\n',
         'data: {"type":"done"}\n\n',
       ]),

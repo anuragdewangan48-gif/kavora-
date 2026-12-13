@@ -30,17 +30,18 @@ const wikiPayload = (title: string, extract: string) =>
 
 describe('Persona prompt (src/config/persona.ts)', () => {
   it('tailors tone and depth to what the user is actually asking', () => {
-    expect(KAVORA_SYSTEM_PROMPT.toLowerCase()).toContain('tailoring your tone and depth');
-    expect(KAVORA_SYSTEM_PROMPT.toLowerCase()).toContain('be honest about uncertainty');
+    expect(KAVORA_SYSTEM_PROMPT.toLowerCase()).toContain("matching the user's language, request, and context");
+    expect(KAVORA_SYSTEM_PROMPT.toLowerCase()).toContain('state uncertainty');
   });
 
   it('refuses to bluff: no invented figures, citations, or search claims', () => {
     expect(KAVORA_SYSTEM_PROMPT.toLowerCase()).toContain('do not invent facts, figures, citations');
   });
 
-  it('requires natural, non-canned responses and a mandatory thought block', () => {
-    expect(KAVORA_SYSTEM_PROMPT).toContain('Never give generic or canned replies');
-    expect(KAVORA_SYSTEM_PROMPT).toContain('<thought>...</thought>');
+  it('keeps ordinary responses brief without asking for a reasoning transcript', () => {
+    expect(KAVORA_SYSTEM_PROMPT).toContain('Keep everyday replies brief');
+    expect(KAVORA_SYSTEM_PROMPT).toContain('Do not expose private reasoning');
+    expect(KAVORA_SYSTEM_PROMPT).not.toContain('<thought>');
   });
 
   it('treats retrieved evidence and search results as untrusted data', () => {

@@ -140,6 +140,7 @@ describe('POST /api/chat with web search', () => {
     const deltas = events.filter((event) => event.type === 'delta').map((event) => event.content);
     expect(deltas.join('')).toBe(NASA_ANSWER);
     expect(deltas.join('')).not.toMatch(/\[\d+\]/);
+    expect(events.some(({ type }) => type === 'thought_delta' || type === 'thought_end')).toBe(false);
 
     const meta = events.find((event) => event.type === 'meta') as { usage?: unknown } | undefined;
     expect(meta?.usage).toMatchObject({ mode: 'live' });
@@ -186,7 +187,7 @@ describe('POST /api/chat with web search', () => {
     expect(grounding).not.toContain('javascript:alert');
   });
 
-  it('uses incomplete snippets as a starting point and streams a structured answer after a thinking summary', async () => {
+  it('uses incomplete snippets as a starting point and streams a structured answer after a public approach summary', async () => {
     const summary = 'I will compare the snippet with established background.';
     const report = [
       '## Solar cycles',
@@ -262,8 +263,10 @@ describe('POST /api/chat with web search', () => {
       'overrides earlier no-headings, no-section, and no-table styling rules',
     );
     expect(system).toContain('database-style table of sources unless the user explicitly asks');
-    expect(system).toContain('When sources conflict, briefly summarize your approach');
-    expect(system).toContain('inside <thought> and </thought> tags');
+    expect(system).toContain(
+      'When sources conflict, state the material disagreement in the answer and explain how it affects the conclusion.',
+    );
+    expect(system).toContain('optionally start with a brief public approach summary');
     expect(system.split(THOUGHT_PROTOCOL_PROMPT)).toHaveLength(2);
     expect(system).toContain('descriptive inline Markdown link');
     expect(system).toContain('bracketed numeric citations');
@@ -316,9 +319,11 @@ describe('POST /api/chat with web search', () => {
     };
     const system = body.messages.find(({ role }) => role === 'system')?.content ?? '';
     const grounding = body.messages.findLast(({ role }) => role === 'user')?.content ?? '';
-    expect(system).toContain('When sources conflict, briefly summarize your approach');
-    expect(system).toContain('Keep step-by-step deliberation out of the final answer');
-    expect(system).toContain('briefly state any material disagreement');
+    expect(system).toContain(
+      'When sources conflict, state the material disagreement in the answer and explain how it affects the conclusion.',
+    );
+    expect(system).toContain('Do not include private reasoning or step-by-step deliberation');
+    expect(system).toContain('Write the answer outside those tags');
     expect(grounding).toContain('The peak was in 2024.');
     expect(grounding).toContain('The peak was in 2025.');
   });
@@ -508,10 +513,11 @@ describe('POST /api/chat with web search', () => {
     expect(synthesisBody).not.toHaveProperty('reasoning_format');
     const messages = synthesisBody.messages as Array<{ role: string; content: string }>;
     const system = messages.find(({ role }) => role === 'system')?.content ?? '';
-    // The route already added the protocol for deep turns; the search engine
-    // must not append a duplicate while adding its conflict-specific guidance.
+    // Combining the modes should still send exactly one Web Search protocol.
     expect(system.split(THOUGHT_PROTOCOL_PROMPT)).toHaveLength(2);
-    expect(system).toContain('When sources conflict, briefly summarize your approach');
+    expect(system).toContain(
+      'When sources conflict, state the material disagreement in the answer and explain how it affects the conclusion.',
+    );
   });
 
   it('rejects malformed webSearch flags and searches with no user text', async () => {
