@@ -299,8 +299,8 @@ describe('Tavily adapter and runWebSearch', () => {
     const outcome = await runWebSearch('typescript generics', { useCache: false, fetchImpl });
 
     expect(outcome.ok).toBe(true);
-    expect(WEB_SEARCH_TIMEOUT_MS).toBe(10_000);
-    expect(DEFAULT_TAVILY_TIMEOUT_MS).toBe(10_000);
+    expect(WEB_SEARCH_TIMEOUT_MS).toBe(15_000);
+    expect(DEFAULT_TAVILY_TIMEOUT_MS).toBe(15_000);
     expect(WEB_SEARCH_FETCH_COUNT).toBe(6);
     expect(DEFAULT_TAVILY_MAX_RESULTS).toBe(6);
 
@@ -473,5 +473,68 @@ describe('grounding and limits', () => {
     }
     expect(webSearchRateLimiter.check('client-a').allowed).toBe(false);
     expect(webSearchRateLimiter.check('client-b').allowed).toBe(true);
+  });
+});
+
+describe('long search prompts and transport recovery', () => {
+  it('keeps late research topics instead of truncating a long instruction prefix', () => {
+    const prompt = `${'Please write the answer as a single continuous paragraph. '.repeat(1000)} NVIDIA Data Center Gaming revenue Jensen Huang supply constraints`;
+    const query = queryFromUserContent(prompt + '\n\nAttached context (private.txt):\nPRIVATE');
+    expect(query.length).toBeLessThanOrEqual(400);
+    expect(query).toContain('NVIDIA');
+    expect(query).toContain('Huang');
+    expect(query).not.toContain('PRIVATE');
+    expect(validateSearchQuery(query).ok).toBe(true);
+  });
+
+  it('bounds distinct keywords across a very long prompt', () => {
+    const query = queryFromUserContent(
+      Array.from({ length: 10000 }, (_, i) => `topic${i}`).join(' '),
+    );
+    expect(query.length).toBeLessThanOrEqual(400);
+    expect(query).toContain('topic0');
+    expect(query).toContain('topic9999');
+  });
+
+  it('recovers a web search after a transient network failure', async () => {
+    const fetchImpl = vi
+      .fn<typeof fetch>()
+      .mockRejectedValueOnce(new TypeError('fetch failed'))
+      .mockResolvedValueOnce(tavilyResponse([sampleResult()]));
+    expect(await runWebSearch('recovery', { apiKey: KEY, fetchImpl })).toMatchObject({ ok: true });
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+  });
+
+  it('retries a timeout with a fresh signal', async () => {
+    const signals: AbortSignal[] = [];
+    const fetchImpl = vi
+      .fn<typeof fetch>()
+      .mockImplementationOnce((_url, init) => {
+        signals.push(init!.signal!);
+        return new Promise((_resolve, reject) =>
+          init!.signal!.addEventListener('abort', () => reject(init!.signal!.reason)),
+        );
+      })
+      .mockImplementationOnce(async (_url, init) => {
+        signals.push(init!.signal!);
+        return tavilyResponse([sampleResult()]);
+      });
+    expect(
+      await searchTavily('retry', { apiKey: KEY, fetchImpl, timeoutMs: 20, maxAttempts: 2 }),
+    ).toMatchObject({ ok: true });
+    expect(signals[0].aborted).toBe(true);
+    expect(signals[1].aborted).toBe(false);
+  });
+
+  it('does not retry a cancelled turn or spend quota on an already cancelled turn', async () => {
+    const controller = new AbortController();
+    const fetchImpl = vi.fn<typeof fetch>().mockImplementation(async () => {
+      controller.abort();
+      throw new TypeError('cancelled');
+    });
+    const options = { apiKey: KEY, fetchImpl, signal: controller.signal, maxAttempts: 2 };
+    expect(await searchTavily('cancel', options)).toEqual({ ok: false, code: 'interrupted' });
+    expect(await searchTavily('cancel', options)).toEqual({ ok: false, code: 'interrupted' });
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
   });
 });

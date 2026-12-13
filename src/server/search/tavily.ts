@@ -3,7 +3,7 @@ import type { WebSearchErrorCode } from '@/types/web-search';
 /** Tavily Search API endpoint (server-side only; authenticated by bearer token). */
 export const TAVILY_SEARCH_ENDPOINT = 'https://api.tavily.com/search';
 export const DEFAULT_TAVILY_MAX_RESULTS = 6;
-export const DEFAULT_TAVILY_TIMEOUT_MS = 10_000;
+export const DEFAULT_TAVILY_TIMEOUT_MS = 15_000;
 export const NEWS_TOPIC_QUERY_PATTERN = /\b(?:latest|today|news|scores?|prices?|weather)\b/i;
 
 export function inferTavilyTopic(query: string): 'general' | 'news' {
@@ -36,6 +36,8 @@ export type ProviderSearchResult =
 
 export interface TavilySearchOptions {
   apiKey: string;
+  /** Bounded attempts for transient transport failures only (default: one). */
+  maxAttempts?: number;
   count?: number;
   timeoutMs?: number;
   includeImages?: boolean;
@@ -98,7 +100,7 @@ function parseProviderImages(rawImages: unknown): ProviderImageHit[] {
  * Network, timeout, and status failures map onto Kavora's error codes; the
  * response body is never forwarded to the browser.
  */
-export async function searchTavily(
+async function searchTavilyOnce(
   query: string,
   options: TavilySearchOptions,
 ): Promise<ProviderSearchResult> {
@@ -177,4 +179,20 @@ export async function searchTavily(
 
   const images = includeImages && isRecord(payload) ? parseProviderImages(payload.images) : [];
   return { ok: true, hits, images };
+}
+
+/** Retry transport failures with a fresh per-attempt timeout, never a cancelled turn. */
+export async function searchTavily(
+  query: string,
+  options: TavilySearchOptions,
+): Promise<ProviderSearchResult> {
+  const attempts = Math.min(2, Math.max(1, options.maxAttempts ?? 1));
+  let result: ProviderSearchResult = { ok: false, code: 'network_error' };
+  for (let attempt = 0; attempt < attempts; attempt += 1) {
+    if (options.signal?.aborted) return { ok: false, code: 'interrupted' };
+    result = await searchTavilyOnce(query, options);
+    if (options.signal?.aborted) return { ok: false, code: 'interrupted' };
+    if (result.ok || (result.code !== 'timeout' && result.code !== 'network_error')) return result;
+  }
+  return result;
 }

@@ -257,7 +257,42 @@ export function validateSearchQuery(
 export function queryFromUserContent(content: string): string {
   const [ownText] = content.split(/\n\nAttached context \(/);
   const collapsed = (ownText ?? '').replace(/\s+/g, ' ').trim();
-  return collapsed.slice(0, WEB_SEARCH_MAX_QUERY_LENGTH);
+  if (collapsed.length <= WEB_SEARCH_MAX_QUERY_LENGTH) return collapsed;
+
+  // A long task is not a useful literal search query. Keep distinct topic words
+  // from the entire request rather than silently dropping everything after the
+  // first 400 characters. The full, unchanged request still goes to synthesis.
+  const stopWords = new Set(
+    'a an the and or but to of in on at for from with by as is are was were be been being i you your my me we it its this that these those please must should would could can do does did not only any all use using write answer exactly mention anywhere single continuous paragraph'.split(
+      ' ',
+    ),
+  );
+  const words = collapsed.match(/[\p{L}\p{N}][\p{L}\p{N}_.+/#:-]*/gu) ?? [];
+  const distinct = [
+    ...new Map(
+      words
+        .filter((word) => !stopWords.has(word.toLowerCase()))
+        .map((word) => [word.toLowerCase(), word]),
+    ).values(),
+  ];
+  // Sample across the whole task when even its distinct keywords exceed the
+  // provider limit, keeping both the opening topic and later requirements.
+  let selected = distinct;
+  while (selected.join(' ').length > WEB_SEARCH_MAX_QUERY_LENGTH && selected.length > 1) {
+    const target = Math.max(
+      1,
+      Math.min(
+        selected.length - 1,
+        Math.floor((selected.length * WEB_SEARCH_MAX_QUERY_LENGTH) / selected.join(' ').length),
+      ),
+    );
+    selected = Array.from(
+      { length: target },
+      (_, index) =>
+        distinct[Math.round((index * (distinct.length - 1)) / Math.max(1, target - 1))]!,
+    );
+  }
+  return selected.join(' ').slice(0, WEB_SEARCH_MAX_QUERY_LENGTH);
 }
 
 /** Build a deterministic cache key from normalized query and search options. */
@@ -448,7 +483,11 @@ export function isEntityOrExplanatoryQuery(rawQuery: string): boolean {
   if (EXPLANATORY_PREFIX_PATTERN.test(query)) return true;
   if (IMPERATIVE_TASK_PATTERN.test(query)) return false;
 
-  const words = query.replace(/[?!.:,;]+$/g, '').trim().split(/\s+/).filter(Boolean);
+  const words = query
+    .replace(/[?!.:,;]+$/g, '')
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean);
   return words.length >= 1 && words.length <= 6 && query.length <= 80;
 }
 
@@ -562,10 +601,7 @@ export async function enrichWikipediaImages(
     if (!imageUrl) return [];
 
     const title = cleanText(payload.title, TITLE_MAX_LENGTH);
-    const description = cleanSnippet(
-      payload.description ?? payload.extract,
-      SNIPPET_MAX_LENGTH,
-    );
+    const description = cleanSnippet(payload.description ?? payload.extract, SNIPPET_MAX_LENGTH);
     const desktopPage =
       isRecord(payload.content_urls) && isRecord(payload.content_urls.desktop)
         ? normalizeSourceUrl(payload.content_urls.desktop.page)
@@ -703,7 +739,9 @@ export async function runWebSearch(
         ok: true,
         query: validated.query,
         sources: cloneSources(cached.sources),
-        ...(cached.images && cached.images.length > 0 ? { images: cloneImages(cached.images) } : {}),
+        ...(cached.images && cached.images.length > 0
+          ? { images: cloneImages(cached.images) }
+          : {}),
         latencyMs: Math.max(0, Math.round(performance.now() - startedAt)),
         cached: true,
       };
@@ -735,6 +773,7 @@ export async function runWebSearch(
       apiKey,
       count: maxResults,
       timeoutMs: WEB_SEARCH_TIMEOUT_MS,
+      maxAttempts: 2,
       includeImages,
       searchDepth,
       topic,
