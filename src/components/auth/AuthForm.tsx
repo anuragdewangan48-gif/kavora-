@@ -7,11 +7,11 @@ import { LoaderCircle, LogIn, ShieldCheck } from 'lucide-react';
 import {
   isSafeReturnPath,
   signInWithPassword,
-  signOut,
   signUpWithPassword,
   supabasePublicConfig,
 } from '@/features/auth/supabase-session';
 import { useSessionSnapshot } from '@/features/auth/use-session';
+import { signOut } from '@/features/settings/use-settings';
 
 type Mode = 'sign-in' | 'sign-up';
 

@@ -2,7 +2,12 @@
 
 import { toast } from 'sonner';
 import { getValidAccessToken, readStoredSession } from '@/features/auth/supabase-session';
-import { SETTINGS_CACHE_KEY, parseStoredSettings, type SettingsPatch } from './settings-schema';
+import {
+  SETTINGS_CACHE_KEY,
+  parseStoredSettings,
+  pendingSettingsKey,
+  type SettingsPatch,
+} from './settings-schema';
 
 const DEBOUNCE_MS = 400;
 const RETRY_DELAYS_MS = [100, 250, 500] as const;
@@ -17,6 +22,7 @@ interface PendingWrite {
 let pendingWrite: PendingWrite | null = null;
 let timer: ReturnType<typeof setTimeout> | null = null;
 let running = false;
+let activeWrite: PendingWrite | null = null;
 let lastWriteAt = 0;
 let failureNotified = false;
 let sessionExpiredNotified = false;
@@ -47,14 +53,20 @@ function installReconnectListeners(): void {
   listenersInstalled = true;
   window.addEventListener('online', () => {
     if (!pendingWrite) return;
-    if (timer) clearTimeout(timer);
-    timer = setTimeout(() => void drain(), 0);
+    scheduleDrain(0);
   });
   window.addEventListener('kavora:supabase-session-change', () => {
     if (!pendingWrite) return;
-    if (timer) clearTimeout(timer);
-    timer = setTimeout(() => void drain(), 0);
+    scheduleDrain(0);
   });
+}
+
+function scheduleDrain(delay: number): void {
+  if (timer) clearTimeout(timer);
+  timer = setTimeout(() => {
+    timer = null;
+    void drain();
+  }, delay);
 }
 
 function notifyFailure(message: string): void {
@@ -63,7 +75,10 @@ function notifyFailure(message: string): void {
   toast.error(message);
 }
 
-async function sendWrite(write: PendingWrite): Promise<'saved' | 'stale' | 'retry' | 'discard'> {
+async function sendWrite(
+  write: PendingWrite,
+  cacheBeforeWrite: string | null,
+): Promise<'saved' | 'stale' | 'retry' | 'discard'> {
   let lastStatus = 0;
   for (let attempt = 0; attempt <= RETRY_DELAYS_MS.length; attempt += 1) {
     const accessToken = await getValidAccessToken();
@@ -100,7 +115,16 @@ async function sendWrite(write: PendingWrite): Promise<'saved' | 'stale' | 'retr
         } | null;
         if (body?.accepted === false && body.data) {
           const newer = getPendingWrite();
-          if (!(newer?.userId === write.userId && newer.writtenAt > write.writtenAt)) {
+          let cacheUnchanged = false;
+          try {
+            cacheUnchanged = localStorage.getItem(SETTINGS_CACHE_KEY) === cacheBeforeWrite;
+          } catch {
+            /* unavailable */
+          }
+          if (
+            cacheUnchanged &&
+            !(newer?.userId === write.userId && newer.writtenAt > write.writtenAt)
+          ) {
             window.dispatchEvent(
               new CustomEvent('kavora:settings-server-wins', {
                 detail: { userId: write.userId, data: parseStoredSettings(body.data) },
@@ -159,16 +183,17 @@ function getPendingWrite(): PendingWrite | null {
   return pendingWrite;
 }
 
-function clearCachePending(userId: string): void {
+function clearCachePending(userId: string, expectedCache: string | null): void {
   try {
     const raw = localStorage.getItem(SETTINGS_CACHE_KEY);
-    if (!raw) return;
+    if (!raw || raw !== expectedCache) return;
     const cache = JSON.parse(raw) as { data?: unknown; updatedAt?: number; accountId?: string };
     if (cache.accountId && cache.accountId !== userId) return;
     localStorage.setItem(
       SETTINGS_CACHE_KEY,
       JSON.stringify({ ...cache, accountId: userId, syncPending: false }),
     );
+    localStorage.removeItem(pendingSettingsKey(userId));
   } catch {
     // Local storage is best effort; cloud persistence is already complete.
   }
@@ -178,6 +203,7 @@ async function drain(): Promise<void> {
   if (running || !pendingWrite) return;
   running = true;
   let savedUserId: string | null = null;
+  let savedCache: string | null = null;
   if (timer) {
     clearTimeout(timer);
     timer = null;
@@ -186,8 +212,19 @@ async function drain(): Promise<void> {
     while (pendingWrite) {
       const write = pendingWrite;
       pendingWrite = null;
-      const result = await sendWrite(write);
-      if (result === 'saved' || result === 'stale') savedUserId = write.userId;
+      activeWrite = write;
+      let cacheBeforeWrite: string | null = null;
+      try {
+        cacheBeforeWrite = localStorage.getItem(SETTINGS_CACHE_KEY);
+      } catch {
+        /* unavailable */
+      }
+      const result = await sendWrite(write, cacheBeforeWrite);
+      activeWrite = null;
+      if (result === 'saved' || result === 'stale') {
+        savedUserId = write.userId;
+        savedCache = cacheBeforeWrite;
+      }
       if (result === 'discard') continue;
       if (result === 'retry') {
         // Preserve the failed write for a later reconnect or new edit. If a
@@ -206,7 +243,11 @@ async function drain(): Promise<void> {
     }
   } finally {
     running = false;
-    if (savedUserId && !pendingWrite) clearCachePending(savedUserId);
+    activeWrite = null;
+    if (savedUserId && !pendingWrite) clearCachePending(savedUserId, savedCache);
+    if (pendingWrite && !timer && readStoredSession()?.user.id === pendingWrite.userId) {
+      scheduleDrain(30_000);
+    }
   }
 }
 
@@ -226,13 +267,15 @@ export function scheduleSettingsSync(userId: string, patch: SettingsPatch): void
   };
   failureNotified = false;
   sessionExpiredNotified = false;
-  if (timer) clearTimeout(timer);
-  timer = setTimeout(() => void drain(), DEBOUNCE_MS);
+  scheduleDrain(DEBOUNCE_MS);
 }
 
 /** Used when a signed-in user's local cache contains an edit that never
  * reached the server before reload/offline. */
 export function resumeSettingsSync(userId: string, patch: SettingsPatch, writtenAt?: number): void {
+  // Another hook already queued or is sending the same account's cache.
+  // Never merge an older full snapshot over a newer queued patch.
+  if (pendingWrite?.userId === userId || activeWrite?.userId === userId) return;
   const timestamp = Math.max(0, Math.floor(writtenAt ?? Date.now()));
   lastWriteAt = Math.max(lastWriteAt, timestamp);
   const current = pendingWrite?.userId === userId ? pendingWrite : null;
@@ -243,8 +286,7 @@ export function resumeSettingsSync(userId: string, patch: SettingsPatch, written
     writeId: makeWriteId(Math.max(timestamp, current?.writtenAt ?? 0)),
   };
   installReconnectListeners();
-  if (timer) clearTimeout(timer);
-  timer = setTimeout(() => void drain(), DEBOUNCE_MS);
+  scheduleDrain(DEBOUNCE_MS);
 }
 
 export function resetSettingsSyncForTests(): void {
@@ -252,6 +294,7 @@ export function resetSettingsSyncForTests(): void {
   pendingWrite = null;
   timer = null;
   running = false;
+  activeWrite = null;
   lastWriteAt = 0;
   failureNotified = false;
   sessionExpiredNotified = false;

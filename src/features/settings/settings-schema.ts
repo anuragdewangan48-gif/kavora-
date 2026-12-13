@@ -11,6 +11,9 @@ import { MAX_SYSTEM_INSTRUCTIONS } from '@/lib/workspace-storage';
 
 /** localStorage key for the instant-read settings cache. */
 export const SETTINGS_CACHE_KEY = 'kavora.settings.v1';
+/** Account-scoped recovery of unsynced edits across sign-out. */
+export const pendingSettingsKey = (accountId: string) =>
+  `${SETTINGS_CACHE_KEY}.pending.${accountId}`;
 
 /** Maximum accepted request body size for PATCH /api/settings (8KB). */
 export const SETTINGS_MAX_BODY_BYTES = 8 * 1024;

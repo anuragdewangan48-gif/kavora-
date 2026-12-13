@@ -30,8 +30,8 @@ export interface UseThemePreferenceResult extends UseSettingsResult {
    * 2. Runs the settings store update: local state, localStorage cache,
    *    and a debounced PATCH /api/settings for signed-in users.
    *
-   * Appearance application to the document is applied by the apply-effect
-   * inside useSettings, so both steps always agree.
+   * The settings hook shares this snapshot with other mounted consumers; it
+   * never re-applies a stale render to the theme provider.
    */
   setThemePreference: (value: string) => void;
 }
@@ -45,8 +45,7 @@ export function useThemePreference(): UseThemePreferenceResult {
     (value: string) => {
       const next = normalizeThemePreference(value);
       if (!next) return;
-      // Immediate visible change, then persist through the settings store.
-      // The store's apply-effect re-applies the same value; it is idempotent.
+      // Apply through the provider, then persist and broadcast the same value.
       setTheme(next);
       update({ appearance: { theme: next } });
     },

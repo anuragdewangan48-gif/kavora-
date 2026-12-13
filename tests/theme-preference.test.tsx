@@ -5,8 +5,9 @@ import { Toaster } from '@/components/ui/sonner';
 import { WorkspaceShell } from '@/components/layout/WorkspaceShell';
 import { AppearanceSection } from '@/features/settings/sections/AppearanceSection';
 import { useThemePreference } from '@/features/settings/use-theme-preference';
-import { signInWithPassword, signOut } from '@/features/settings/use-settings';
+import { signInWithPassword, signOut, useSettings } from '@/features/settings/use-settings';
 import { SETTINGS_CACHE_KEY } from '@/features/settings/settings-schema';
+import { resetSettingsSyncForTests } from '@/features/settings/settings-sync';
 
 const OLD_SERVER_SETTINGS = {
   appearance: { theme: 'light', textSize: 'default' },
@@ -98,6 +99,21 @@ function RapidThemeChanger() {
   );
 }
 
+function IndependentSettingsControls() {
+  const { setThemePreference, theme } = useThemePreference();
+  const other = useSettings();
+  return (
+    <>
+      <button onClick={() => setThemePreference('dark')}>Select dark</button>
+      <button onClick={() => other.update({ appearance: { textSize: 'large' } })}>
+        Change text size
+      </button>
+      <output data-testid="first-theme">{theme}</output>
+      <output data-testid="second-theme">{other.data.appearance.theme}</output>
+    </>
+  );
+}
+
 function stubMatchMedia(matches: boolean) {
   window.matchMedia = vi.fn().mockImplementation(() => ({
     matches,
@@ -134,6 +150,185 @@ afterEach(() => {
 });
 
 describe('shared theme-change path', () => {
+  it('keeps independent settings consumers in sync without restoring a stale theme', async () => {
+    render(
+      <ThemeProvider>
+        <IndependentSettingsControls />
+      </ThemeProvider>,
+    );
+    fireEvent.click(screen.getByText('Select dark'));
+    fireEvent.click(screen.getByText('Change text size'));
+    expect(htmlTheme()).toBe('dark');
+    expect(cachedTheme()).toBe('dark');
+    expect(screen.getByTestId('first-theme')).toHaveTextContent('dark');
+    expect(screen.getByTestId('second-theme')).toHaveTextContent('dark');
+  });
+
+  it('restores an existing account theme on another session when the local cache is clean', async () => {
+    seedAuthSession();
+    localStorage.setItem('theme', 'dark');
+    localStorage.setItem(
+      SETTINGS_CACHE_KEY,
+      JSON.stringify({
+        data: { ...OLD_SERVER_SETTINGS, appearance: { theme: 'dark', textSize: 'default' } },
+        updatedAt: Date.now() - 60_000,
+        syncPending: false,
+        accountId: 'user-123',
+      }),
+    );
+    stubSettingsFetch();
+    render(
+      <ThemeProvider>
+        <IndependentSettingsControls />
+      </ThemeProvider>,
+    );
+    await waitFor(() => expect(htmlTheme()).toBe('light'));
+    expect(localStorage.getItem('theme')).toBe('light');
+    expect(cachedTheme()).toBe('light');
+  });
+
+  it('ignores a slow cloud read after a different consumer selects a theme', async () => {
+    seedAuthSession();
+    let resolveGet!: (response: Response) => void;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+        if (String(input) === '/api/settings' && init?.method !== 'PATCH') {
+          return new Promise<Response>((resolve) => {
+            resolveGet = resolve;
+          });
+        }
+        return Promise.resolve(Response.json({ accepted: true }));
+      }),
+    );
+    render(
+      <ThemeProvider>
+        <IndependentSettingsControls />
+      </ThemeProvider>,
+    );
+    await waitFor(() => expect(resolveGet).toBeDefined());
+    fireEvent.click(screen.getByText('Select dark'));
+    resolveGet(Response.json({ data: OLD_SERVER_SETTINGS, updatedAt: '2026-01-01T00:00:00.000Z' }));
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    expect(htmlTheme()).toBe('dark');
+    expect(cachedTheme()).toBe('dark');
+  });
+
+  it('retains an unsynced account choice through sign out and a fresh session', async () => {
+    seedAuthSession();
+    vi.stubEnv('NEXT_PUBLIC_SUPABASE_URL', 'https://testref.supabase.co');
+    vi.stubEnv('NEXT_PUBLIC_SUPABASE_ANON_KEY', 'public-test-key');
+    localStorage.setItem('theme', 'dark');
+    localStorage.setItem(
+      SETTINGS_CACHE_KEY,
+      JSON.stringify({
+        data: { ...OLD_SERVER_SETTINGS, appearance: { theme: 'dark', textSize: 'default' } },
+        updatedAt: Date.now(),
+        syncPending: true,
+        accountId: 'user-123',
+      }),
+    );
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        if (String(input).includes('/auth/v1/logout')) return new Response(null, { status: 204 });
+        if (init?.method === 'PATCH') return Response.json({ accepted: true });
+        return Response.json({ data: OLD_SERVER_SETTINGS, updatedAt: '2026-01-01T00:00:00.000Z' });
+      }),
+    );
+    await signOut();
+    resetSettingsSyncForTests();
+    seedAuthSession();
+    render(
+      <ThemeProvider>
+        <IndependentSettingsControls />
+      </ThemeProvider>,
+    );
+    await waitFor(() => expect(cachedTheme()).toBe('dark'));
+    await waitFor(
+      () =>
+        expect(
+          vi
+            .mocked(fetch)
+            .mock.calls.some(
+              ([, init]) =>
+                init?.method === 'PATCH' &&
+                JSON.parse(String(init.body)).appearance?.theme === 'dark',
+            ),
+        ).toBe(true),
+      { timeout: 3000 },
+    );
+    expect(htmlTheme()).toBe('dark');
+  });
+
+  it('refreshes a clean account preference when the session regains focus', async () => {
+    seedAuthSession();
+    let serverTheme = 'light';
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () =>
+        Response.json({
+          data: { ...OLD_SERVER_SETTINGS, appearance: { theme: serverTheme, textSize: 'default' } },
+          updatedAt: '2026-01-01T00:00:00.000Z',
+        }),
+      ),
+    );
+    render(
+      <ThemeProvider>
+        <IndependentSettingsControls />
+      </ThemeProvider>,
+    );
+    await waitFor(() => expect(vi.mocked(fetch).mock.calls.length).toBeGreaterThan(0));
+    await waitFor(() => expect(cachedTheme()).toBe('light'));
+    serverTheme = 'dark';
+    fireEvent(window, new Event('focus'));
+    await waitFor(() => expect(htmlTheme()).toBe('dark'));
+    expect(cachedTheme()).toBe('dark');
+  });
+
+  it('recovers the signed-out pending choice when signing back in without remounting', async () => {
+    seedAuthSession();
+    vi.stubEnv('NEXT_PUBLIC_SUPABASE_URL', 'https://testref.supabase.co');
+    vi.stubEnv('NEXT_PUBLIC_SUPABASE_ANON_KEY', 'public-test-key');
+    localStorage.setItem('theme', 'dark');
+    localStorage.setItem(
+      SETTINGS_CACHE_KEY,
+      JSON.stringify({
+        data: { ...OLD_SERVER_SETTINGS, appearance: { theme: 'dark', textSize: 'default' } },
+        updatedAt: Date.now(),
+        syncPending: true,
+        accountId: 'user-123',
+      }),
+    );
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input).includes('/auth/v1/logout')) return new Response(null, { status: 204 });
+      if (init?.method === 'PATCH') return Response.json({ accepted: true });
+      return Response.json({ data: OLD_SERVER_SETTINGS, updatedAt: '2026-01-01T00:00:00.000Z' });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    await signOut();
+    resetSettingsSyncForTests();
+    render(
+      <ThemeProvider>
+        <IndependentSettingsControls />
+      </ThemeProvider>,
+    );
+    seedAuthSession();
+    fireEvent(window, new Event('kavora:supabase-session-change'));
+    await waitFor(
+      () =>
+        expect(
+          fetchMock.mock.calls.some(
+            ([, init]) =>
+              init?.method === 'PATCH' &&
+              JSON.parse(String(init.body)).appearance?.theme === 'dark',
+          ),
+        ).toBe(true),
+      { timeout: 3000 },
+    );
+    expect(htmlTheme()).toBe('dark');
+  });
+
   it('quick menu applies Light, Dark and System immediately and persists them to the settings cache', async () => {
     render(
       <ThemeProvider>
