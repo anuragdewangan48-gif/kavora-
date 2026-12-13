@@ -27,17 +27,17 @@ import {
 import './globals.css';
 
 /**
- * Self-host the display face from the already-installed Instrument Serif
- * package. `next/font/local` bundles it with the app, so builds and visitors
- * never need a Google Fonts request. The variable is declared on `<html>` so
- * the premium display token resolves everywhere.
+ * Self-host the editorial face from the installed Newsreader package.
+ * `next/font/local` bundles it with the app, so builds and visitors never
+ * need a runtime font request. The variable is declared on `<html>` so the
+ * display token resolves everywhere without a second loading system.
  */
-const instrumentSerif = localFont({
-  src: '../../node_modules/@fontsource/instrument-serif/files/instrument-serif-latin-400-normal.woff2',
-  weight: '400',
+const newsreader = localFont({
+  src: '../../node_modules/@fontsource-variable/newsreader/files/newsreader-latin-wght-normal.woff2',
+  weight: '200 800',
   style: 'normal',
   display: 'swap',
-  variable: '--font-instrument-serif',
+  variable: '--font-newsreader',
   adjustFontFallback: 'Times New Roman',
 });
 
@@ -124,7 +124,7 @@ export default async function RootLayout({ children }: { children: ReactNode }) 
   // theme script simply renders without a nonce.
   const nonce = (await headers()).get('x-nonce') ?? undefined;
   return (
-    <html lang="en" className={instrumentSerif.variable} suppressHydrationWarning>
+    <html lang="en" className={newsreader.variable} suppressHydrationWarning>
       <body>
         {/* Schema.org SoftwareApplication graph so crawlers know exactly what
             Kavora AI is. Carries the request nonce: the CSP in src/proxy.ts

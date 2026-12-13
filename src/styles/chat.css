@@ -384,28 +384,28 @@
 /* Headings breathe a little more than a paragraph break. The bottom margin is
    small on purpose: it collapses with the next sibling's 16px top margin. */
 .editorial-prose.kv-msg-prose > h1 {
-  font-family: var(--font-ui);
-  font-size: 24px;
-  line-height: 32px;
-  font-weight: 600;
+  font-family: var(--font-display);
+  font-size: 28px;
+  line-height: 34px;
+  font-weight: 450;
   letter-spacing: -0.02em;
   margin: 32px 0 12px;
 }
 
 .editorial-prose.kv-msg-prose > h2 {
-  font-family: var(--font-ui);
-  font-size: 20px;
-  line-height: 28px;
-  font-weight: 600;
+  font-family: var(--font-display);
+  font-size: 23px;
+  line-height: 29px;
+  font-weight: 450;
   letter-spacing: -0.015em;
   margin: 28px 0 10px;
 }
 
 .editorial-prose.kv-msg-prose > h3 {
-  font-family: var(--font-ui);
-  font-size: 18px;
+  font-family: var(--font-display);
+  font-size: 19px;
   line-height: 26px;
-  font-weight: 600;
+  font-weight: 450;
   letter-spacing: -0.01em;
   margin: 24px 0 8px;
 }
@@ -1394,14 +1394,20 @@
   }
 
   .editorial-prose.kv-msg-prose h1 {
+    font-size: 25px;
+    line-height: 30px;
     margin: 28px 0 10px;
   }
 
   .editorial-prose.kv-msg-prose h2 {
+    font-size: 21px;
+    line-height: 27px;
     margin: 24px 0 8px;
   }
 
   .editorial-prose.kv-msg-prose h3 {
+    font-size: 18px;
+    line-height: 24px;
     margin: 22px 0 6px;
   }
 

@@ -4,8 +4,9 @@
   font-family: var(--font-display);
   font-size: var(--kv-greeting-size);
   font-weight: 400;
-  letter-spacing: -0.02em;
-  line-height: var(--kv-greeting-leading);
+  letter-spacing: -0.025em;
+  font-optical-sizing: auto;
+  line-height: 1.08;
   text-align: center;
   text-wrap: balance;
 }
@@ -27,15 +28,17 @@
 
 @media (min-width: 768px) and (max-width: 1023px) {
   .kv-typewriter-greeting {
-    font-size: var(--kv-greeting-size-tablet);
-    line-height: var(--kv-greeting-leading-tablet);
+    font-size: clamp(34px, 4.5vw, 44px);
+    line-height: 1.09;
+    letter-spacing: -0.022em;
   }
 }
 
 @media (max-width: 767px) {
   .kv-typewriter-greeting {
-    font-size: var(--kv-greeting-size-mobile);
-    line-height: var(--kv-greeting-leading-mobile);
+    font-size: 34px;
+    line-height: 1.1;
+    letter-spacing: -0.02em;
   }
 }
 

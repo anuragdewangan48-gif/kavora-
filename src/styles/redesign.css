@@ -266,8 +266,9 @@ html .kv-sidebar .sidebar-plugin-link.active svg {
   font-family: var(--font-display);
   font-size: 44px;
   font-weight: 400;
-  line-height: 1.04;
+  line-height: 1.08;
   letter-spacing: -0.025em;
+  font-optical-sizing: auto;
   text-align: center;
   text-wrap: balance;
   margin: 0;
@@ -533,25 +534,28 @@ html .kv-sidebar .sidebar-plugin-link.active svg {
 }
 
 .kv-shell .editorial-prose.kv-msg-prose > h1 {
-  font-size: 26px;
+  font-family: var(--font-display);
+  font-size: 28px;
   line-height: 34px;
-  font-weight: 600;
+  font-weight: 450;
   letter-spacing: -0.025em;
   margin: 32px 0 12px;
 }
 
 .kv-shell .editorial-prose.kv-msg-prose > h2 {
-  font-size: 21px;
+  font-family: var(--font-display);
+  font-size: 23px;
   line-height: 29px;
-  font-weight: 600;
+  font-weight: 450;
   letter-spacing: -0.02em;
   margin: 28px 0 10px;
 }
 
 .kv-shell .editorial-prose.kv-msg-prose > h3 {
-  font-size: 18px;
+  font-family: var(--font-display);
+  font-size: 19px;
   line-height: 26px;
-  font-weight: 600;
+  font-weight: 450;
   letter-spacing: -0.015em;
   margin: 24px 0 8px;
 }
@@ -560,8 +564,9 @@ html .kv-sidebar .sidebar-plugin-link.active svg {
 
 @media (min-width: 768px) and (max-width: 1023px) {
   .kv-shell .kv-typewriter-greeting {
-    font-size: 38px;
-    line-height: 44px;
+    font-size: clamp(34px, 4.5vw, 44px);
+    line-height: 1.09;
+    letter-spacing: -0.022em;
   }
 }
 
@@ -569,8 +574,9 @@ html .kv-sidebar .sidebar-plugin-link.active svg {
 
 @media (max-width: 767px) {
   .kv-shell .kv-typewriter-greeting {
-    font-size: 32px;
-    line-height: 36px;
+    font-size: 34px;
+    line-height: 1.1;
+    letter-spacing: -0.02em;
   }
 
   /* Welcome stage: greeting (free space) -> chip strip -> composer.
