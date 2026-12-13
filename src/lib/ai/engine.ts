@@ -2649,6 +2649,7 @@ export function createChatStream(
                   // instead of freezing until the follow-up text arrives.
                   const startedAt = new Map<string, number>();
                   let toolFailure: string | undefined;
+                  let toolSuccess = 0;
                   const toolActivity = (activity: PluginToolActivity) => {
                     if (abortController.signal.aborted) return;
                     if (activity.phase === 'start') {
@@ -2661,6 +2662,7 @@ export function createChatStream(
                       });
                       return;
                     }
+                    if (activity.state === 'succeeded') toolSuccess += 1;
                     const reason =
                       activity.reason ??
                       (activity.state !== 'succeeded'
@@ -2685,7 +2687,7 @@ export function createChatStream(
                     requiredPlugin,
                   );
                   if (abortController.signal.aborted) return;
-                  if (toolFailure) {
+                  if (toolFailure && toolSuccess === 0) {
                     // Failed reviews are terminal, not a prompt to request pasted files.
                     emit({ type: 'delta', content: toolFailure });
                     emit({ type: 'done' });

@@ -112,6 +112,15 @@ const string = (description: string, maxLength = 200) => ({
   minLength: 1,
   maxLength,
 });
+/**
+ * A repository-relative path may legitimately be empty: `""` and `"/"` both
+ * mean the repository root, so the schema must not require a non-empty string.
+ */
+const pathString = (description: string, maxLength = 200) => ({
+  type: 'string' as const,
+  description,
+  maxLength,
+});
 
 const repositorySchema = (extra: PluginToolInputSchema['properties'] = {}) =>
   objectSchema({ owner: string('Repository owner'), repo: string('Repository name'), ...extra }, [
@@ -156,7 +165,7 @@ const TOOL_CATALOG: Readonly<Record<FirstPartyProviderId, readonly PluginAdapter
       'Read repository file',
       'Read a bounded UTF-8 text excerpt from a file on the default branch. Omit path to check for a README and read it if present.',
       ['repo.read'],
-      repositorySchema({ path: string('Optional file path relative to the repository root') }),
+      repositorySchema({ path: pathString('Optional file path relative to the repository root') }),
     ),
     tool(
       'github',
@@ -164,7 +173,9 @@ const TOOL_CATALOG: Readonly<Record<FirstPartyProviderId, readonly PluginAdapter
       'List repository directory',
       'List files and subdirectories on the default branch. Omit path for the repository root. Not recursive.',
       ['repo.read'],
-      repositorySchema({ path: string('Optional directory path relative to the repository root') }),
+      repositorySchema({
+        path: pathString('Optional directory path relative to the repository root'),
+      }),
     ),
     tool(
       'github',
@@ -327,7 +338,14 @@ function buildRequest(
       } else if (input.toolName === 'files.get' || input.toolName === 'directories.list') {
         const repository = `${argumentString(args, 'owner')}/${argumentString(args, 'repo')}`;
         if (!isGitHubRepository(repository)) throw new TypeError('Invalid repository.');
-        const path = optionalString(args, 'path');
+        // The model may send "", "/" or "src/" for the same directory. Strip the
+        // cosmetic leading and trailing slashes so they resolve to the root or
+        // to the path itself instead of failing the whole call.
+        const rawPath = typeof args.path === 'string' ? args.path : undefined;
+        const path = rawPath?.trim().replace(/^\/+|\/+$/g, '') || undefined;
+        if (path !== undefined && path.length > 200) {
+          throw new TypeError('Invalid repository path.');
+        }
         const parts = path?.split('/') ?? [];
         // URL normalizes dot segments even when percent encoded. Reject them
         // before constructing a path; never follow a provider's download_url.
@@ -621,7 +639,13 @@ class FirstPartyAdapter implements PluginProviderAdapter {
     let request: ReturnType<typeof buildRequest>;
     try {
       request = buildRequest(input, this.providerId);
-    } catch {
+    } catch (error) {
+      if (this.providerId === 'github') {
+        console.warn('GitHub tool args rejected', {
+          tool: input.toolName,
+          reason: error instanceof Error ? error.message : 'unknown',
+        });
+      }
       return safeError(this.providerId, 'INVALID_TOOL_ARGUMENTS', 'Tool arguments are invalid.');
     }
     const controller = new AbortController();

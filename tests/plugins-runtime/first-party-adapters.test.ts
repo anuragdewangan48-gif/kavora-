@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { listAdapters, resetAdapterRegistry } from '@/server/plugins/registry/adapters';
+import { validateToolArguments } from '@/server/plugins/registry/schema';
 import { PROVIDER_CATALOG } from '@/server/plugins/registry/registry';
 import { listPluginProviderDescriptors } from '@/server/plugins/providers/registry';
 import { bootstrapPluginAdapters } from '@/server/plugins/adapters/bootstrap';
@@ -481,5 +482,99 @@ describe('first-party plugin adapter bootstrap', () => {
     expect(JSON.stringify(result)).not.toContain('private-test-token');
     expect(init).toMatchObject({ cache: 'no-store', redirect: 'error' });
     vi.unstubAllGlobals();
+  });
+});
+
+describe('GitHub repository path handling', () => {
+  /** A minimal GitHub contents listing, shaped like the real REST payload. */
+  const DIRECTORY_PAYLOAD = [
+    { name: 'index.ts', path: 'src/index.ts', type: 'file' },
+    { name: 'lib', path: 'src/lib', type: 'dir' },
+  ];
+
+  function stubContentsFetch() {
+    const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValue(
+      new Response(JSON.stringify(DIRECTORY_PAYLOAD), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      }),
+    );
+    vi.stubGlobal('fetch', fetch);
+    return fetch;
+  }
+
+  function invokeGithub(toolName: string, args: Record<string, unknown>) {
+    return new GitHubAdapter().invoke({
+      connection: GITHUB_CONNECTION,
+      credential: { credentialHandle: 'opaque-handle', accessToken: 'private-test-token' },
+      toolName,
+      args,
+      traceId: 'trace-test',
+    });
+  }
+
+  it.each([
+    ['', 'https://api.github.com/repos/acme/repo/contents'],
+    ['/', 'https://api.github.com/repos/acme/repo/contents'],
+    ['src/', 'https://api.github.com/repos/acme/repo/contents/src'],
+    ['/src', 'https://api.github.com/repos/acme/repo/contents/src'],
+    ['src', 'https://api.github.com/repos/acme/repo/contents/src'],
+  ])('lists directory path %j as %s', async (path, expected) => {
+    const fetch = stubContentsFetch();
+    const result = await invokeGithub('directories.list', { owner: 'acme', repo: 'repo', path });
+
+    expect(result.ok).toBe(true);
+    expect(String(fetch.mock.calls[0]![0])).toBe(expected);
+    vi.unstubAllGlobals();
+  });
+
+  it('treats a missing path as the repository root', async () => {
+    const fetch = stubContentsFetch();
+    const result = await invokeGithub('directories.list', { owner: 'acme', repo: 'repo' });
+
+    expect(result.ok).toBe(true);
+    expect(String(fetch.mock.calls[0]![0])).toBe('https://api.github.com/repos/acme/repo/contents');
+    vi.unstubAllGlobals();
+  });
+
+  it.each(['./x', '../x', 'a//b', 'a\\b'])(
+    'still rejects unsafe directory path %j',
+    async (path) => {
+      const fetch = stubContentsFetch();
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+      const result = await invokeGithub('directories.list', {
+        owner: 'acme',
+        repo: 'repo',
+        path,
+      });
+
+      expect(result).toMatchObject({ ok: false, error: { code: 'INVALID_TOOL_ARGUMENTS' } });
+      expect(fetch).not.toHaveBeenCalled();
+      // The diagnostic names the tool and the reason, never the argument value.
+      expect(warn).toHaveBeenCalledWith('GitHub tool args rejected', {
+        tool: 'directories.list',
+        reason: 'Invalid repository path.',
+      });
+      warn.mockRestore();
+      vi.unstubAllGlobals();
+    },
+  );
+
+  it('declares path as optional-and-possibly-empty so validation accepts "" and "/"', () => {
+    for (const toolName of ['files.get', 'directories.list']) {
+      const tool = firstPartyToolCatalog('github').find((entry) => entry.toolName === toolName);
+      expect(tool).toBeDefined();
+      const path = tool!.inputSchema.properties.path;
+      expect(path).toMatchObject({ type: 'string', maxLength: 200 });
+      expect(path?.minLength).toBeUndefined();
+      for (const value of ['', '/', 'src/']) {
+        const validation = validateToolArguments(tool!.inputSchema, {
+          owner: 'acme',
+          repo: 'repo',
+          path: value,
+        });
+        expect(validation, `${toolName} path ${JSON.stringify(value)}`).toMatchObject({ ok: true });
+      }
+    }
   });
 });
