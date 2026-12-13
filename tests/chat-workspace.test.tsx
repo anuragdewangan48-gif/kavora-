@@ -69,7 +69,7 @@ describe('editorial conversation workspace', () => {
     expect(composer.compareDocumentPosition(starters) & Node.DOCUMENT_POSITION_FOLLOWING).toBe(
       Node.DOCUMENT_POSITION_FOLLOWING,
     );
-    expect(screen.getByRole('button', { name: 'Suggest improvements in my repo' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Review my repo' })).toBeInTheDocument();
     expect(screen.queryByText(/Responses stream from Kavora/)).not.toBeInTheDocument();
     expect(screen.queryByText(/tokens$/)).not.toBeInTheDocument();
   });

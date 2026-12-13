@@ -24,7 +24,7 @@ describe('authored starter prompts', () => {
       'Understand a topic',
       'Draft a message',
       'Plan next steps',
-      'Suggest improvements in my repo',
+      'Review my repo',
     ]);
     const allPrompts = TEXT_STARTER_PROMPTS.flatMap((starter) =>
       starter.choices.map((choice) => choice.prompt),
@@ -137,7 +137,7 @@ describe('authored starter prompts', () => {
   });
 });
 
-const githubTitle = 'Suggest improvements in my repo';
+const githubTitle = 'Review my repo';
 const github: PluginConnection = {
   id: 'github-connection',
   provider: 'github',
@@ -255,7 +255,9 @@ describe('GitHub starter', () => {
   });
 
   it('distinguishes a failed check from disconnection and allows retry', async () => {
-    load.mockRejectedValueOnce(new Error('Network failure')).mockResolvedValueOnce(snapshot(github));
+    load
+      .mockRejectedValueOnce(new Error('Network failure'))
+      .mockResolvedValueOnce(snapshot(github));
     const { dialog, onGitHubSend } = await openGitHub();
     const retry = await dialog.findByRole('button', { name: 'Try again' });
     expect(dialog.queryByRole('link', { name: 'Connect GitHub' })).not.toBeInTheDocument();

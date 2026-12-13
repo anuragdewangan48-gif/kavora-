@@ -118,8 +118,8 @@ export const STARTER_PROMPTS: readonly (StarterPrompt | GitHubStarter)[] = [
   ...TEXT_STARTER_PROMPTS,
   {
     kind: 'github',
-    title: 'Suggest improvements in my repo',
-    description: 'Get suggestions from the GitHub repository context Kavora can read.',
+    title: 'Review my repo',
+    description: 'Review a connected GitHub repository for practical improvements.',
     summary: 'Read-only GitHub review',
   },
 ];
