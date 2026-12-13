@@ -49,12 +49,8 @@ export function githubAccessFailure(
   code?: string,
   details?: StructuredPluginError['details'],
 ): string {
-  if (details?.status === 404) {
-    return 'GitHub access failed: Repository or path not found. Check the name and the GitHub app’s access.';
-  }
-  if (details?.status === 401) {
-    return 'GitHub access failed: GitHub rejected the stored credential. Reconnect GitHub in Plugins.';
-  }
+  // Connection and session problems are decided by their code first: a
+  // connection-store 404 must never borrow GitHub's resource-"not found" text.
   switch (code) {
     case 'UNAUTHENTICATED':
       return 'GitHub access failed: Sign in to Kavora again to use your GitHub connection.';
@@ -62,6 +58,20 @@ export function githubAccessFailure(
     case 'CONNECTION_NOT_FOUND':
     case 'NO_CONNECTED_PROVIDER':
       return 'GitHub access failed: No active GitHub connection was found. Reconnect GitHub in Plugins.';
+    default:
+      break;
+  }
+  // From here on the status is GitHub's own response for a provider read.
+  if (details?.status === 404) {
+    return 'GitHub access failed: Repository or path not found. Check the name and the GitHub app’s access.';
+  }
+  if (details?.status === 401) {
+    return 'GitHub access failed: GitHub rejected the stored credential. Reconnect GitHub in Plugins.';
+  }
+  if (details?.status === 400 || details?.status === 422) {
+    return 'GitHub access failed: GitHub could not process this request. Check the repository name and try again.';
+  }
+  switch (code) {
     case 'INSUFFICIENT_SCOPE':
     case 'PROVIDER_AUTH':
       return 'GitHub access failed: GitHub did not authorize this read. Check repository permissions or reconnect GitHub in Plugins.';

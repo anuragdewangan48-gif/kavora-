@@ -1,7 +1,10 @@
 import Link from 'next/link';
 import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
 import { Button, Input } from '@/components/ui';
-import { githubImprovementPrompt, isGitHubRepository } from '@/features/plugins/github-starter';
+import {
+  githubImprovementPrompt,
+  normalizeGitHubRepositoryInput,
+} from '@/features/plugins/github-starter';
 import { loadPluginConnections, PluginApiError } from '@/features/plugins/ui/api';
 
 type GitHubStatus =
@@ -53,8 +56,12 @@ export function GitHubStarterForm({
   const [sendFailed, setSendFailed] = useState(false);
   const request = useRef<AbortController | null>(null);
   const fieldId = useId();
-  const repository = value.trim();
-  const valid = isGitHubRepository(repository);
+  const trimmed = value.trim();
+  // The field accepts `owner/repo` and github.com URLs; both normalize to the
+  // canonical slug (trailing hyphens preserved) before anything is sent.
+  const parsed = normalizeGitHubRepositoryInput(value);
+  const repository = parsed ?? trimmed;
+  const valid = parsed !== undefined;
 
   useEffect(() => {
     const controller = new AbortController();
@@ -104,9 +111,15 @@ export function GitHubStarterForm({
           onChange={(event) => setValue(event.target.value)}
         />
         <p id={`${fieldId}-hint`} className="kv-github-starter-hint">
-          Enter owner/repo. Kavora can read files, directories and issues. Nothing on GitHub will
-          change.
+          Enter owner/repo or a GitHub repository URL. Kavora can read files, directories and
+          issues. Nothing on GitHub will change.
         </p>
+        {trimmed.length > 0 && !valid && (
+          <p className="kv-github-starter-hint" role="status">
+            That does not look like a GitHub repository. Use owner/repo (for example
+            octocat/Hello-World) or paste the repository URL.
+          </p>
+        )}
         <Button
           type="submit"
           className="action primary kv-dialog-primary"

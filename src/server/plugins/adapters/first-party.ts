@@ -696,6 +696,17 @@ class FirstPartyAdapter implements PluginProviderAdapter {
             response.status,
           );
         }
+        if (this.providerId === 'github' && (response.status === 400 || response.status === 422)) {
+          // GitHub rejected the request itself (malformed parameters, unsupported
+          // API version). Retrying or blaming access would both be wrong.
+          return safeError(
+            this.providerId,
+            'INVALID_TOOL_ARGUMENTS',
+            'GitHub could not process this request.',
+            false,
+            response.status,
+          );
+        }
         if (this.providerId === 'github' && (response.status === 401 || response.status === 403)) {
           if (response.status === 403 && response.headers.get('x-ratelimit-remaining') === '0') {
             return safeError(
@@ -724,6 +735,7 @@ class FirstPartyAdapter implements PluginProviderAdapter {
               : 'PROVIDER_UNAVAILABLE',
           'The provider could not complete this read request.',
           response.status === 429 || response.status >= 500,
+          response.status,
         );
       }
       const projected = this.providerId === 'github' && isProjectedTool(input.toolName);

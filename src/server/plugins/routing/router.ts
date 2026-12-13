@@ -266,6 +266,21 @@ export function routeRequest(input: RouteInput): RouteOutcome {
     }
   }
 
+  // A repository review verifies access first: every read shares one credential
+  // and one repository, so the metadata read gates the rest. When GitHub cannot
+  // serve the repository (401/403/404), the review stops after that single
+  // check instead of fanning out into four identical failures; once access is
+  // confirmed, the file, directory and issue reads still run concurrently.
+  if (repository) {
+    const access = proposal.steps.find((step) => step.toolName === 'repos.get');
+    if (access) {
+      for (const step of proposal.steps) {
+        if (step.id === access.id || step.dependsOn.includes(access.id)) continue;
+        step.dependsOn = [access.id, ...step.dependsOn];
+      }
+    }
+  }
+
   const outcome = buildPlan(
     {
       planId: input.planId,
