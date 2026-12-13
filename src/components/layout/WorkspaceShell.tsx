@@ -167,15 +167,23 @@ function WorkspaceShellContent() {
     if (value) setWebSearch(false);
   }, []);
 
-  const handleStarterSelect = useCallback(
-    (starter: StarterPrompt) => {
-      // Deep Research and extended thinking are the mutually-exclusive
-      // modes the chips advertise; plain starters leave the modes alone.
-      if (starter.deepResearch) handleDeepResearchChange(true);
-      else if (starter.extended) setExtended(true);
-      setDraftInjection((prev) => ({ text: starter.prompt, nonce: (prev?.nonce ?? 0) + 1 }));
+  const handleStarterSelect = useCallback((starter: StarterPrompt) => {
+    if (starter.extended) {
+      setExtended(true);
+      setDeepResearch(false);
+    }
+    setDraftInjection((prev) => ({ text: starter.prompt, nonce: (prev?.nonce ?? 0) + 1 }));
+  }, []);
+
+  const handleGitHubStarterSend = useCallback(
+    (prompt: string) => {
+      // Repository suggestions use normal chat, without a speculative prefix
+      // or a separate research workflow.
+      if (!send(prompt, extended)) return false;
+      setHasEverSent(true);
+      return true;
     },
-    [handleDeepResearchChange],
+    [extended, send],
   );
 
   const newThread = useCallback(() => {
@@ -451,7 +459,13 @@ function WorkspaceShellContent() {
             <div className="dock-anchor kv-dock mt-auto w-full shrink-0 bg-[var(--bg)]">
               {composer}
             </div>
-            {messages.length === 0 && <StarterPrompts onSelect={handleStarterSelect} />}
+            {messages.length === 0 && (
+              <StarterPrompts
+                onSelect={handleStarterSelect}
+                onGitHubSend={handleGitHubStarterSend}
+                disabled={streaming}
+              />
+            )}
           </div>
         </main>
       </div>

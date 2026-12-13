@@ -1,13 +1,8 @@
 import { useId, useRef, useState, type MouseEvent } from 'react';
-import {
-  CalendarRange,
-  ChevronRight,
-  Lightbulb,
-  Microscope,
-  PenLine,
-  type LucideIcon,
-} from 'lucide-react';
+import { CalendarRange, ChevronRight, Lightbulb, PenLine, type LucideIcon } from 'lucide-react';
+import { ProviderMark } from '@/components/plugins/ProviderMark';
 import { Dialog } from '@/components/ui';
+import { GitHubStarterForm } from './GitHubStarterForm';
 
 export interface StarterChoice {
   /** Short plain-language label shown in the chooser. */
@@ -16,32 +11,39 @@ export interface StarterChoice {
   prompt: string;
 }
 
-export interface StarterPrompt {
+interface StarterCard {
   /** Chip label — plain language, never internal jargon. */
   title: string;
   /** One line on what the category is for (chooser subhead + full hint). */
   description: string;
   /** Concise visible outcome that makes the welcome list scannable. */
   summary: string;
+}
+
+export interface StarterPrompt extends StarterCard {
+  kind: 'text';
   /** The default draft; always `choices[0].prompt`, filled by `defineStarter`. */
   prompt: string;
   /** The choose step: every prompt the user can launch from this category. */
   choices: readonly StarterChoice[];
   icon: LucideIcon;
-  extended?: boolean;
-  deepResearch?: boolean;
+  extended: boolean;
+}
+
+interface GitHubStarter extends StarterCard {
+  kind: 'github';
 }
 
 /** Author the choices once; the category default is simply its first choice. */
-function defineStarter(starter: Omit<StarterPrompt, 'prompt'>): StarterPrompt {
-  return { ...starter, prompt: starter.choices[0].prompt };
+function defineStarter(starter: Omit<StarterPrompt, 'kind' | 'prompt'>): StarterPrompt {
+  return { ...starter, kind: 'text', prompt: starter.choices[0].prompt };
 }
 
-export const STARTER_PROMPTS: StarterPrompt[] = [
+export const TEXT_STARTER_PROMPTS: readonly StarterPrompt[] = [
   defineStarter({
     title: 'Understand a topic',
     description: 'Turn any confusing topic into one clear mental model.',
-    summary: 'Clear mental models',
+    summary: 'Plain-language explanations',
     icon: Lightbulb,
     extended: true,
     choices: [
@@ -65,7 +67,7 @@ export const STARTER_PROMPTS: StarterPrompt[] = [
   defineStarter({
     title: 'Draft a message',
     description: 'Draft an email, message, or post that sounds like me.',
-    summary: 'Emails and drafts',
+    summary: 'Emails, notes, and replies',
     icon: PenLine,
     extended: true,
     choices: [
@@ -88,8 +90,8 @@ export const STARTER_PROMPTS: StarterPrompt[] = [
   }),
   defineStarter({
     title: 'Plan next steps',
-    description: 'Turn a goal into concrete steps with real dates.',
-    summary: 'Steps and trade-offs',
+    description: 'Break a goal into practical steps and a workable schedule.',
+    summary: 'Checklists and schedules',
     icon: CalendarRange,
     extended: true,
     choices: [
@@ -110,45 +112,28 @@ export const STARTER_PROMPTS: StarterPrompt[] = [
       },
     ],
   }),
-  defineStarter({
-    title: 'Compare sources',
-    description: 'Compare sources and tell me what is actually true.',
-    summary: 'Evidence across sources',
-    icon: Microscope,
-    deepResearch: true,
-    choices: [
-      {
-        label: 'How solid-state batteries could change electric cars',
-        prompt:
-          'Research how solid-state batteries could change electric vehicles: compare credible claims about energy density, safety, cost, and realistic timelines from recent sources.',
-      },
-      {
-        label: 'Whether standing desks are actually worth it',
-        prompt:
-          'Research whether standing desks are actually good for your back and focus: compare credible evidence, note where studies disagree, and give me a clear verdict with caveats.',
-      },
-      {
-        label: 'What the evidence says about intermittent fasting',
-        prompt:
-          'Research what the evidence actually says about intermittent fasting for weight loss and health, comparing credible studies and flagging where popular claims outrun the data.',
-      },
-    ],
-  }),
 ];
 
-/**
- * Welcome-screen starters. A chip no longer injects anything: it opens a
- * chooser ("which prompt?"), and only picking a choice launches — the draft
- * then flows through the existing `draftInjection` path in WorkspaceShell.
- */
+export const STARTER_PROMPTS: readonly (StarterPrompt | GitHubStarter)[] = [
+  ...TEXT_STARTER_PROMPTS,
+  {
+    kind: 'github',
+    title: 'Suggest improvements in my repo',
+    description: 'Get suggestions from the GitHub repository context Kavora can read.',
+    summary: 'Read-only GitHub review',
+  },
+];
+
 export function StarterPrompts({
   onSelect,
+  onGitHubSend,
   disabled = false,
 }: {
   onSelect: (starter: StarterPrompt) => void;
+  onGitHubSend: (prompt: string) => boolean;
   disabled?: boolean;
 }) {
-  const [active, setActive] = useState<StarterPrompt | null>(null);
+  const [active, setActive] = useState<StarterPrompt | GitHubStarter | null>(null);
   const [open, setOpen] = useState(false);
   const summaryId = useId();
   // The chip that opened the chooser — focus returns here on a plain dismiss.
@@ -156,7 +141,10 @@ export function StarterPrompts({
   const firstChoiceRef = useRef<HTMLButtonElement | null>(null);
   const pickedRef = useRef(false);
 
-  const handleOpen = (starter: StarterPrompt, event: MouseEvent<HTMLButtonElement>) => {
+  const handleOpen = (
+    starter: StarterPrompt | GitHubStarter,
+    event: MouseEvent<HTMLButtonElement>,
+  ) => {
     chipRef.current = event.currentTarget;
     pickedRef.current = false;
     setActive(starter);
@@ -164,13 +152,21 @@ export function StarterPrompts({
   };
 
   const handlePick = (choice: StarterChoice) => {
-    if (!active) return;
+    if (active?.kind !== 'text' || disabled) return;
     pickedRef.current = true;
     onSelect({ ...active, prompt: choice.prompt });
     setOpen(false);
   };
 
+  const handleGitHubSend = (prompt: string) => {
+    if (disabled || !onGitHubSend(prompt)) return false;
+    pickedRef.current = true;
+    setOpen(false);
+    return true;
+  };
+
   const handleOpenAutoFocus = (event: Event) => {
+    if (active?.kind !== 'text') return;
     // Land on the first choice, not the close button: this dialog exists to
     // pick one of the listed prompts.
     event.preventDefault();
@@ -194,7 +190,7 @@ export function StarterPrompts({
     <section className="kv-starter-chips" aria-label="Starter prompts">
       <div className="kv-starter-chip-row">
         {STARTER_PROMPTS.map((starter, index) => {
-          const Icon = starter.icon;
+          const Icon = starter.kind === 'text' ? starter.icon : null;
           const descriptionId = `${summaryId}-${index}`;
           return (
             <button
@@ -208,13 +204,19 @@ export function StarterPrompts({
               disabled={disabled}
               onClick={(event) => handleOpen(starter, event)}
             >
-              <Icon
-                className="kv-starter-icon"
-                size={18}
-                strokeWidth={1.75}
-                aria-hidden="true"
-                focusable="false"
-              />
+              {Icon ? (
+                <Icon
+                  className="kv-starter-icon"
+                  size={18}
+                  strokeWidth={1.75}
+                  aria-hidden="true"
+                  focusable="false"
+                />
+              ) : (
+                <span className="kv-starter-icon" aria-hidden="true">
+                  <ProviderMark provider="github" />
+                </span>
+              )}
               <span className="kv-starter-copy">
                 <span className="kv-starter-title">{starter.title}</span>
                 <span id={descriptionId} className="kv-starter-summary">
@@ -239,21 +241,25 @@ export function StarterPrompts({
         onCloseAutoFocus={handleCloseAutoFocus}
       >
         <p className="kv-starter-dialog-desc">{active?.description}</p>
-        <ul className="kv-starter-choices">
-          {active?.choices.map((choice, index) => (
-            <li key={choice.label}>
-              <button
-                ref={index === 0 ? firstChoiceRef : undefined}
-                type="button"
-                className="kv-starter-choice"
-                onClick={() => handlePick(choice)}
-              >
-                <span>{choice.label}</span>
-                <ChevronRight aria-hidden="true" size={15} />
-              </button>
-            </li>
-          ))}
-        </ul>
+        {active?.kind === 'github' ? (
+          open && <GitHubStarterForm disabled={disabled} onSend={handleGitHubSend} />
+        ) : active?.kind === 'text' ? (
+          <ul className="kv-starter-choices">
+            {active.choices.map((choice, index) => (
+              <li key={choice.label}>
+                <button
+                  ref={index === 0 ? firstChoiceRef : undefined}
+                  type="button"
+                  className="kv-starter-choice"
+                  onClick={() => handlePick(choice)}
+                >
+                  <span>{choice.label}</span>
+                  <ChevronRight aria-hidden="true" size={15} />
+                </button>
+              </li>
+            ))}
+          </ul>
+        ) : null}
       </Dialog>
     </section>
   );

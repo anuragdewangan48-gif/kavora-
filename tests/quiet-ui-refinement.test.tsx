@@ -68,7 +68,7 @@ describe('quiet workspace refinement', () => {
   });
 
   it('gives every starter a stable accessible name, visible outcome, and decorative icon', () => {
-    render(createElement(StarterPrompts, { onSelect: () => undefined }));
+    render(createElement(StarterPrompts, { onSelect: () => undefined, onGitHubSend: () => false }));
     for (const starter of STARTER_PROMPTS) {
       const button = screen.getByRole('button', { name: starter.title });
       const description = document.getElementById(button.getAttribute('aria-describedby') ?? '');

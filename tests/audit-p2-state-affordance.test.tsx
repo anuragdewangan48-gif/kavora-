@@ -115,12 +115,12 @@ describe('P2.2 — the empty state mounts chips and the subtitle', () => {
     fireEvent.click(screen.getAllByRole('button', { name: /New thread/ })[0]);
     // The chip no longer injects: it opens a chooser, and only picking a
     // choice fills the composer (P2.2's "chosen starter prompt").
-    fireEvent.click(screen.getByRole('button', { name: 'Compare sources' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Understand a topic' }));
     const dialog = await screen.findByRole('dialog');
-    fireEvent.click(within(dialog).getByRole('button', { name: /solid-state batteries/i }));
+    fireEvent.click(within(dialog).getByRole('button', { name: /solar panels/i }));
     await waitFor(() => {
       const textarea = screen.getByLabelText('Message Kavora') as HTMLTextAreaElement;
-      expect(textarea.value).toContain('solid-state batteries');
+      expect(textarea.value).toContain('solar panels');
     });
   });
 });
