@@ -105,6 +105,8 @@ interface SpeculativeJob {
   providerText: string;
 }
 
+type WorkspaceJob = { threadId: string; messageId: string };
+
 /** A search request the server refused before streaming began. */
 class SearchRequestFailed extends Error {
   constructor(readonly code: WebSearchErrorCode) {
@@ -429,6 +431,59 @@ function updateMessageById(
   return next;
 }
 
+/** Keep this tab's live/finished reply; other messages still come from the storage snapshot. */
+function mergeStorageMessages(
+  current: WorkspaceSnapshot,
+  incoming: WorkspaceSnapshot,
+  pendingJob: WorkspaceJob | null,
+): { snapshot: WorkspaceSnapshot; keptPendingJob: boolean } {
+  const conversations = { ...incoming.conversations };
+  const threads = [...incoming.threads];
+  let keptPendingJob = false;
+  for (const [threadId, messages] of Object.entries(conversations)) {
+    const local = current.conversations[threadId];
+    if (!local) continue;
+    const byId = new Map(local.map((message) => [message.id, message]));
+    conversations[threadId] = messages.map((message) => {
+      const own = byId.get(message.id);
+      return own?.role === 'assistant' &&
+        (own.status === 'streaming' || (own.status === 'complete' && message.status === 'stopped'))
+        ? own
+        : message;
+    });
+  }
+  if (pendingJob) {
+    const local = current.conversations[pendingJob.threadId];
+    const index = local?.findIndex((message) => message.id === pendingJob.messageId) ?? -1;
+    const own = index >= 0 ? local?.[index] : undefined;
+    if (local && own && (own.status === 'streaming' || own.status === 'complete')) {
+      const merged = [...(conversations[pendingJob.threadId] ?? [])];
+      const remote = incoming.conversations[pendingJob.threadId]?.find((m) => m.id === own.id);
+      const at = merged.findIndex((message) => message.id === own.id);
+      if (at >= 0) merged[at] = own;
+      else merged.push(own);
+      if (!remote || remote.status !== own.status || remote.content !== own.content) {
+        keptPendingJob = true;
+      }
+      const user = local.slice(0, index).findLast((message) => message.role === 'user');
+      if (user && !merged.some((message) => message.id === user.id)) {
+        merged.splice(
+          merged.findIndex((message) => message.id === own.id),
+          0,
+          user,
+        );
+        keptPendingJob = true;
+      }
+      conversations[pendingJob.threadId] = merged;
+      if (!threads.some((thread) => thread.id === pendingJob.threadId)) {
+        const thread = current.threads.find((thread) => thread.id === pendingJob.threadId);
+        if (thread) threads.unshift(thread);
+      }
+    }
+  }
+  return { snapshot: { ...incoming, threads, conversations }, keptPendingJob };
+}
+
 async function readErrorDetails(response: Response): Promise<WorkspaceError> {
   const fallbackMessage =
     response.status === 429
@@ -646,6 +701,8 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
   const stateRef = useRef<WorkspaceSnapshot>(state);
   const navigationRef = useRef(0);
   const persistedNavigationRef = useRef(0);
+  // Only this exact snapshot is an echo; a later local update must still be saved.
+  const storageHydratedRef = useRef<WorkspaceSnapshot | null>(null);
   const setState = useCallback((update: SetStateAction<WorkspaceSnapshot>) => {
     const next = typeof update === 'function' ? update(stateRef.current) : update;
     if (next.activeId !== stateRef.current.activeId) navigationRef.current += 1;
@@ -676,7 +733,19 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
   const flushStreamRef = useRef<(() => void) | null>(null);
   // The running job's speculative prefix, so Stop can drop it if the server never confirmed it.
   const speculativeJobRef = useRef<SpeculativeJob | null>(null);
-  const job = useRef<{ threadId: string; messageId: string } | null>(null);
+  const job = useRef<WorkspaceJob | null>(null);
+  // Keep the latest local turn until its terminal state has been persisted.
+  const pendingJob = useRef<WorkspaceJob | null>(null);
+  const clearPersistedJob = useCallback(() => {
+    const pending = pendingJob.current;
+    if (
+      pending &&
+      stateRef.current.conversations[pending.threadId]?.find((m) => m.id === pending.messageId)
+        ?.status !== 'streaming'
+    ) {
+      pendingJob.current = null;
+    }
+  }, []);
   /**
    * Processed attachment payloads for the turns sent in this session, keyed by
    * the user message id. Storage only keeps display metadata (a thumbnail can
@@ -744,9 +813,9 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
           if (parsed) {
             const base = parsed;
             if (isBrowserRuntime()) {
-              // Rewrites localStorage whenever a stale demo seed is found, so
-              // pre-made chats cannot survive a reload in a real browser.
-              const cleaned = purgeDemoThreadsFromStorage(localStorage);
+              // Purge old demo seeds on initial load only; a storage event must
+              // never write back the snapshot another tab just wrote.
+              const cleaned = initial ? purgeDemoThreadsFromStorage(localStorage) : null;
               next = stripDemoThreadsForBrowser(cleaned ?? base);
             } else {
               next = base;
@@ -758,6 +827,7 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
           next = stripDemoThreadsForBrowser(emptyState());
         }
         if (next) {
+          let keptLocal = false;
           if (initial) {
             const threads = next.threads;
             const activeThreadId = next.activeId;
@@ -793,6 +863,10 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
               settings,
               modelId,
             };
+          } else if (saved) {
+            const merged = mergeStorageMessages(stateRef.current, next, pendingJob.current);
+            next = merged.snapshot;
+            keptLocal = merged.keptPendingJob;
           }
           // Storage refreshes must not restore another tab's selection, or drop a
           // newly created thread before this tab has had a chance to persist it.
@@ -812,9 +886,18 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
                   [pendingThread.id]: current.conversations[pendingThread.id] ?? [],
                 },
               };
+              keptLocal = true;
+            }
+            if (
+              !initial &&
+              navigationRef.current !== persistedNavigationRef.current &&
+              next.activeId !== id
+            ) {
+              keptLocal = true;
             }
             next = { ...next, activeId: id };
           }
+          if (!initial && !keptLocal) storageHydratedRef.current = next;
           setState(next);
         }
       } catch {
@@ -879,6 +962,7 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
     });
 
     const onStorage = (event: StorageEvent) => {
+      if (job.current) return;
       if (event.key === STORAGE_KEY || event.key === null) {
         hydrateFromStorage();
       }
@@ -905,12 +989,15 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
   useEffect(() => {
     if (!ready) return;
     const persistNow = () => {
-      try {
-        localStorage.setItem(STORAGE_KEY, JSON.stringify(persistableSnapshot(stateRef.current)));
-        persistedNavigationRef.current = navigationRef.current;
-        dirtyRef.current = false;
-      } catch {
-        setStorageError(true);
+      if (storageHydratedRef.current !== stateRef.current) {
+        try {
+          localStorage.setItem(STORAGE_KEY, JSON.stringify(persistableSnapshot(stateRef.current)));
+          persistedNavigationRef.current = navigationRef.current;
+          dirtyRef.current = false;
+          clearPersistedJob();
+        } catch {
+          setStorageError(true);
+        }
       }
       // Flush even when the local cache was already saved: its remote write may
       // still be queued or in flight. Persistence failures must not block sync.
@@ -928,23 +1015,27 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
       // test-only/local transport's persistence lifecycle unchanged.
       if (syncEnabled) persistNow();
     };
-  }, [ready, queueSync, syncEnabled]);
+  }, [ready, queueSync, syncEnabled, clearPersistedJob]);
 
   useEffect(() => {
     if (!ready) return;
+    // Keep the identity until a real state change, so pagehide cannot echo it either.
+    if (storageHydratedRef.current === state) return;
+    storageHydratedRef.current = null;
     dirtyRef.current = true;
     const save = setTimeout(() => {
       try {
         localStorage.setItem(STORAGE_KEY, JSON.stringify(persistableSnapshot(stateRef.current)));
         persistedNavigationRef.current = navigationRef.current;
         dirtyRef.current = false;
+        clearPersistedJob();
         queueSync();
       } catch {
         setStorageError(true);
       }
     }, 250);
     return () => clearTimeout(save);
-  }, [state, ready, queueSync]);
+  }, [state, ready, queueSync, clearPersistedJob]);
 
   const clearJob = useCallback(() => {
     job.current = null;
@@ -1132,6 +1223,7 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
       let position = 0;
       let streamedText = '';
       job.current = { threadId, messageId: reply.id };
+      pendingJob.current = job.current;
       setStreaming(true);
       setState((s) => ({
         ...s,
@@ -1215,6 +1307,7 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
       const replyId = crypto.randomUUID();
       const hasPdfAttachment = attachments.some((attachment) => attachment.kind === 'pdf');
       job.current = { threadId, messageId: replyId };
+      pendingJob.current = job.current;
       // Speculative pre-execution: the leading chunk computed while the user was
       // typing is shown immediately; the live stream then has that prefix (and
       // only that prefix) removed. If the model's answer differs, the speculative
@@ -1818,8 +1911,8 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
                 break;
               case 'thought_end':
                 if (deepResearch || (!extended && !webSearch)) break;
-                  flushPendingDelta();
-                  sealThought();
+                flushPendingDelta();
+                sealThought();
                 break;
               case 'reasoning':
                 flushPendingDelta();
