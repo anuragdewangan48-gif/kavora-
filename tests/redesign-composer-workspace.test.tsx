@@ -33,6 +33,7 @@ describe('Kavora chat workspace redesign regressions', () => {
     const textareaBefore = screen.getByLabelText('Message Kavora') as HTMLTextAreaElement;
     expect(screen.getByRole('heading', { name: 'What are you working on?' })).toBeInTheDocument();
     expect(textareaBefore).toHaveAttribute('placeholder', 'Message Kavora…');
+    expect(screen.getByTestId('animated-prompt')).toBeInTheDocument();
 
     textareaBefore.focus();
     fireEvent.change(textareaBefore, { target: { value: 'First message' } });
@@ -40,6 +41,8 @@ describe('Kavora chat workspace redesign regressions', () => {
 
     const textareaAfter = screen.getByLabelText('Message Kavora') as HTMLTextAreaElement;
     expect(textareaAfter).toBe(textareaBefore);
+    expect(textareaAfter).toHaveAttribute('placeholder', 'Message Kavora…');
+    expect(screen.queryByTestId('animated-prompt')).not.toBeInTheDocument();
     expect(screen.queryByRole('heading', { name: 'What are you working on?' })).not.toBeInTheDocument();
     expect(screen.queryByTestId('intro-shader')).not.toBeInTheDocument();
   });

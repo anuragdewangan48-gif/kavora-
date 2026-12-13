@@ -348,6 +348,7 @@ function WorkspaceShellContent() {
       modelId={modelId}
       onSelectModel={selectModel}
       draftInjection={draftInjection}
+      showPromptSuggestions={messages.length === 0}
     />
   );
 

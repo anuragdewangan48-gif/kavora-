@@ -204,6 +204,7 @@ export const ComposerDock = memo(function ComposerDock({
   onSelectModel,
   onVoiceTranscript,
   onDraftChange,
+  showPromptSuggestions = true,
 }: {
   streaming: boolean;
   onSend: (
@@ -241,6 +242,8 @@ export const ComposerDock = memo(function ComposerDock({
    * Purely observational: it never alters the draft or the send flow.
    */
   onDraftChange?: (draft: string) => void;
+  /** Show rotating example prompts only on the welcome screen. */
+  showPromptSuggestions?: boolean;
 }) {
   const [draft, setDraft] = useState(initialDraft);
   const [isComposing, setIsComposing] = useState(false);
@@ -609,11 +612,13 @@ export const ComposerDock = memo(function ComposerDock({
               }
             }}
           />
-          <AnimatedPromptPlaceholder
-            isEmpty={draft.length === 0 && !isComposing}
-            isDictating={dictation.status === 'listening' || dictation.status === 'transcribing'}
-            submissionNonce={submissionNonce}
-          />
+          {showPromptSuggestions && (
+            <AnimatedPromptPlaceholder
+              isEmpty={draft.length === 0 && !isComposing}
+              isDictating={dictation.status === 'listening' || dictation.status === 'transcribing'}
+              submissionNonce={submissionNonce}
+            />
+          )}
         </div>
         <div className="kv-composer-attachments">
           <AttachmentTray
