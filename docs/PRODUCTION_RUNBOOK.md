@@ -33,6 +33,7 @@ and disposable PostgreSQL only. See [testing boundaries](TESTING.md).
 | Distributed rate limits    | `UPSTASH_REDIS_REST_URL` + server token. Without working Redis, the default is per-process memory with a warning. `KAVORA_RATE_LIMIT_FAIL_CLOSED=on` deliberately returns 503 on backend failure in production; enable only after verification.                                             |
 | Models / search            | Server-only provider keys and optional `TAVILY_SEARCH_API_KEY`. `KAVORA_SERVER_PROVIDERS=off` disables deployment-held model keys/live-token minting and plugin provider operations, **not** client-supplied BYOK or every keyless outbound model path. It is not a global egress firewall. |
 | Memory sync                | Both `KAVORA_MEMORY_SERVER_SYNC` and `NEXT_PUBLIC_KAVORA_MEMORY_SERVER_SYNC` opt in. Default off keeps local browser memory working.                                                                                                                                                        |
+| KCIE / Autopilot worker    | `AUTOPILOT_WORKER_ENABLED=off`, `KAVORA_KCIE_ENABLED=off`, `KAVORA_KCIE_JUDGE_ENABLED=off` by default. Requires `20261214130000_kcie_continuous_intelligence.sql`, server-only `KAVORA_KCIE_WORKER_SECRET` (`>= 24` chars), canonical HTTPS `KAVORA_APP_BASE_URL`, and explicit per-owner consent before evaluating any answer. See [KCIE](KCIE.md). |
 
 The URL policy is shared by credentialed Supabase callers and readiness. Prefer
 `NEXT_PUBLIC_SUPABASE_URL`, otherwise `SUPABASE_URL`; if both are set keep them
@@ -73,6 +74,13 @@ Important upgrade files:
 - `20261128000200_rag_purge_legacy.sql`: retained historical **no-op version**.
   Destructive maintenance is outside automatic migrations under
   `supabase/operations/`; ordinary migration replay never purges legacy RAG.
+- `20261214130000_kcie_continuous_intelligence.sql`: additive KCIE tables
+  (`kavora_kcie_preferences`, `kavora_kcie_evaluations`, `kavora_kcie_candidates`),
+  forced RLS with service-role-only RPCs, Autopilot `kcie_scan` / `kcie_evaluate`
+  queue extension, and owner-scoped deletion integration in `kavora_delete_owner_data`.
+  Apply before enabling `KAVORA_KCIE_ENABLED=on` or `/api/privacy/ai-learning` in
+  production; rotate `KAVORA_KCIE_WORKER_SECRET` simultaneously across the web
+  app and remote worker container (`Dockerfile.autopilot`).
 
 ### Duplicate version fixed: stop and inspect existing installations
 

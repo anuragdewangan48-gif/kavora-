@@ -5,12 +5,17 @@ import { fileURLToPath } from 'node:url';
 import { resolve } from 'node:path';
 
 const REQUEST_TIMEOUT_MS = 10_000;
+const KCIE_EVALUATE_TIMEOUT_MS = 30_000;
+const UUID_V4_LIKE_RE =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 const ALLOWED_RPC_FUNCTIONS = new Set([
   'kavora_autopilot_claim_job',
   'kavora_autopilot_complete_job',
   'kavora_autopilot_fail_job',
   'kavora_autopilot_release_worker',
   'kavora_autopilot_renew_job_lease',
+  'kavora_kcie_enqueue_pending_evaluations',
 ]);
 
 function readInteger(env, name, fallback, min, max) {
@@ -23,6 +28,52 @@ function readInteger(env, name, fallback, min, max) {
     throw new Error(`invalid_${name.toLowerCase()}`);
   }
   return value;
+}
+
+function readKcieWorkerConfig(env) {
+  const kcieEnabled = env.KAVORA_KCIE_ENABLED?.trim().toLowerCase() === 'on';
+  if (!kcieEnabled) {
+    return {
+      kcieEnabled: false,
+      appBaseUrl: null,
+      kcieWorkerSecret: null,
+      kcieScanBatchLimit: 50,
+    };
+  }
+
+  const rawBaseUrl = env.KAVORA_APP_BASE_URL?.trim();
+  const workerSecret = env.KAVORA_KCIE_WORKER_SECRET?.trim();
+  if (!rawBaseUrl || !workerSecret || workerSecret.length < 24) {
+    throw new Error('missing_kcie_worker_configuration');
+  }
+
+  let parsedBaseUrl;
+  try {
+    parsedBaseUrl = new URL(rawBaseUrl);
+  } catch {
+    throw new Error('invalid_kavora_app_base_url');
+  }
+
+  if (
+    parsedBaseUrl.username ||
+    parsedBaseUrl.password ||
+    parsedBaseUrl.pathname !== '/' ||
+    parsedBaseUrl.search ||
+    parsedBaseUrl.hash
+  ) {
+    throw new Error('invalid_kavora_app_base_url');
+  }
+
+  if (!isSecureSupabaseUrl(rawBaseUrl, env)) {
+    throw new Error('kavora_app_base_url_must_use_https');
+  }
+
+  return {
+    kcieEnabled: true,
+    appBaseUrl: parsedBaseUrl.origin,
+    kcieWorkerSecret: workerSecret,
+    kcieScanBatchLimit: readInteger(env, 'KAVORA_KCIE_SCAN_BATCH_LIMIT', 50, 1, 50),
+  };
 }
 
 export function readWorkerConfig(env = process.env) {
@@ -62,12 +113,15 @@ export function readWorkerConfig(env = process.env) {
     throw new Error('invalid_autopilot_worker_id');
   }
 
+  const kcie = readKcieWorkerConfig(env);
+
   return {
     supabaseUrl: parsedUrl.origin,
     serviceRoleKey,
     workerId,
     pollIntervalMs: readInteger(env, 'AUTOPILOT_POLL_INTERVAL_MS', 5000, 1000, 60_000),
     leaseSeconds: readInteger(env, 'AUTOPILOT_LEASE_SECONDS', 300, 30, 3600),
+    ...kcie,
   };
 }
 
@@ -113,15 +167,130 @@ export function createRpcClient({
   };
 }
 
-export function createJobHandler() {
+/**
+ * @param {{
+ *   config?: Record<string, unknown>,
+ *   callRpc?: (fn: string, body: Record<string, unknown>) => Promise<unknown>,
+ *   fetchImpl?: typeof fetch,
+ * }} [options]
+ */
+export function createJobHandler(options) {
+  const {
+    config = {},
+    callRpc,
+    fetchImpl = fetch,
+  } = options ?? {};
   return async function handleJob(job) {
-    if (job.job_type !== 'worker_heartbeat') {
-      const error = new Error('unsupported_job_type');
-      error.code = 'unsupported_job_type';
-      throw error;
+    if (job.job_type === 'worker_heartbeat') {
+      return { status: 'ok', checked_at: new Date().toISOString() };
     }
 
-    return { status: 'ok', checked_at: new Date().toISOString() };
+    if (job.job_type === 'kcie_scan') {
+      if (!config.kcieEnabled) {
+        return {
+          status: 'skipped_disabled',
+          checked_at: new Date().toISOString(),
+        };
+      }
+      if (typeof callRpc !== 'function') {
+        const error = new Error('missing_kcie_rpc_client');
+        error.code = 'missing_kcie_rpc_client';
+        throw error;
+      }
+
+      const scanResult = await callRpc('kavora_kcie_enqueue_pending_evaluations', {
+        p_batch_limit: config.kcieScanBatchLimit ?? 50,
+      });
+      const enqueued =
+        scanResult && typeof scanResult.enqueued === 'number' ? scanResult.enqueued : 0;
+      const expiredCandidates =
+        scanResult && typeof scanResult.expiredCandidates === 'number'
+          ? scanResult.expiredCandidates
+          : 0;
+
+      return {
+        status: 'ok',
+        enqueued,
+        expired_candidates: expiredCandidates,
+        scanned_at: new Date().toISOString(),
+      };
+    }
+
+    if (job.job_type === 'kcie_evaluate') {
+      if (!config.kcieEnabled) {
+        return {
+          status: 'skipped_disabled',
+          checked_at: new Date().toISOString(),
+        };
+      }
+
+      const evaluationId = job.payload?.evaluation_id;
+      if (typeof evaluationId !== 'string' || !UUID_V4_LIKE_RE.test(evaluationId)) {
+        const error = new Error('invalid_kcie_job_payload');
+        error.code = 'invalid_kcie_job_payload';
+        throw error;
+      }
+
+      if (!config.appBaseUrl || !config.kcieWorkerSecret || !config.workerId) {
+        const error = new Error('missing_kcie_worker_configuration');
+        error.code = 'missing_kcie_worker_configuration';
+        throw error;
+      }
+
+      const response = await fetchImpl(
+        new URL('/api/internal/kcie/evaluate', config.appBaseUrl),
+        {
+          method: 'POST',
+          headers: {
+            authorization: `Bearer ${config.kcieWorkerSecret}`,
+            'content-type': 'application/json',
+          },
+          body: JSON.stringify({
+            evaluationId,
+            jobId: job.job_id,
+            workerId: config.workerId,
+          }),
+          signal: AbortSignal.timeout(KCIE_EVALUATE_TIMEOUT_MS),
+          redirect: 'error',
+          cache: 'no-store',
+        },
+      );
+
+      if (response.status === 429) {
+        const error = new Error('kcie_evaluate_rate_limited');
+        error.code = 'kcie_rate_limited';
+        throw error;
+      }
+
+      if (response.status >= 500) {
+        const error = new Error(`kcie_evaluate_http_${response.status}`);
+        error.code = `kcie_http_${response.status}`;
+        throw error;
+      }
+
+      if (!response.ok) {
+        const error = new Error(`kcie_evaluate_rejected_${response.status}`);
+        error.code = `kcie_rejected_${response.status}`;
+        throw error;
+      }
+
+      const body = await response.json();
+      const status =
+        body && typeof body.status === 'string' ? body.status : 'completed';
+
+      // Deleted messages, opted-out owners, disabled KCIE, and already-completed
+      // evaluations are treated as clean non-retryable completions.
+      return {
+        status,
+        evaluation_id: evaluationId,
+        verdict: typeof body?.verdict === 'string' ? body.verdict : null,
+        completed_at: new Date().toISOString(),
+      };
+    }
+
+    const error = new Error('unsupported_job_type');
+    error.code = 'unsupported_job_type';
+    throw error;
   };
 }
 
@@ -251,11 +420,12 @@ export async function runWorker(
   { fetchImpl = fetch, signal = new AbortController().signal } = {},
 ) {
   const callRpc = createRpcClient({ ...config, fetchImpl });
-  const handler = createJobHandler();
+  const handler = createJobHandler({ config, callRpc, fetchImpl });
 
   log('worker_started', {
     worker_id: config.workerId,
     poll_interval_ms: config.pollIntervalMs,
+    kcie_enabled: Boolean(config.kcieEnabled),
   });
 
   try {
@@ -268,6 +438,7 @@ export async function runWorker(
         const job = parseClaimResponse(jobs);
 
         if (job) {
+          // Concurrency 1: finish current job before polling again.
           await handleClaimedJob(job, config, callRpc, handler, signal);
         } else {
           await sleep(config.pollIntervalMs, signal);

@@ -96,9 +96,20 @@ export async function supabaseSelect<T>(table: string, query = ''): Promise<T[]>
 
 export type SupabaseRpcResult<T> = { ok: true; data: T } | { ok: false; error: Error };
 
+export type AllowlistedSupabaseRpc =
+  | 'kavora_replace_rag_documents'
+  | 'kavora_delete_rag_documents'
+  | 'kavora_delete_owner_data'
+  | 'kavora_kcie_get_preference'
+  | 'kavora_kcie_set_preference'
+  | 'kavora_kcie_enqueue_pending_evaluations'
+  | 'kavora_kcie_get_evaluation_input'
+  | 'kavora_kcie_save_evaluation_result'
+  | 'kavora_kcie_fail_evaluation';
+
 /** Call an allowlisted Postgres function without exposing backend details. */
 export async function supabaseRpc<T>(
-  fn: 'kavora_replace_rag_documents' | 'kavora_delete_rag_documents' | 'kavora_delete_owner_data',
+  fn: AllowlistedSupabaseRpc,
   args: Record<string, unknown>,
   options: { signal?: AbortSignal } = {},
 ): Promise<SupabaseRpcResult<T>> {
