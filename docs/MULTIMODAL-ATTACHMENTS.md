@@ -1,118 +1,179 @@
 # Multimodal attachments
 
-Kavora accepts up to **10 photos** and up to **12 files** in one message, and hands every supplied photo to the vision model in a *single* user turn. Photos no longer travel through a Next.js API route: the browser uploads them directly to a private Supabase Storage bucket with a short-lived signed URL, the server verifies the stored object, and the photo bytes are hydrated back on the server at chat time.
+Kavora accepts **30 MB per file** across six families — documents (PDF, DOCX,
+DOC, TXT, CSV, XLSX, PPTX), images (JPEG, PNG, WebP, GIF, HEIC, HEIF, AVIF),
+audio (MP3, WAV, M4A, AAC, OGG, FLAC, WebM), video (MP4, MOV, WebM, MKV),
+ZIP archives, and text/code files — and uploads every one of them **directly
+from the browser to a private Supabase Storage bucket**. Chat requests carry
+only compact opaque ids; the server hydrates the bytes, runs a bounded
+processing pass, and reports honestly when something could not be analyzed.
+Nothing is ever silently truncated, and no unsupported format is advertised as
+working.
 
 ## Limits
 
-| Limit | Value |
-| --- | --- |
-| Photos per message | 10 (`MAX_IMAGE_ATTACHMENTS`) |
-| Files per message (photos + documents) | 12 (`MAX_ATTACHMENTS`) |
-| Raw photo size | 10 MiB (`MAX_IMAGE_ATTACHMENT_BYTES`) |
-| Combined raw photo size | 50 MiB (`MAX_TOTAL_IMAGE_ATTACHMENT_BYTES`) |
-| Document size (unchanged) | 3 MB (`MAX_ATTACHMENT_BYTES`) |
-| Combined document size (unchanged) | 4 MiB (`MAX_TOTAL_ATTACHMENT_BYTES`) |
-| Document-bearing `/api/chat` JSON body | 4 MiB (`MAX_ATTACHMENT_REQUEST_BYTES`) |
-| Attachment lifetime | 24 h (`ATTACHMENT_EXPIRY_MS`) |
+| Limit | Value | Where enforced |
+| --- | --- | --- |
+| Per file | 30,000,000 bytes (30 MB) | client validation, sign route, complete route, bucket CHECK |
+| Combined per message | 90,000,000 bytes (90 MB) | client batch validation, hydration budget |
+| Files per message | 12 | client + sign + chat validation |
+| Photos per message | 10 | client + sign + chat validation |
+| Live upload quota per owner | 250 MB (default) | sign route via `kavora_owner_attachment_bytes` RPC |
+| Pending (uncompleted) uploads | 40 (default) | sign route |
+| Attachment expiry | 24 hours | row `expires_at` + nightly cleanup cron |
+| Signed upload URL TTL | 2 hours | `SIGNED_UPLOAD_TTL_SECONDS` |
 
-Limits are enforced on both sides: `validateAttachment` / `validateAttachmentBatch` / `imageAttachmentErrors` in `src/features/attachments/contracts.ts` are shared by the tray, the sign route and the server processor. A user may attach 10 photos plus 2 documents. The 11th photo is refused with an explicit message — never dropped silently.
+All byte values are decimal MB, matching the UI. The server clamps every
+`KAVORA_*` limit variable so an environment value can only **tighten** a cap,
+never raise it; the bucket's own 30 MB CHECK is the final backstop. The UI
+never claims "unlimited" anything.
 
-## Photo upload: browser → private Storage
+## Upload: browser → private Storage
 
-1. `POST /api/attachments/sign` (same-origin, rate limited, ≤ 64 KB body)
-   - resolves the owner through `getOwner()` and returns the existing owner cookie via `withOwnerCookie()`;
-   - validates names, sizes and the raster-MIME allowlist;
-   - generates a random path `owners/<ownerId>/<uuid>.<ext>` (never client-supplied);
-   - stores a `pending` row in `public.kavora_ephemeral_attachments` with a 24 h expiry;
-   - calls Supabase Storage `POST /storage/v1/object/upload/sign/{bucket}/{path}` and returns `{ id, objectPath, signedUrl, token, expiresAt }`.
-2. The browser performs exactly one `PUT` to the signed URL (`uploadToSignedUrl` contract: token in the query string, raw file as the body, `Content-Type` set) via XHR so real upload progress is available. Concurrency is capped at **3**.
-3. `POST /api/attachments/complete` verifies the upload server-side before the photo is "ready":
-   - the row belongs to this owner,
-   - it has not expired,
-   - `GET /storage/v1/object/info/...` reports the declared byte size,
-   - the stored bytes match that size and their magic bytes are an allowed image format.
-   A browser-reported success alone is never trusted.
+One bounded pipeline for every kind (`uploadAttachment` /
+`uploadAttachmentPool` in `src/features/attachments/client.ts`):
 
-Nothing about the photo is ever Base64-encoded in the browser, and no signed URL or token is persisted.
+1. **Sign** — `POST /api/attachments/sign` validates size, MIME (extension +
+   browser type), counts and quota, generates the server-owned object path
+   (`owners/<ownerId>/<uuid>.<ext>`), and returns short-lived signed URLs. An
+   optional client `uploadKey` makes signing **idempotent**: a retry re-uses
+   the same row and object path instead of registering a duplicate, and a
+   reused key with a stale object deletes the old bytes first.
+2. **PUT** — the browser uploads the raw `File` with `x-upsert: false` and
+   real `XMLHttpRequest` progress. No Base64 ever crosses the wire.
+3. **Complete** — `POST /api/attachments/complete` re-reads the record
+   (owner-scoped, unexpired), confirms the stored object exists with the
+   declared size, sniffs the first 64 KB of **actual bytes** to verify the
+   claimed type, then runs the bounded processing pass and caches the outcome
+   on the row.
+
+Uploads run through a pool capped at **2 concurrent items** with exponential
+backoff + jitter (3 attempts) for network/429/5xx failures; permanent
+rejections (unsupported type, quota, too large) surface immediately. Removing
+a chip aborts its in-flight request and fires a best-effort
+`DELETE /api/attachments/[id]` (owner-scoped; the Storage object is deleted
+before the row, and the nightly sweep owns anything the browser misses).
+
+### Tray states
+
+`validating → uploading → processing → ready | partial | error`
+
+- `ready` — verified and processed; sendable.
+- `partial` — verified, but only metadata could be read (see below); still
+  sendable, labelled honestly ("metadata only").
+- `error` — retryable via the chip's retry button; blocks sending until the
+  chip succeeds or is removed.
+
+## Processing: four specialized paths
+
+Processing runs **once** on the complete route (outside any chat request) and
+is cached on the owner-scoped row (`processing_status`, `processed_content`,
+`processed_meta`). Chat hydration reads the cache; on a cache miss it runs the
+same bounded pass inline. Failures are typed outcomes with fixed,
+credential-free messages — a failed row reports `processingStatus: "failed"`
+and can be retried; it never fails the chat request by itself.
+
+1. **Images** — verified by magic bytes at complete time; normalized
+   (resized/re-encoded) per provider only during chat hydration, so a 30 MB
+   photo never becomes a multi-megabyte provider payload.
+2. **Documents** — text extracted server-side (pdfjs / OOXML / plain text)
+   with a shared per-message character budget; native PDF bytes ≤ 10 MB also
+   ride along for Gemini (`pdfs` is serialized **only** for Gemini — OpenAI and
+   Anthropic wire formats ignore it).
+3. **Audio** — container metadata from 256 KB head/tail windows, plus a
+   server-produced transcript via the existing Groq Whisper helper when
+   `GROQ_API_KEY` is set and the file is ≤ 24 MB. Without a transcript the
+   attachment is marked `partial` and the model is told to say so.
+4. **Video** — metadata (dimensions, duration, container) from head/tail
+   windows only. There is **no FFmpeg on Vercel and no in-memory queue**:
+   video content is never watched or transcribed, and the prompt instructions
+   (`MEDIA_ATTACHMENT_INSTRUCTIONS`) require the model to say exactly that.
 
 ## Chat: compact references, server hydration
 
-`/api/chat` accepts `imageAttachmentIds: string[]` (≤ 10 unique UUIDs). The route resolves the owner, then `hydrateImageAttachments()` (`src/server/attachments/storage.ts`):
+The composer sends `attachmentIds: string[]` — opaque UUIDs only. Legacy
+payload attachments (Base64 previews / native PDFs) still ride the old
+`attachments` array for backward compatibility, and `imageAttachmentIds` is
+kept for older clients; the chat route unions and de-duplicates them. The
+chat body carries **no Base64 bytes and no Storage URLs**, and the id fields
+are stripped before the request reaches the model engine.
 
-- resolves all ids in one owner-scoped PostgREST query,
-- rejects unknown/cross-owner ids, expired rows, `pending` rows and oversized rows (all-or-nothing),
-- downloads each private object with the server-only service_role credential (bounded concurrency **2**),
-- verifies byte length and real image format from magic bytes,
-- normalises through the existing `normalizeImageForVision()` (1560/1568 px edge, JPEG),
-- returns `PreparedAttachment` objects in the user's original order with the original filenames.
+Hydration (`hydrateStorageAttachments`) is **all-or-nothing**: every id is
+re-read owner-scoped, size/MIME/type verified, and either all attachments
+reach the prompt or the turn fails with a clear, fixed error — a subset is
+never sent while the user believes all files were read. Per-message extracted
+text stays within a shared budget; nothing is silently dropped to fit.
 
-Photos are merged ahead of the validated documents and passed into the unchanged AI pipeline. Normalised images are never returned to the browser and never persisted.
+## Provider compatibility and honest reporting
 
-The existing 4 MiB document-bearing chat body limit is unchanged — photo bytes no longer depend on it.
-
-## Model handoff: all photos, or an honest error
-
-`attachAttachmentsToTurn()` in `src/lib/ai/engine.ts`:
-
-- **does not truncate.** The previous `images.slice(-maxImages)` behaviour is gone.
-- reserves `3400` tokens per supplied photo *before* conversation history is trimmed, so images can never be crowded out by history;
-- attaches every photo as a provider-native image part in attachment order;
-- prepends a compact manifest inside an untrusted boundary:
-
-```
-<untrusted-image-manifest>
-The user attached 4 photos to this message. They are supplied below in this exact order:
-Image 1: photo-a.jpg — 3024 × 4032
-Image 2: photo-b.jpg — 4032 × 3024
-…
-Every listed photo is included in this request. …
-</untrusted-image-manifest>
-```
-
-If the complete set genuinely cannot fit, `ImageCapacityError` ends the turn with a recoverable error instead of sending a subset. `VISUAL_ACCURACY_INSTRUCTIONS` requires inspecting every photo, keeping the order, referencing photos by number, comparing explicitly, separating evidence from inference and naming unreadable regions.
-
-## Provider compatibility
-
-| Provider | Verified image support | Notes |
-| --- | --- | --- |
-| OpenAI | `gpt-4.1-mini`, `gpt-4.1` | `image_url` content parts |
-| Anthropic | `claude-sonnet-4-6`, `claude-opus-4-6`, `claude-haiku-4-5` | base64 `image` blocks |
-| Gemini | `gemini-3.8-flash`, `gemini-3.8-flash-lite`, `gemini-3.5-flash-lite` | `inlineData` parts |
-| OpenRouter | `openai/gpt-4.1-mini`, `anthropic/claude-sonnet-4.6`, `google/gemini-3.5-flash-lite` | passthrough |
-| Groq | *none* | documented chat models are text-only; never receives pixels |
-| NVIDIA NIM | *none* | Kavora's catalogue entries are text-only |
-
-`supportsDocumentedVision(provider, model)` in `src/lib/ai/provider-client.ts` is the single matrix. `resolveProviderChain()` filters server-key lanes to verified vision models on photo turns, and a BYOK model that cannot be verified fails closed. `streamProvider()` throws `VisionUnsupportedError` if images ever reach a text-only pair. A photo turn never falls back to the local synthesizer, which cannot see images.
-
-## AttachmentTray UX
-
-The composer is unchanged visually. The tray now shows `N / 10 photos` and `N / 12 files`, per-item upload progress, ready/uploading/failed states, individual remove and retry, multi-select, drag & drop and clipboard paste. Preview thumbnails are local `URL.createObjectURL(file)` blobs, revoked on removal, reset and unmount. Sending is disabled while a required attachment is uploading or failed.
+- Vision-capable models get images; text-only models fail with an explicit
+  "model cannot read photos" error instead of a fake answer.
+- Gemini alone receives native PDF bytes; every provider receives extracted
+  text with untrusted-data labelling and provenance.
+- `partial`/`failed` states are surfaced to the user and to the model; the
+  model is instructed never to claim it heard, watched, or read something
+  that was not actually analyzed.
+- KIR/provider compatibility checks and the all-or-nothing attachment
+  reporting live in the chat route and engine prompt assembly.
 
 ## Persistence and retry
 
-`src/hooks/use-workspace.ts` sends `imageAttachmentIds` and persists display metadata only (`AttachmentMetadata` + `storageBacked`). Image bytes, Base64 strings, blob URLs and signed tokens never reach durable storage. Retry/edit reuses the in-memory ids inside the 24 h window; the server rejects an expired id with a recoverable 409/410 so the user is asked to attach the photo again. PDF retry behaviour is unchanged.
+Sent messages keep display metadata (name, kind, size) plus `storageBacked`;
+preview blobs are stripped from the persisted snapshot. Storage references
+are valid for 24 hours — a Retry older than the window re-sends without the
+reference instead of silently failing hydration. In-session retries re-use the
+same `uploadKey`, so a retry can never double-register an upload.
 
 ## Storage security and cleanup
 
-- Bucket `kavora-ephemeral-attachments`: private, 10 MiB object cap, raster MIME allowlist, **no** public read/write and no anonymous policies.
-- Table `public.kavora_ephemeral_attachments`: RLS enabled, `anon`/`authenticated` revoked, `service_role` only, indexes on `(owner_id, created_at)`, `expires_at` and `(owner_id, status)`.
-- `GET /api/attachments/cleanup` requires `Authorization: Bearer $CRON_SECRET` and deletes in bounded batches (100 rows, up to 5 batches per run): objects first, then metadata, so a Storage failure never orphans a file.
-- Expired rows are selected by the `kavora_expired_attachments(batch_size)` RPC (`security definer`, `service_role` only, `batch_size` 1–500), so the sweep is one bounded server-side round trip and cannot be paginated into a table scan by a caller.
-- `vercel.json` schedules the sweep **once a day** (`0 4 * * *`), because Vercel's Hobby plan rejects any cron that runs more than once per day and fails the whole deployment when one is declared. On a Pro plan, tighten it to hourly (`0 * * * *`) for faster reclamation — the route and its batching logic already support that.
-- The bucket is provisioned by the migration only where `storage.buckets` exists (a real Supabase database). Elsewhere the migration records that by creating `kavora_ephemeral_attachment_bucket_ready()`, and `/api/attachments/sign` answers `503 STORAGE_UNAVAILABLE` until that function reports `true`, so a missing bucket can never turn into a permissive one.
+- Private bucket `kavora-ephemeral-attachments`; object paths are
+  server-generated under `owners/<ownerId>/` and the browser never learns the
+  service-role key. Signed URLs are short-lived and path-scoped.
+- **No Storage RLS with `auth.uid()`** — Kavora uses a guest-owner identity
+  (`src/server/identity/owner.ts`), so ownership is enforced server-side in
+  every route (sign/complete/delete/hydration all scope by `owner_id`).
+- A per-owner live-bytes quota (RPC `kavora_owner_attachment_bytes`) and a
+  pending-upload cap stop runaway storage.
+- `GET /api/attachments/cleanup` (cron, `CRON_SECRET`) deletes expired
+  objects first, then their rows, oldest first, bounded per run.
+- Bucket width/migrations live in `supabase/migrations/`
+  (`20261214090000_ephemeral_image_attachments.sql`,
+  `20261214120000_multimodal_attachment_uploads.sql`): 30 MB CHECK, the full
+  MIME allow-list, `media_kind`, `processing_status/error`,
+  `processed_content/meta`, `client_key` with a partial unique index
+  `(owner_id, client_key)`, and the quota RPC.
 
 ## Required environment
 
-| Variable | Purpose |
-| --- | --- |
-| `NEXT_PUBLIC_SUPABASE_URL` (or `SUPABASE_URL`) | Storage + PostgREST base URL |
-| `SUPABASE_SERVICE_ROLE_KEY` | Server-only Storage/PostgREST credential |
-| `CRON_SECRET` | Bearer secret for `/api/attachments/cleanup` |
-
-`connect-src` in `src/proxy.ts` already allows `https://*.supabase.co`, so direct browser uploads need no CSP change. Apply `supabase/migrations/20261214090000_ephemeral_image_attachments.sql` before enabling the feature in an environment. The migration is safe on databases without Supabase Storage (it skips bucket provisioning and leaves the readiness check `false`), so CI's plain-Postgres migration replay covers it too.
+- `NEXT_PUBLIC_SUPABASE_URL` + `SUPABASE_SERVICE_ROLE_KEY` — Storage and
+  PostgREST (server-only; never exposed to the browser).
+- `CRON_SECRET` — attachment expiry sweep.
+- `GROQ_API_KEY` (optional) — audio transcription; without it audio uploads
+  still work and are honestly marked metadata-only.
+- Optional tighten-only limits: `KAVORA_MAX_UPLOAD_BYTES`,
+  `KAVORA_MAX_TOTAL_UPLOAD_BYTES`, `KAVORA_MAX_ATTACHMENTS`,
+  `KAVORA_MAX_IMAGE_ATTACHMENTS`, `KAVORA_OWNER_STORAGE_QUOTA_BYTES`,
+  `KAVORA_MAX_PENDING_UPLOADS` (documented in `.env.example`).
 
 ## Verification
 
-- `tests/multimodal-ten-photo-pipeline.test.ts` — limits, 10-photo hydration/order, manifest, no truncation, vision-model rejection, concurrency 3, cancellation/retry, text-chat and PDF regressions, metadata-only persistence.
-- `tests/attachment-direct-upload-routes.test.ts` — path-bound signed URLs, client-supplied paths ignored, 11th photo rejected, MIME rejection, cross-owner and expiry rejection, size/format verification, bucket-readiness fail-closed, cron-secret cleanup.
-- Existing suites: `multimodal-attachments`, `multimodal-extraction`, `attachment-size-limits`, `attachment-client-size-limits`, `chat-attachments-pipeline`, `pdf-gemini-routing`.
+```bash
+npm run typecheck   # tsc --noEmit
+npm run lint
+npx vitest run tests/multimodal-30mb-upload.test.ts \
+  tests/attachment-direct-upload-routes.test.ts \
+  tests/attachment-size-limits.test.ts \
+  tests/attachment-client-size-limits.test.ts \
+  tests/multimodal-attachments.test.ts \
+  tests/multimodal-extraction.test.ts \
+  tests/multimodal-ten-photo-pipeline.test.ts \
+  tests/chat-attachments-pipeline.test.tsx \
+  tests/attachment-upload-toast.test.tsx
+```
+
+The focused suite covers: the 30 MB/90 MB budgets for every kind, magic-byte
+content verification (including spoofed files), bounded Storage window reads
+(including Range-ignoring servers), sign/complete idempotency and
+owner-scoping, concurrency-2 uploads with progress/cancel/retry, all-or-nothing
+hydration, and the honest media prompt instructions. `npm run test:db` needs a
+disposable Postgres and is reported separately when unavailable.

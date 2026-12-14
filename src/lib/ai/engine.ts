@@ -42,6 +42,7 @@ import { estimateTokens } from '@/lib/token-estimator';
 import {
   ATTACHMENT_INSTRUCTIONS,
   attachmentContext,
+  MEDIA_ATTACHMENT_INSTRUCTIONS,
   VISUAL_ACCURACY_INSTRUCTIONS,
 } from '@/server/attachments/process';
 import { extractPdf } from '@/server/attachments/pdf';
@@ -643,6 +644,9 @@ export function systemPromptFor(
       ? VISUAL_ACCURACY_INSTRUCTIONS
       : '',
     request.attachments?.length ? ATTACHMENT_INSTRUCTIONS : '',
+    request.attachments?.some((item) => item.kind === 'audio' || item.kind === 'video')
+      ? MEDIA_ATTACHMENT_INSTRUCTIONS
+      : '',
     trustedObservations
       ? `Verified server-side tool observations (ground numerical, code-analysis, and factual statements in these verified results):\n${trustedObservations}`
       : '',

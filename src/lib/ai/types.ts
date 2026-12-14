@@ -27,6 +27,13 @@ export interface ChatRequest {
    * browser never sends photo bytes to this endpoint.
    */
   imageAttachmentIds?: string[];
+  /**
+   * Generalized Storage references for every directly uploaded attachment
+   * kind (documents, images, audio, video). Preferred over
+   * `imageAttachmentIds`, which older clients still send for photos; the
+   * route hydrates the union server-side.
+   */
+  attachmentIds?: string[];
 }
 
 export interface ModelProfile {

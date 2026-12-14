@@ -5,9 +5,11 @@ import {
   CheckCircle2,
   File,
   FileArchive,
+  FileAudio,
   FileImage,
   FileSpreadsheet,
   FileText,
+  FileVideo,
   Loader2,
   Presentation,
   RotateCcw,
@@ -16,10 +18,10 @@ import {
 import { toast } from 'sonner';
 import {
   attachmentInputAccept,
+  deleteUploadedAttachment,
   revokeAttachmentPreviews,
-  uploadAttachments,
-  uploadPhotos,
-  type SignedUploadResult,
+  uploadAttachmentPool,
+  type AttachmentUploadResult,
 } from '@/features/attachments/client';
 import {
   MAX_ATTACHMENTS,
@@ -33,7 +35,13 @@ import {
   type ProcessedAttachment,
 } from '@/features/attachments/contracts';
 
-type TrayStatus = 'uploading' | 'processing' | 'ready' | 'error';
+/**
+ * Per-chip lifecycle. The happy path is
+ * `validating → uploading → processing → ready`; `partial` means the server
+ * could only read metadata (honest, still sendable), `error` is retryable and
+ * blocks sending until it is resolved or the chip is removed.
+ */
+type TrayStatus = 'validating' | 'uploading' | 'processing' | 'ready' | 'partial' | 'error';
 
 type TrayItem = {
   id: string;
@@ -45,9 +53,14 @@ type TrayItem = {
   progress: number;
   /** Local `URL.createObjectURL(file)` preview. Never persisted, always revoked. */
   previewUrl?: string;
-  processed?: ProcessedAttachment;
-  /** Directly uploaded photo: the opaque, owner-scoped Storage reference. */
+  /** Server-issued opaque Storage reference once the upload verified. */
   uploadId?: string;
+  /** Server-read media facts (duration, dimensions …) for the status line. */
+  mediaMeta?: Record<string, unknown>;
+  /** Whether the server produced a full transcript for audio. */
+  transcribed?: boolean;
+  /** The committed Storage reference handed to the composer. */
+  processed?: ProcessedAttachment;
   error?: string;
 };
 
@@ -70,6 +83,17 @@ function formatBytes(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(bytes < 10 * 1024 * 1024 ? 1 : 0)} MB`;
 }
 
+function formatDuration(seconds: unknown): string {
+  if (typeof seconds !== 'number' || !Number.isFinite(seconds) || seconds <= 0) return '';
+  const total = Math.round(seconds);
+  const hours = Math.floor(total / 3600);
+  const minutes = Math.floor((total % 3600) / 60);
+  const secs = total % 60;
+  return hours > 0
+    ? `${hours}:${String(minutes).padStart(2, '0')}:${String(secs).padStart(2, '0')}`
+    : `${minutes}:${String(secs).padStart(2, '0')}`;
+}
+
 function FileKindIcon({ kind }: { kind: AttachmentKind }) {
   const className = 'h-4 w-4';
   if (kind === 'image') return <FileImage className={className} aria-hidden="true" />;
@@ -77,47 +101,67 @@ function FileKindIcon({ kind }: { kind: AttachmentKind }) {
   if (kind === 'spreadsheet') return <FileSpreadsheet className={className} aria-hidden="true" />;
   if (kind === 'presentation') return <Presentation className={className} aria-hidden="true" />;
   if (kind === 'text') return <FileText className={className} aria-hidden="true" />;
+  if (kind === 'audio') return <FileAudio className={className} aria-hidden="true" />;
+  if (kind === 'video') return <FileVideo className={className} aria-hidden="true" />;
   return <File className={className} aria-hidden="true" />;
 }
 
 function statusLabel(item: TrayItem): string {
   if (item.status === 'error') return item.error ?? 'Upload failed.';
+  if (item.status === 'validating') return 'Checking file…';
+  if (item.status === 'uploading') return `Uploading ${Math.round(item.progress)}%`;
+  if (item.status === 'processing') {
+    return item.kind === 'image' ? 'Preparing image…' : 'Extracting text and reading metadata…';
+  }
+  const media = item.mediaMeta;
+  const duration = formatDuration(media?.durationSeconds);
+  const mediaLabel = [
+    duration,
+    typeof media?.width === 'number' && typeof media?.height === 'number'
+      ? `${media.width}×${media.height}`
+      : '',
+  ]
+    .filter(Boolean)
+    .join(' · ');
+  if (item.status === 'partial') {
+    // The server could only read metadata (no transcript, video not analyzed).
+    return [formatBytes(item.size), mediaLabel, 'metadata only'].filter(Boolean).join(' · ');
+  }
   if (item.status === 'ready') {
     if (item.kind === 'image') return `${formatBytes(item.size)} · ready`;
-    const processed = item.processed;
+    if (item.kind === 'audio' && item.transcribed) {
+      return [formatBytes(item.size), mediaLabel, 'transcribed'].filter(Boolean).join(' · ');
+    }
     const details = [
       formatBytes(item.size),
-      processed?.pageCount
-        ? `${processed.pageCount} page${processed.pageCount === 1 ? '' : 's'}`
-        : '',
-      processed?.slideCount
-        ? `${processed.slideCount} slide${processed.slideCount === 1 ? '' : 's'}`
-        : '',
-      processed?.sheetNames?.length
-        ? `${processed.sheetNames.length} sheet${processed.sheetNames.length === 1 ? '' : 's'}`
-        : '',
-      processed?.entryCount !== undefined ? `${processed.entryCount} entries` : '',
+      mediaLabel,
+      item.kind === 'video' ? 'metadata read' : '',
     ].filter(Boolean);
     return details.join(' · ');
   }
-  if (item.status === 'uploading') return `Uploading ${Math.round(item.progress)}%`;
-  return 'Extracting text and preparing images…';
+  return 'Preparing…';
 }
 
 /**
- * Photo attachments are uploaded directly to private Storage. The tray keeps a
- * compact reference (`uploadId`) for the chat request and a local blob preview
- * for the thumbnail; neither the bytes nor the signed URL are ever persisted.
+ * Every accepted file is a direct-to-Storage reference: the tray keeps only
+ * the opaque id for the chat request and a local blob preview for the
+ * thumbnail; neither the bytes nor the signed URL are ever persisted.
  */
-function photoAttachment(item: TrayItem, upload: SignedUploadResult): ProcessedAttachment {
+function storageAttachment(item: TrayItem, upload: AttachmentUploadResult): ProcessedAttachment {
   return {
     id: upload.id,
     name: upload.name || item.name,
     mimeType: upload.mimeType,
     size: upload.size,
-    kind: 'image',
+    kind: upload.kind || item.kind,
     sha256: '',
-    provenance: [{ label: `${upload.name || item.name} · uploaded photo`, kind: 'image' }],
+    storageBacked: true,
+    provenance: [
+      {
+        label: `${upload.name || item.name} · uploaded ${upload.kind || item.kind}`,
+        kind: upload.kind || item.kind,
+      },
+    ],
   };
 }
 
@@ -135,7 +179,7 @@ export function AttachmentTray({
   onBusyChange?: (busy: boolean) => void;
   /**
    * True when a required attachment failed or is incomplete. The composer uses
-   * this to keep sending disabled rather than silently dropping a photo.
+   * this to keep sending disabled rather than silently dropping a file.
    */
   onBlockedChange?: (blocked: boolean) => void;
   /** Increment to clear every chip after a successful send. */
@@ -151,7 +195,7 @@ export function AttachmentTray({
   const itemsRef = useRef<TrayItem[]>([]);
   const attachmentsRef = useRef(attachments);
   const onChangeRef = useRef(onChange);
-  /** One abort controller per in-flight photo, so a retry can replace it. */
+  /** One abort controller per in-flight upload, so a remove cancels only it. */
   const inflight = useRef(new Map<string, AbortController>());
 
   useEffect(() => {
@@ -168,12 +212,16 @@ export function AttachmentTray({
     input.current?.click();
   }, [openSignal, disabled]);
 
-  /** Ready items are committed in tray order, so image order is stable. */
+  /** Sendable items are committed in tray order, so attachment order is stable. */
   const commit = useCallback((next: TrayItem[]) => {
     itemsRef.current = next;
     setItems(next);
     onChangeRef.current(
-      next.flatMap((item) => (item.status === 'ready' && item.processed ? [item.processed] : [])),
+      next.flatMap((item) =>
+        (item.status === 'ready' || item.status === 'partial') && item.processed
+          ? [item.processed]
+          : [],
+      ),
     );
   }, []);
 
@@ -197,78 +245,64 @@ export function AttachmentTray({
     [commit],
   );
 
-  const uploadPhotoItem = useCallback(
-    (item: TrayItem) => {
-      const controller = new AbortController();
-      inflight.current.get(item.id)?.abort();
-      inflight.current.set(item.id, controller);
-      updateItem(item.id, { status: 'uploading', progress: 0, error: undefined });
-      void uploadPhotos(
-        [{ key: item.id, file: item.file }],
-        {
-          onState: (key, state) => {
-            if (!itemsRef.current.some((candidate) => candidate.id === key)) return;
-            if (state === 'signing' || state === 'uploading') {
-              updateItem(key, { status: 'uploading' });
-            } else if (state === 'verifying') {
-              updateItem(key, { status: 'processing' });
-            }
-          },
-          onProgress: (key, progress) => {
-            if (!itemsRef.current.some((candidate) => candidate.id === key)) return;
-            updateItem(key, {
-              status: 'uploading',
-              progress: progress.total ? (progress.loaded / progress.total) * 100 : 0,
-            });
-          },
-          onReady: (key, result) => {
-            inflight.current.delete(key);
-            if (!itemsRef.current.some((candidate) => candidate.id === key)) return;
-            const current = itemsRef.current.find((candidate) => candidate.id === key);
-            if (!current) return;
-            updateItem(key, {
-              status: 'ready',
-              progress: 100,
-              processed: photoAttachment(current, result),
-              uploadId: result.id,
-              error: undefined,
-            });
-          },
-          onError: (key, message) => {
-            inflight.current.delete(key);
-            if (!itemsRef.current.some((candidate) => candidate.id === key)) return;
-            updateItem(key, { status: 'error', error: message });
-          },
-        },
-        { concurrency: 1, signal: controller.signal },
-      );
-    },
-    [updateItem],
-  );
-
-  const uploadDocumentItem = useCallback(
-    async (item: TrayItem) => {
-      try {
-        const [processed] = await uploadAttachments([item.file], {
-          onProgress: ({ loaded, total }) => {
-            updateItem(item.id, {
-              status: 'uploading',
-              progress: total ? (loaded / total) * 100 : 0,
-            });
-          },
-        });
-        if (!processed) throw new Error('The server returned no attachment data.');
-        if (!itemsRef.current.some((candidate) => candidate.id === item.id)) return;
-        updateItem(item.id, { status: 'ready', progress: 100, processed, error: undefined });
-      } catch (error) {
-        if (error instanceof DOMException && error.name === 'AbortError') return;
-        if (!itemsRef.current.some((candidate) => candidate.id === item.id)) return;
-        updateItem(item.id, {
-          status: 'error',
-          error: error instanceof Error ? error.message : 'The file could not be processed.',
-        });
+  /** Shared handlers for the bounded (concurrency 2) upload pool. */
+  const poolHandlers = {
+    onState: (key: string, state: 'signing' | 'uploading' | 'verifying' | 'ready' | 'error') => {
+      if (!itemsRef.current.some((candidate) => candidate.id === key)) return;
+      if (state === 'signing' || state === 'uploading') {
+        updateItem(key, { status: 'uploading' });
+      } else if (state === 'verifying') {
+        updateItem(key, { status: 'processing' });
       }
     },
+    onProgress: (key: string, progress: { loaded: number; total: number }) => {
+      if (!itemsRef.current.some((candidate) => candidate.id === key)) return;
+      updateItem(key, {
+        status: 'uploading',
+        progress: progress.total ? (progress.loaded / progress.total) * 100 : 0,
+      });
+    },
+    onReady: (key: string, result: AttachmentUploadResult) => {
+      inflight.current.delete(key);
+      const current = itemsRef.current.find((candidate) => candidate.id === key);
+      if (!current) return;
+      const media = result.meta?.media as Record<string, unknown> | undefined;
+      const partial = result.processingStatus === 'partial';
+      updateItem(key, {
+        status: partial ? 'partial' : 'ready',
+        progress: 100,
+        processed: storageAttachment(current, result),
+        uploadId: result.id,
+        ...(media ? { mediaMeta: media } : {}),
+        ...(media && media.transcript === true ? { transcribed: true } : {}),
+        error: undefined,
+      });
+    },
+    onError: (key: string, message: string) => {
+      inflight.current.delete(key);
+      if (!itemsRef.current.some((candidate) => candidate.id === key)) return;
+      updateItem(key, { status: 'error', error: message });
+    },
+  };
+
+  /**
+   * Start (or retry) one item through the unified pipeline. The tray item id
+   * doubles as the idempotency key, so a retry re-uses the same server record
+   * and object path instead of registering a duplicate upload.
+   */
+  const uploadItem = useCallback(
+    (item: TrayItem) => {
+      inflight.current.get(item.id)?.abort();
+      const controller = new AbortController();
+      inflight.current.set(item.id, controller);
+      updateItem(item.id, { status: 'validating', progress: 0, error: undefined });
+      void uploadAttachmentPool(
+        [{ key: item.id, file: item.file, uploadKey: item.id, signal: controller.signal }],
+        poolHandlers,
+        { concurrency: 1 },
+      );
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
     [updateItem],
   );
 
@@ -309,7 +343,7 @@ export function AttachmentTray({
           name: sanitizeAttachmentName(file.name),
           kind: validation.kind,
           size: file.size,
-          status: validation.kind === 'image' ? 'uploading' : 'processing',
+          status: 'validating',
           progress: 0,
           ...(validation.kind === 'image' && PREVIEWABLE_IMAGE_TYPES.has(file.type)
             ? { previewUrl: URL.createObjectURL(file) }
@@ -342,55 +376,32 @@ export function AttachmentTray({
       if (accepted.length === 0) return;
       commit([...existing, ...accepted]);
 
-      // Photos first (bounded concurrency 3), then document extraction.
-      const photos = accepted.filter((item) => item.kind === 'image');
-      if (photos.length) {
-        void uploadPhotos(
-          photos.map((item) => ({ key: item.id, file: item.file })),
-          {
-            onState: (key, state) => {
-              if (!itemsRef.current.some((candidate) => candidate.id === key)) return;
-              if (state === 'signing' || state === 'uploading') {
-                updateItem(key, { status: 'uploading' });
-              } else if (state === 'verifying') {
-                updateItem(key, { status: 'processing' });
-              }
-            },
-            onProgress: (key, progress) => {
-              if (!itemsRef.current.some((candidate) => candidate.id === key)) return;
-              updateItem(key, {
-                status: 'uploading',
-                progress: progress.total ? (progress.loaded / progress.total) * 100 : 0,
-              });
-            },
-            onReady: (key, result) => {
-              const current = itemsRef.current.find((candidate) => candidate.id === key);
-              if (!current) return;
-              updateItem(key, {
-                status: 'ready',
-                progress: 100,
-                processed: photoAttachment(current, result),
-                uploadId: result.id,
-                error: undefined,
-              });
-            },
-            onError: (key, message) => {
-              if (!itemsRef.current.some((candidate) => candidate.id === key)) return;
-              updateItem(key, { status: 'error', error: message });
-            },
-          },
-          { concurrency: 3 },
-        );
-      }
-      for (const item of accepted.filter((candidate) => candidate.kind !== 'image')) {
-        await uploadDocumentItem(item);
-      }
+      // One bounded pool (concurrency 2) for every kind; each item reports and
+      // fails independently, so one bad file never blocks the others.
+      void uploadAttachmentPool(
+        accepted.map((item) => {
+          const controller = new AbortController();
+          inflight.current.set(item.id, controller);
+          return {
+            key: item.id,
+            file: item.file,
+            uploadKey: item.id,
+            signal: controller.signal,
+          };
+        }),
+        poolHandlers,
+        { concurrency: 2 },
+      );
     },
-    [commit, uploadDocumentItem, updateItem],
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [commit, updateItem],
   );
 
   const blocked = items.some((item) => item.status === 'error');
-  const busy = items.some((item) => item.status === 'uploading' || item.status === 'processing');
+  const busy = items.some(
+    (item) =>
+      item.status === 'validating' || item.status === 'uploading' || item.status === 'processing',
+  );
 
   useEffect(() => {
     onBusyChange?.(busy);
@@ -410,7 +421,7 @@ export function AttachmentTray({
           mimeType: item.file.type,
           size: item.size,
           kind: item.kind,
-          status: 'ready',
+          status: 'ready' as const,
           previewUrl: item.previewUrl,
         })),
       );
@@ -464,22 +475,20 @@ export function AttachmentTray({
   }, [add, disabled]);
 
   function remove(id: string) {
+    // Cancel an in-flight upload (the abort races the request) and ask the
+    // server to drop the row/object when one was already registered.
     inflight.current.get(id)?.abort();
     inflight.current.delete(id);
     const item = itemsRef.current.find((candidate) => candidate.id === id);
     if (item?.previewUrl) URL.revokeObjectURL(item.previewUrl);
+    if (item?.uploadId) void deleteUploadedAttachment(item.uploadId);
     commit(itemsRef.current.filter((candidate) => candidate.id !== id));
   }
 
   function retry(id: string) {
     const item = itemsRef.current.find((candidate) => candidate.id === id);
     if (!item) return;
-    if (item.kind === 'image') {
-      uploadPhotoItem(item);
-      return;
-    }
-    updateItem(item.id, { status: 'processing', progress: 0, error: undefined });
-    void uploadDocumentItem(item);
+    uploadItem(item);
   }
 
   const photoCount = items.filter((item) => item.kind === 'image').length;
@@ -560,13 +569,12 @@ export function AttachmentTray({
                     </span>
                   )}
                 </span>
-                {item.status === 'uploading' && (
+                {(item.status === 'uploading' ||
+                  item.status === 'processing' ||
+                  item.status === 'validating') && (
                   <Loader2 className="h-4 w-4 shrink-0 animate-spin" aria-hidden="true" />
                 )}
-                {item.status === 'processing' && (
-                  <Loader2 className="h-4 w-4 shrink-0 animate-spin" aria-hidden="true" />
-                )}
-                {item.status === 'ready' && (
+                {(item.status === 'ready' || item.status === 'partial') && (
                   <CheckCircle2
                     className="h-4 w-4 shrink-0 text-[var(--success)]"
                     aria-hidden="true"
@@ -601,7 +609,7 @@ export function AttachmentTray({
             : 'pointer-events-none fixed inset-0'
         }
       >
-        {dragging ? 'Drop photos, documents, and archives here' : null}
+        {dragging ? 'Drop photos, documents, audio, and video here' : null}
       </div>
     </div>
   );

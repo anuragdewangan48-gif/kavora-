@@ -4,11 +4,11 @@ import {
   ACCEPTED_ATTACHMENT_EXTENSIONS,
   IMAGE_UPLOAD_CONCURRENCY,
   MAX_ATTACHMENTS,
-  MAX_ATTACHMENT_BYTES,
-  isAllowedStorageImageMime,
+  isAllowedStorageUploadMime,
   sanitizeAttachmentName,
   validateAttachment,
   validateAttachmentBatch,
+  type AttachmentKind,
   type AttachmentMetadata,
   type AttachmentPayload,
   type ProcessedAttachment,
@@ -16,15 +16,25 @@ import {
 } from './contracts';
 
 /**
- * Per-request raw-byte budget for *documents*. Photos no longer use this path:
- * they are uploaded directly to private Supabase Storage with a short-lived
- * signed URL, so a 10 MiB photo never becomes Base64 in browser memory and the
- * 4 MiB JSON cap only ever governs documents.
+ * Per-request raw-byte budget for the *legacy Base64* document route. That
+ * route's JSON body is capped at `MAX_ATTACHMENT_REQUEST_BYTES` (4 MiB), so a
+ * batch of raw bytes above ~3 MB can never survive Base64 expansion. Files
+ * larger than this no longer use Base64 at all: they go direct to Storage.
  */
-export const MAX_UPLOAD_BATCH_BYTES = MAX_ATTACHMENT_BYTES;
+export const MAX_UPLOAD_BATCH_BYTES = 3_000_000;
 
-/** Where a directly uploaded photo currently is. */
+/** Where a directly uploaded attachment currently is. */
 export type ImageUploadState = 'signing' | 'uploading' | 'verifying' | 'ready' | 'error';
+
+/** Full lifecycle reported by the unified uploader. */
+export type AttachmentUploadState =
+  | 'validating'
+  | 'signing'
+  | 'uploading'
+  | 'verifying'
+  | 'processing'
+  | 'ready'
+  | 'partial';
 
 export type SignedUploadResult = {
   id: string;
@@ -33,14 +43,76 @@ export type SignedUploadResult = {
   size: number;
 };
 
+export type AttachmentUploadResult = SignedUploadResult & {
+  kind: AttachmentKind;
+  /** Server outcome of the bounded processing pass. */
+  processingStatus: 'ready' | 'partial' | 'pending' | 'failed';
+  /** Fixed, credential-free reason when processing failed or was limited. */
+  processingError?: string;
+  /** Cached processing result: provenance, counts, and media facts. */
+  meta?: Record<string, unknown>;
+};
+
 export type UploadProgress = { loaded: number; total: number };
 
-function jsonError(payload: unknown, fallback: string): Error {
-  const message =
+/** Attempts per attachment (sign → PUT → verify), including the first try. */
+const DEFAULT_MAX_ATTEMPTS = 3;
+/** Bounded exponential backoff with jitter: 1–8 s plus up to 300 ms of noise. */
+const BACKOFF_BASE_MS = 1_000;
+const BACKOFF_MAX_MS = 8_000;
+const BACKOFF_JITTER_MS = 300;
+
+export function uploadBackoffDelayMs(attempt: number): number {
+  const exponential = Math.min(BACKOFF_BASE_MS * 2 ** Math.max(0, attempt), BACKOFF_MAX_MS);
+  return exponential + Math.floor(Math.random() * BACKOFF_JITTER_MS);
+}
+
+function delay(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(new DOMException('Aborted', 'AbortError'));
+      return;
+    }
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(new DOMException('Aborted', 'AbortError'));
+    };
+    signal?.addEventListener('abort', onAbort, { once: true });
+  });
+}
+
+/** HTTP statuses worth retrying with backoff (transient, not the client's fault). */
+function isRetryableStatus(status: number): boolean {
+  return status === 408 || status === 429 || status >= 500;
+}
+
+class UploadHttpError extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+    readonly code?: string,
+  ) {
+    super(message);
+    this.name = 'UploadHttpError';
+  }
+}
+
+function jsonError(payload: unknown, fallback: string, status: number): UploadHttpError {
+  const error =
     payload && typeof payload === 'object' && 'error' in payload
-      ? (payload as { error?: { message?: unknown } }).error?.message
+      ? (payload as { error?: { message?: unknown; code?: unknown } }).error
       : undefined;
-  return new Error(typeof message === 'string' && message ? message : fallback);
+  const message =
+    typeof error?.message === 'string' && error.message ? error.message : fallback;
+  return new UploadHttpError(
+    message,
+    status,
+    typeof error?.code === 'string' ? error.code : undefined,
+  );
 }
 
 async function postJson(url: string, body: unknown, signal?: AbortSignal): Promise<unknown> {
@@ -57,17 +129,17 @@ async function postJson(url: string, body: unknown, signal?: AbortSignal): Promi
     payload = null;
   }
   if (!response.ok) {
-    throw jsonError(payload, `Kavora could not complete that request (HTTP ${response.status}).`);
+    throw jsonError(payload, `Kavora could not complete that request (HTTP ${response.status}).`, response.status);
   }
   return payload;
 }
 
 // ---------------------------------------------------------------------------
-// Photos: direct browser -> private Storage upload
+// Direct browser -> private Storage upload (all attachment kinds)
 // ---------------------------------------------------------------------------
 
 /**
- * Upload one photo straight to Supabase Storage through the short-lived signed
+ * Upload one file straight to Supabase Storage through the short-lived signed
  * URL the server issued. XHR is used (not fetch) because only XHR exposes
  * upload progress, which the tray renders per item.
  */
@@ -96,11 +168,11 @@ function putSignedUpload(
     };
     xhr.onerror = () => {
       finish();
-      reject(new Error('The photo upload was interrupted. Check your network and retry.'));
+      reject(new UploadHttpError('The upload was interrupted. Check your network and retry.', 0));
     };
     xhr.ontimeout = () => {
       finish();
-      reject(new Error('The photo upload timed out. Retry the upload.'));
+      reject(new UploadHttpError('The upload timed out. Retry the upload.', 0));
     };
     xhr.onabort = () => {
       finish();
@@ -114,10 +186,11 @@ function putSignedUpload(
       }
       // A 400/403 here normally means the signed URL expired mid-upload.
       reject(
-        new Error(
+        new UploadHttpError(
           xhr.status === 403 || xhr.status === 400
-            ? 'The upload link expired. Retry the photo to get a fresh link.'
-            : `The photo upload failed (HTTP ${xhr.status}). Retry the upload.`,
+            ? 'The upload link expired. Retry to get a fresh link.'
+            : `The upload failed (HTTP ${xhr.status}). Retry the upload.`,
+          xhr.status,
         ),
       );
     };
@@ -125,70 +198,209 @@ function putSignedUpload(
   });
 }
 
-export type UploadPhotoOptions = {
+export type UploadAttachmentOptions = {
   signal?: AbortSignal;
+  /**
+   * Client-generated idempotency key. Retrying with the same key re-uses the
+   * same server record and object path, so a retry can never register (or
+   * pay for) a duplicate upload.
+   */
+  uploadKey?: string;
+  /** Called once per state transition, for the tray's per-item status line. */
+  onState?: (state: AttachmentUploadState) => void;
   /** Called once the server issued the signed URL (before bytes start moving). */
   onSigned?: (upload: SignedImageUpload) => void;
   onProgress?: (progress: UploadProgress) => void;
+  /** Total attempts including the first; transient failures back off and retry. */
+  maxAttempts?: number;
 };
 
 /**
- * Upload one photo: ask the server for a path-bound signed URL, PUT the bytes
- * directly to Storage, then let the server verify the stored object. The photo
- * is not "ready" until `/api/attachments/complete` confirms the real bytes.
+ * Upload one attachment: validate locally, ask the server for a path-bound
+ * signed URL (idempotent on `uploadKey`), PUT the bytes directly to Storage,
+ * then let the server verify the real bytes and run its bounded processing
+ * pass. The attachment is not usable until `/api/attachments/complete`
+ * confirms it. Transient failures (network drops, 429, 5xx, an expired link)
+ * are retried with exponential backoff and jitter; permanent rejections
+ * (unsupported type, quota, too large) surface immediately.
  */
-export async function uploadPhoto(
+export async function uploadAttachment(
   file: File,
-  options: UploadPhotoOptions = {},
-): Promise<SignedUploadResult> {
+  options: UploadAttachmentOptions = {},
+): Promise<AttachmentUploadResult> {
+  const maxAttempts = Math.max(1, Math.min(options.maxAttempts ?? DEFAULT_MAX_ATTEMPTS, 5));
+  options.onState?.('validating');
   const validation = validateAttachment(file);
   if (!validation.ok) throw new Error(validation.message);
-  if (validation.kind !== 'image') throw new Error(`${validation.name} is not a photo.`);
   const mimeType = file.type || 'application/octet-stream';
-  if (!isAllowedStorageImageMime(mimeType)) {
+  if (!isAllowedStorageUploadMime(validation.mimeType)) {
     throw new Error(
-      `${validation.name} has an unsupported image format. Convert it to JPEG, PNG, WebP, HEIC, AVIF, GIF, BMP or TIFF.`,
+      `${validation.name} has an unsupported format (${mimeType}). Convert it to a supported format and try again.`,
     );
   }
-  const signed = (await postJson(
-    '/api/attachments/sign',
-    { files: [{ name: sanitizeAttachmentName(file.name), size: file.size, type: mimeType }] },
-    options.signal,
-  )) as { uploads?: SignedImageUpload[] };
-  const upload = signed.uploads?.[0];
-  if (!upload?.signedUrl) throw new Error('Kavora could not prepare that photo upload. Please retry.');
-  options.onSigned?.(upload);
-  await putSignedUpload(upload, file, options);
-  const completed = (await postJson('/api/attachments/complete', { id: upload.id }, options.signal)) as {
-    attachments?: SignedUploadResult[];
-  };
-  const verified = completed.attachments?.[0];
-  if (!verified) throw new Error('That photo could not be verified after upload. Retry the upload.');
-  return verified;
+  const uploadKey = options.uploadKey ?? crypto.randomUUID();
+  let lastError: Error = new Error('The upload could not be prepared. Retry it.');
+
+  for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+    if (options.signal?.aborted) throw new DOMException('Aborted', 'AbortError');
+    if (attempt > 0) {
+      await delay(uploadBackoffDelayMs(attempt - 1), options.signal);
+      if (options.signal?.aborted) throw new DOMException('Aborted', 'AbortError');
+    }
+    let upload: SignedImageUpload | undefined;
+    try {
+      options.onState?.('signing');
+      const signed = (await postJson(
+        '/api/attachments/sign',
+        {
+          files: [
+            {
+              name: sanitizeAttachmentName(file.name),
+              size: file.size,
+              type: mimeType,
+              uploadKey,
+            },
+          ],
+        },
+        options.signal,
+      )) as { uploads?: SignedImageUpload[] };
+      upload = signed.uploads?.[0];
+      if (!upload?.signedUrl) throw new UploadHttpError('Kavora could not prepare that upload. Please retry.', 503);
+      options.onSigned?.(upload);
+    } catch (error) {
+      if (error instanceof DOMException && error.name === 'AbortError') throw error;
+      lastError = error instanceof Error ? error : new Error('The upload could not be prepared. Retry it.');
+      // 4xx sign failures are permanent (quota, unsupported type, limits).
+      if (error instanceof UploadHttpError && error.status > 0 && !isRetryableStatus(error.status)) {
+        throw lastError;
+      }
+      continue;
+    }
+
+    try {
+      options.onState?.('uploading');
+      await putSignedUpload(upload, file, {
+        ...(options.onProgress ? { onProgress: options.onProgress } : {}),
+        ...(options.signal ? { signal: options.signal } : {}),
+      });
+    } catch (error) {
+      if (error instanceof DOMException && error.name === 'AbortError') throw error;
+      lastError = error instanceof Error ? error : new Error('The upload was interrupted. Retry it.');
+      // An expired or rejected link is fixed by re-signing on the next attempt;
+      // every other PUT failure is retried the same way. The idempotency key
+      // guarantees the retry lands on the same object path.
+      continue;
+    }
+
+    try {
+      options.onState?.('verifying');
+      const completed = (await postJson(
+        '/api/attachments/complete',
+        { id: upload.id },
+        options.signal,
+      )) as { attachments?: AttachmentUploadResult[] };
+      const verified = completed.attachments?.[0];
+      if (!verified) throw new UploadHttpError('That upload could not be verified after upload. Retry it.', 502);
+      if (verified.processingStatus === 'failed') {
+        // The bytes verified but the bounded processing pass failed: surface
+        // the fixed server reason and stop. A manual retry re-runs processing.
+        throw new UploadHttpError(
+          verified.processingError ?? 'The file could not be processed. Retry it.',
+          422,
+        );
+      }
+      options.onState?.(verified.processingStatus === 'partial' ? 'partial' : 'ready');
+      return verified;
+    } catch (error) {
+      if (error instanceof DOMException && error.name === 'AbortError') throw error;
+      lastError = error instanceof Error ? error : new Error('The upload could not be verified. Retry it.');
+      // 409 = the object was not visible yet; 4xx below that (unknown/expired
+      // id, invalid content) will not change on a retry.
+      if (
+        error instanceof UploadHttpError &&
+        error.status > 0 &&
+        !isRetryableStatus(error.status) &&
+        error.status !== 409
+      ) {
+        throw lastError;
+      }
+      continue;
+    }
+  }
+  throw lastError;
 }
 
 export type PhotoUploadTask = {
   /** Stable client-side key; the tray owns ordering and previews. */
   key: string;
   file: File;
+  /** Idempotency key so retries never register a duplicate server-side. */
+  uploadKey?: string;
+  /** Per-task cancellation, so removing one chip never cancels the others. */
+  signal?: AbortSignal;
 };
 
 export type PhotoUploadHandlers = {
   onState?: (key: string, state: ImageUploadState) => void;
   onProgress?: (key: string, progress: UploadProgress) => void;
-  onReady?: (key: string, result: SignedUploadResult) => void;
+  onReady?: (key: string, result: AttachmentUploadResult) => void;
   onError?: (key: string, message: string) => void;
 };
 
 /**
- * Upload photos with a maximum concurrency of 3 (never sequentially, never ten
+ * Run one uploader task with the shared state/progress/error reporting. Used
+ * by both the photo wrapper and the unified pool below.
+ */
+async function runUploadTask(
+  task: PhotoUploadTask,
+  handlers: PhotoUploadHandlers,
+  options: { signal?: AbortSignal; maxAttempts?: number } = {},
+): Promise<void> {
+  const signal = task.signal ?? options.signal;
+  try {
+    const result = await uploadAttachment(task.file, {
+      ...(signal ? { signal } : {}),
+      ...(options.maxAttempts !== undefined ? { maxAttempts: options.maxAttempts } : {}),
+      ...(task.uploadKey ? { uploadKey: task.uploadKey } : {}),
+      onState: (state) => {
+        if (state === 'validating' || state === 'signing') handlers.onState?.(task.key, 'signing');
+        else if (state === 'uploading') handlers.onState?.(task.key, 'uploading');
+        else if (state === 'verifying' || state === 'processing') {
+          handlers.onState?.(task.key, 'verifying');
+        }
+      },
+      onSigned: () => handlers.onState?.(task.key, 'uploading'),
+      onProgress: (progress) => handlers.onProgress?.(task.key, progress),
+    });
+    handlers.onState?.(task.key, 'ready');
+    handlers.onReady?.(task.key, result);
+  } catch (error) {
+    if (error instanceof DOMException && error.name === 'AbortError') return;
+    handlers.onState?.(task.key, 'error');
+    handlers.onError?.(
+      task.key,
+      error instanceof Error ? error.message : 'The file could not be uploaded. Retry it.',
+    );
+  }
+}
+
+/** Upload one file with the unified pipeline (alias kept for readability). */
+export async function uploadPhoto(
+  file: File,
+  options: UploadAttachmentOptions = {},
+): Promise<SignedUploadResult> {
+  return uploadAttachment(file, options);
+}
+
+/**
+ * Upload files with a maximum concurrency of 2 (never sequentially, never ten
  * at once) and report each item independently so a single failure is retryable
  * without re-uploading the successful ones.
  */
-export async function uploadPhotos(
+export async function uploadAttachmentPool(
   tasks: PhotoUploadTask[],
   handlers: PhotoUploadHandlers = {},
-  options: { signal?: AbortSignal; concurrency?: number } = {},
+  options: { signal?: AbortSignal; concurrency?: number; maxAttempts?: number } = {},
 ): Promise<void> {
   const limit = Math.max(1, Math.min(options.concurrency ?? IMAGE_UPLOAD_CONCURRENCY, tasks.length || 1));
   let cursor = 0;
@@ -200,29 +412,30 @@ export async function uploadPhotos(
       if (!task) return;
       if (options.signal?.aborted) return;
       handlers.onState?.(task.key, 'signing');
-      try {
-        const result = await uploadPhoto(task.file, {
-          ...(options.signal ? { signal: options.signal } : {}),
-          onSigned: () => handlers.onState?.(task.key, 'uploading'),
-          onProgress: (progress) => handlers.onProgress?.(task.key, progress),
-        });
-        handlers.onState?.(task.key, 'verifying');
-        handlers.onState?.(task.key, 'ready');
-        handlers.onReady?.(task.key, result);
-      } catch (error) {
-        if (error instanceof DOMException && error.name === 'AbortError') {
-          handlers.onState?.(task.key, 'error');
-          return;
-        }
-        handlers.onState?.(task.key, 'error');
-        handlers.onError?.(
-          task.key,
-          error instanceof Error ? error.message : 'The photo could not be uploaded. Retry it.',
-        );
-      }
+      await runUploadTask(task, handlers, options);
     }
   };
   await Promise.all(Array.from({ length: limit }, run));
+}
+
+/** Backward-compatible name for the unified bounded upload pool. */
+export const uploadPhotos = uploadAttachmentPool;
+
+/**
+ * Best-effort server-side cancellation of one uploaded (or half-uploaded)
+ * attachment when the user removes it from the tray. The expiry sweep owns
+ * any row this misses, so a failed DELETE is never surfaced as an error.
+ */
+export async function deleteUploadedAttachment(id: string, signal?: AbortSignal): Promise<void> {
+  try {
+    await fetch(`/api/attachments/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+      headers: { Accept: 'application/json' },
+      ...(signal ? { signal } : {}),
+    });
+  } catch {
+    /* best effort: abandoned rows are reclaimed by the cleanup cron */
+  }
 }
 
 // ---------------------------------------------------------------------------

@@ -14,11 +14,10 @@ afterEach(() => {
 });
 
 describe('oversized attachment feedback', () => {
-  it('shows the exact 3 MB limit toast for a file one byte over the per-file limit', async () => {
+  it('shows the exact 30 MB limit toast for a file one byte over the per-file limit', async () => {
     render(<AttachmentTray attachments={[]} onChange={vi.fn()} />);
-    const file = new File([new Uint8Array(3_000_001)], 'large.txt', {
-      type: 'text/plain',
-    });
+    const file = new File([new Uint8Array(1)], 'large.txt', { type: 'text/plain' });
+    Object.defineProperty(file, 'size', { value: 30_000_001 });
 
     fireEvent.change(screen.getByLabelText('Choose photos and files'), {
       target: { files: [file] },
@@ -26,7 +25,7 @@ describe('oversized attachment feedback', () => {
 
     await waitFor(() =>
       expect(toastError).toHaveBeenCalledWith(
-        'File too large. Kavora currently supports files up to 3MB.',
+        'File too large. Kavora supports files up to 30 MB each.',
       ),
     );
     expect(screen.queryByText('large.txt')).not.toBeInTheDocument();

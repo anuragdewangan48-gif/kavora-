@@ -24,8 +24,10 @@ export const EPHEMERAL_ATTACHMENTS_BUCKET = 'kavora-ephemeral-attachments';
 type StorageConfig = { url: string; key: string };
 
 const UPSTREAM_TIMEOUT_MS = 20_000;
-/** A 10 MiB photo must never be buffered in full if Storage misanswers. */
-const MAX_DOWNLOAD_BYTES = 12 * 1024 * 1024;
+/** A 30 MB upload must never be buffered in full if Storage misanswers. */
+const MAX_DOWNLOAD_BYTES = 32 * 1024 * 1024;
+/** Bounded head/tail window used for media metadata and content sniffing. */
+const MAX_WINDOW_BYTES = 256 * 1024;
 
 function config(): StorageConfig | null {
   const url = resolveSecureSupabaseUrl(process.env);
@@ -181,6 +183,94 @@ export async function downloadObject(
     const bytes = Buffer.from(await response.arrayBuffer());
     if (bytes.length === 0 || bytes.length > maxBytes) return null;
     return bytes;
+  } catch {
+    return null;
+  }
+}
+
+async function readCapped(response: Response, maxBytes: number): Promise<Buffer | null> {
+  if (!response.body) return null;
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    while (total < maxBytes) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!value) continue;
+      const remaining = maxBytes - total;
+      if (value.byteLength > remaining) {
+        chunks.push(value.subarray(0, remaining));
+        total += remaining;
+        break;
+      }
+      chunks.push(value);
+      total += value.byteLength;
+    }
+  } finally {
+    await reader.cancel().catch(() => undefined);
+  }
+  if (total === 0) return null;
+  return Buffer.concat(chunks.map((chunk) => Buffer.from(chunk)), total);
+}
+
+/** Keep only the last `maxBytes` of a fully-read stream (tail windows). */
+async function readTailCapped(response: Response, maxBytes: number): Promise<Buffer | null> {
+  if (!response.body) return null;
+  const reader = response.body.getReader();
+  let kept: Buffer = Buffer.alloc(0);
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!value) continue;
+      kept = Buffer.concat([kept, Buffer.from(value)]);
+      if (kept.byteLength > maxBytes) kept = kept.subarray(kept.byteLength - maxBytes);
+    }
+  } finally {
+    await reader.cancel().catch(() => undefined);
+  }
+  return kept.byteLength ? kept : null;
+}
+
+/**
+ * Read a bounded byte window of a private object with a `Range` request —
+ * `bytes=0..(maxBytes-1)` for the head, `bytes=-maxBytes` for the tail. This
+ * is how a 30 MB video's metadata is read without ever transferring30 MB:
+ * a server that ignores the Range header still only yields a capped window.
+ */
+export async function downloadObjectWindow(
+  path: string,
+  options: {
+    fetchImpl?: typeof fetch;
+    signal?: AbortSignal;
+    maxBytes?: number;
+    tail?: boolean;
+  } = {},
+): Promise<Buffer | null> {
+  const settings = config();
+  if (!settings || !isSafeObjectPath(path)) return null;
+  const fetchImpl = options.fetchImpl ?? globalThis.fetch;
+  const maxBytes = Math.max(1024, Math.min(options.maxBytes ?? MAX_WINDOW_BYTES, MAX_WINDOW_BYTES));
+  const range = options.tail ? `bytes=-${maxBytes}` : `bytes=0-${maxBytes - 1}`;
+  try {
+    const response = await fetchImpl(objectUrl(settings.url, path, 'object/authenticated'), {
+      method: 'GET',
+      headers: { ...authHeaders(settings.key), Range: range },
+      cache: 'no-store',
+      redirect: 'error',
+      signal: signal(options.signal),
+    });
+    if (!response.ok) {
+      await response.body?.cancel().catch(() => undefined);
+      return null;
+    }
+    if (response.status === 206) {
+      const buffer = Buffer.from(await response.arrayBuffer());
+      return buffer.length ? buffer : null;
+    }
+    // The server ignored the Range header and sent the whole object: cap it.
+    return options.tail ? await readTailCapped(response, maxBytes) : await readCapped(response, maxBytes);
   } catch {
     return null;
   }

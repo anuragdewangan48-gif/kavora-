@@ -5,10 +5,33 @@
  */
 export const ATTACHMENT_BODY_HEADER = 'x-kavora-attachments';
 
-/** A single raw *document* file is capped at 3,000,000 bytes before Base64 conversion. */
-export const MAX_ATTACHMENT_BYTES = 3_000_000;
-/** Global per-message file cap, photos included. */
+/**
+ * Per-file application limit for every supported kind (documents, images,
+ * audio, video): 30 MB of raw bytes. Enforced on the client, at signed-upload
+ * creation, at upload verification, and again during hydration.
+ */
+export const MAX_ATTACHMENT_BYTES = 30_000_000;
+/** Global per-message file cap, photos included. Server-clamped, see limits.ts. */
 export const MAX_ATTACHMENTS = 12;
+/** Combined raw bytes one message may carry across every attachment kind. */
+export const MAX_TOTAL_ATTACHMENT_BYTES = 90_000_000;
+/**
+ * Per-owner Storage quota for not-yet-expired uploads. Kept well below the
+ * free Supabase storage tier so one guest cannot exhaust the project.
+ */
+export const DEFAULT_OWNER_STORAGE_QUOTA_BYTES = 250_000_000;
+/** Maximum `pending` (signed but unfinished) uploads one owner may hold. */
+export const DEFAULT_MAX_PENDING_UPLOADS = 40;
+/** Largest PDF sent to a provider as native document bytes instead of text. */
+export const MAX_NATIVE_PDF_BYTES = 10_000_000;
+/**
+ * Groq Whisper rejects files above 25 MB; stay under that with margin so a
+ * 30 MB audio file fails over to the honest "not transcribed" path instead of
+ * burning a doomed upstream request.
+ */
+export const MAX_TRANSCRIPTION_BYTES = 24_000_000;
+/** Bounded head/tail window read for audio/video metadata parsing. */
+export const MEDIA_METADATA_WINDOW_BYTES = 256 * 1024;
 
 // ---------------------------------------------------------------------------
 // Photos vs documents
@@ -22,9 +45,9 @@ export const MAX_ATTACHMENTS = 12;
 /** Maximum photos a single message may carry. 10 selected must mean 10 analyzed. */
 export const MAX_IMAGE_ATTACHMENTS = 10;
 /** Maximum raw bytes for one photo, before any server-side normalization. */
-export const MAX_IMAGE_ATTACHMENT_BYTES = 10 * 1024 * 1024;
+export const MAX_IMAGE_ATTACHMENT_BYTES = MAX_ATTACHMENT_BYTES;
 /** Maximum combined raw bytes across every photo in one message. */
-export const MAX_TOTAL_IMAGE_ATTACHMENT_BYTES = 50 * 1024 * 1024;
+export const MAX_TOTAL_IMAGE_ATTACHMENT_BYTES = MAX_TOTAL_ATTACHMENT_BYTES;
 /** Maximum photos hydrated into one provider request (mirrors the per-message cap). */
 export const MAX_VISION_IMAGES = MAX_IMAGE_ATTACHMENTS;
 /**
@@ -43,16 +66,74 @@ export const STORAGE_IMAGE_MIME_TYPES = [
   'image/tiff',
 ] as const;
 export type StorageImageMimeType = (typeof STORAGE_IMAGE_MIME_TYPES)[number];
+/**
+ * Complete MIME allowlist for the private Storage bucket: documents, images,
+ * audio and video. A signed upload URL is only ever issued for one of these,
+ * and the bucket itself enforces the same list server-side.
+ */
+export const STORAGE_UPLOAD_MIME_TYPES = [
+  // Images
+  'image/jpeg',
+  'image/png',
+  'image/webp',
+  'image/gif',
+  'image/heic',
+  'image/heif',
+  'image/avif',
+  'image/bmp',
+  'image/tiff',
+  // Documents
+  'application/pdf',
+  'application/msword',
+  'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  'application/rtf',
+  'application/vnd.oasis.opendocument.text',
+  'application/vnd.oasis.opendocument.spreadsheet',
+  'application/vnd.oasis.opendocument.presentation',
+  'application/vnd.ms-powerpoint',
+  'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+  'application/vnd.ms-excel',
+  'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  'text/csv',
+  'text/tab-separated-values',
+  'application/epub+zip',
+  'application/zip',
+  'text/plain',
+  'text/markdown',
+  'application/json',
+  'application/x-ndjson',
+  'application/xml',
+  'text/html',
+  // Audio
+  'audio/mpeg',
+  'audio/mp3',
+  'audio/wav',
+  'audio/x-wav',
+  'audio/mp4',
+  'audio/x-m4a',
+  'audio/aac',
+  'audio/ogg',
+  'audio/opus',
+  'audio/flac',
+  'audio/webm',
+  'audio/x-flac',
+  // Video
+  'video/mp4',
+  'video/quicktime',
+  'video/webm',
+  'video/x-matroska',
+] as const;
+export type StorageUploadMimeType = (typeof STORAGE_UPLOAD_MIME_TYPES)[number];
 /** How long an uploaded photo may be re-used by a chat turn or a supported retry. */
 export const ATTACHMENT_EXPIRY_MS = 24 * 60 * 60 * 1000;
 /** Signed Supabase upload authorizations are deliberately much shorter lived. */
 export const SIGNED_UPLOAD_TTL_SECONDS = 2 * 60 * 60;
 /** Bounded server-side photo download/normalization concurrency. */
 export const IMAGE_HYDRATION_CONCURRENCY = 2;
-/** Bounded browser-side photo upload concurrency. */
-export const IMAGE_UPLOAD_CONCURRENCY = 3;
-/** Combined raw bytes of *documents*; photos are governed by the limits above. */
-export const MAX_TOTAL_ATTACHMENT_BYTES = 4 * 1024 * 1024;
+/** Bounded browser-side upload concurrency for every attachment kind. */
+export const IMAGE_UPLOAD_CONCURRENCY = 2;
+/** Alias of the single bounded upload concurrency (2), used by the unified uploader. */
+export const UPLOAD_CONCURRENCY = IMAGE_UPLOAD_CONCURRENCY;
 /** Hard cap for JSON request bodies carrying Base64 attachment data. */
 export const MAX_ATTACHMENT_REQUEST_BYTES = 4 * 1024 * 1024;
 
@@ -83,10 +164,16 @@ export const ACCEPTED_ATTACHMENT_EXTENSIONS = [
   '.txt', '.md', '.markdown', '.json', '.jsonl', '.ndjson', '.xml', '.yaml', '.yml', '.html', '.htm',
   '.css', '.js', '.jsx', '.mjs', '.cjs', '.ts', '.tsx', '.py', '.java', '.go', '.rs', '.rb', '.php',
   '.sql', '.sh', '.bash', '.zsh', '.toml', '.ini', '.cfg', '.conf', '.log', '.env.example', '.tex',
+  // Audio
+  '.mp3', '.wav', '.m4a', '.aac', '.ogg', '.oga', '.opus', '.flac', '.weba',
+  // Video
+  '.mp4', '.mov', '.webm', '.mkv',
 ] as const;
 
 const EXTENSIONS = new Set<string>(ACCEPTED_ATTACHMENT_EXTENSIONS);
 export const IMAGE_EXTENSIONS = new Set(['.jpg', '.jpeg', '.png', '.webp', '.gif', '.heic', '.heif', '.avif', '.bmp', '.tif', '.tiff', '.svg']);
+const AUDIO_EXTENSIONS = new Set(['.mp3', '.wav', '.m4a', '.aac', '.ogg', '.oga', '.opus', '.flac', '.weba']);
+const VIDEO_EXTENSIONS = new Set(['.mp4', '.mov', '.webm', '.mkv']);
 const TEXT_EXTENSIONS = new Set([
   '.txt', '.md', '.markdown', '.json', '.jsonl', '.ndjson', '.xml', '.yaml', '.yml', '.html', '.htm',
   '.css', '.js', '.jsx', '.mjs', '.cjs', '.ts', '.tsx', '.py', '.java', '.go', '.rs', '.rb', '.php',
@@ -124,10 +211,41 @@ export const ATTACHMENT_MIME_BY_EXTENSION: Record<string, string> = {
   '.sql': 'application/sql', '.sh': 'text/x-shellscript', '.bash': 'text/x-shellscript',
   '.zsh': 'text/x-shellscript', '.toml': 'application/toml', '.ini': 'text/plain', '.cfg': 'text/plain',
   '.conf': 'text/plain', '.log': 'text/plain', '.tex': 'text/x-tex',
+  '.mp3': 'audio/mpeg', '.wav': 'audio/wav', '.m4a': 'audio/mp4', '.aac': 'audio/aac',
+  '.ogg': 'audio/ogg', '.oga': 'audio/ogg', '.opus': 'audio/ogg', '.flac': 'audio/flac',
+  '.weba': 'audio/webm',
+  '.mp4': 'video/mp4', '.mov': 'video/quicktime', '.webm': 'video/webm', '.mkv': 'video/x-matroska',
 };
 
-export type AttachmentKind = 'image' | 'pdf' | 'document' | 'spreadsheet' | 'presentation' | 'archive' | 'text';
-export type AttachmentStatus = 'queued' | 'reading' | 'ready' | 'uploading' | 'processing' | 'error';
+export type AttachmentKind =
+  | 'image'
+  | 'pdf'
+  | 'document'
+  | 'spreadsheet'
+  | 'presentation'
+  | 'archive'
+  | 'text'
+  | 'audio'
+  | 'video';
+/**
+ * Lifecycle of one attachment in the composer. `selected → validating →
+ * uploading → uploaded → processing → ready` is the happy path; `failed`,
+ * `cancelled`, `expired` and `partially_ready` are the honest alternatives.
+ */
+export type AttachmentStatus =
+  | 'selected'
+  | 'validating'
+  | 'queued'
+  | 'reading'
+  | 'ready'
+  | 'partially_ready'
+  | 'uploading'
+  | 'uploaded'
+  | 'processing'
+  | 'failed'
+  | 'cancelled'
+  | 'expired'
+  | 'error';
 
 export type AttachmentMetadata = {
   id: string;
@@ -171,7 +289,26 @@ export type ProcessedAttachment = {
   entryCount?: number;
   truncated?: boolean;
   provenance: AttachmentProvenance[];
+  /**
+   * True when the bytes live in private Storage and only this reference id
+   * travels with the chat request. Storage-backed attachments carry no
+   * `content`, `imageDataUrl` or `pdfBase64` payload in the browser.
+   */
+  storageBacked?: boolean;
 };
+
+/** True when an attachment is a Storage reference rather than an in-memory payload. */
+export function isStorageBackedAttachment(attachment: {
+  storageBacked?: boolean;
+  content?: string;
+  imageDataUrl?: string;
+  pdfBase64?: string;
+}): boolean {
+  // Bytes in the browser always win: a payload is never a Storage reference,
+  // even if a stale flag claims otherwise. With no payload the attachment can
+  // only be a reference — the tray always sets `storageBacked` explicitly.
+  return !attachment.content && !attachment.imageDataUrl && !attachment.pdfBase64;
+}
 
 /** The compact shape a chat turn sends after processing. */
 export type PreparedAttachment = Omit<ProcessedAttachment, 'sha256'> & { sha256?: string };
@@ -207,6 +344,17 @@ export function attachmentKind(name: string, mimeType = ''): AttachmentKind | nu
     if (isGenericMime(mimeType) || mime.startsWith('image/')) return 'image';
     return null;
   }
+  if (AUDIO_EXTENSIONS.has(extension)) {
+    // `.webm` is both an audio and a video container; the MIME decides.
+    if (mime.startsWith('audio/')) return 'audio';
+    if (extension === '.weba') return isGenericMime(mimeType) ? 'audio' : null;
+    return null;
+  }
+  if (VIDEO_EXTENSIONS.has(extension)) {
+    if (mime.startsWith('video/')) return 'video';
+    if (extension === '.webm' && mime.startsWith('audio/')) return 'audio';
+    return null;
+  }
   if (extension === '.pdf') return mime === 'application/pdf' || isGenericMime(mimeType) ? 'pdf' : null;
   if (extension === '.zip' || extension === '.epub') {
     return ['application/zip', 'application/epub+zip', 'application/octet-stream'].includes(mime) || isGenericMime(mimeType) ? 'archive' : null;
@@ -220,30 +368,31 @@ export function attachmentKind(name: string, mimeType = ''): AttachmentKind | nu
 
 /** Human-readable byte limit, used in validation messages. */
 function megabytes(bytes: number): string {
-  const mib = bytes / (1024 * 1024);
-  return Number.isInteger(mib) ? `${mib} MiB` : `${mib.toFixed(1)} MiB`;
+  const mb = bytes / 1_000_000;
+  return Number.isInteger(mb) ? `${mb} MB` : `${mb.toFixed(1)} MB`;
 }
 
-export function attachmentSizeLimit(kind: AttachmentKind): number {
-  return kind === 'image' ? MAX_IMAGE_ATTACHMENT_BYTES : MAX_ATTACHMENT_BYTES;
+/** Every kind shares the single 30 MB per-file application limit. */
+export function attachmentSizeLimit(): number {
+  return MAX_ATTACHMENT_BYTES;
 }
 
-/** Server-normalized image payloads keep the existing 3 MB single-image cap. */
-export function attachmentLimitMessage(kind: AttachmentKind): string {
-  return kind === 'image'
-    ? `Photo too large. Kavora supports photos up to ${megabytes(MAX_IMAGE_ATTACHMENT_BYTES)} each.`
-    : 'File too large. Kavora currently supports files up to 3MB.';
+export function attachmentLimitMessage(): string {
+  return `File too large. Kavora supports files up to ${megabytes(MAX_ATTACHMENT_BYTES)} each.`;
 }
 
 export function validateAttachment(input: { name: string; size: number; type?: string }): { ok: true; kind: AttachmentKind; name: string; mimeType: string } | { ok: false; message: string } {
   const name = sanitizeAttachmentName(input.name);
   if (!Number.isSafeInteger(input.size) || input.size < 1) return { ok: false, message: 'The file is empty or its size is invalid.' };
   const kind = attachmentKind(name, input.type ?? '');
-  if (!kind) return { ok: false, message: `${name} is not a supported image, PDF, Office document, presentation, spreadsheet, ZIP archive, ebook, text, or code file.` };
-  // Photos and documents have separate caps; a photo never fails the 3 MB
-  // document rule and a document never fails the 10 MiB photo rule.
-  if (input.size > attachmentSizeLimit(kind)) {
-    return { ok: false, message: attachmentLimitMessage(kind) };
+  if (!kind) {
+    return {
+      ok: false,
+      message: `${name} is not a supported file. Kavora accepts PDF, Office documents, presentations, spreadsheets, images, audio, video, ZIP archives, ebooks, text, and code files.`,
+    };
+  }
+  if (input.size > attachmentSizeLimit()) {
+    return { ok: false, message: attachmentLimitMessage() };
   }
   return { ok: true, kind, name, mimeType: normalizedMimeType(name, input.type ?? '') };
 }
@@ -273,9 +422,10 @@ export function imageAttachmentErrors(files: Array<{ name: string; size: number;
 /**
  * Validate one message's complete selection.
  *
- * - The global 12-file cap applies to photos and documents together.
- * - Photos are limited to 10 files / 50 MiB.
- * - Documents keep the 3 MB per-file and 4 MiB combined rules.
+ * - The global 12-file cap applies to every kind together.
+ * - Photos are additionally limited to 10 files.
+ * - Every file must fit the 30 MB per-file limit and the combined message
+ *   budget (90 MB by default).
  */
 export function validateAttachmentBatch(files: Array<{ name: string; size: number; type?: string }>): string[] {
   const errors: string[] = [];
@@ -285,13 +435,14 @@ export function validateAttachmentBatch(files: Array<{ name: string; size: numbe
     if (!result.ok) errors.push(result.message);
   }
   errors.push(...imageAttachmentErrors(files));
-  const documentBytes = files
-    .filter((file) => {
-      const kind = attachmentKind(sanitizeAttachmentName(file.name), file.type ?? '');
-      return kind !== null && kind !== 'image';
-    })
-    .reduce((sum, file) => sum + Math.max(0, file.size), 0);
-  if (documentBytes > MAX_TOTAL_ATTACHMENT_BYTES) errors.push('The combined attachment size must be 4 MiB or less.');
+  const totalBytes = files.reduce((sum, file) => sum + Math.max(0, file.size), 0);
+  if (totalBytes > MAX_TOTAL_ATTACHMENT_BYTES) {
+    errors.push(
+      `Attachments must total ${megabytes(MAX_TOTAL_ATTACHMENT_BYTES)} or less. This selection is ${megabytes(
+        totalBytes,
+      )}.`,
+    );
+  }
   return errors;
 }
 
@@ -356,7 +507,7 @@ export function validatePreparedAttachment(value: unknown):
   if (input.size > MAX_ATTACHMENT_BYTES) {
     return {
       ok: false,
-      message: 'File too large. Kavora currently supports files up to 3MB.',
+      message: attachmentLimitMessage(),
       code: 'PAYLOAD_TOO_LARGE',
     };
   }
@@ -380,13 +531,13 @@ export function validatePreparedAttachment(value: unknown):
     if (kind !== 'pdf' || typeof pdfBase64 !== 'string') {
       return { ok: false, message: `${name} has invalid PDF data.` };
     }
-    if (pdfBase64.length > Math.ceil(MAX_ATTACHMENT_BYTES / 3) * 4) {
+    if (pdfBase64.length > Math.ceil(MAX_NATIVE_PDF_BYTES / 3) * 4) {
       return { ok: false, message: `${name} PDF data is too large.`, code: 'PAYLOAD_TOO_LARGE' };
     }
     const pdfBytes = base64ByteLength(pdfBase64);
     if (
       pdfBytes !== input.size ||
-      pdfBytes > MAX_ATTACHMENT_BYTES ||
+      pdfBytes > MAX_NATIVE_PDF_BYTES ||
       !hasPdfBase64Signature(pdfBase64)
     ) {
       return { ok: false, message: `${name} PDF data is invalid.` };
@@ -444,7 +595,7 @@ export function validatePreparedAttachments(values: unknown):
     if (attachmentTotal > MAX_TOTAL_ATTACHMENT_BYTES) {
       return {
         ok: false,
-        message: 'The combined attachment size must be 4 MiB or less.',
+        message: `Attachments must total ${megabytes(MAX_TOTAL_ATTACHMENT_BYTES)} or less.`,
         code: 'PAYLOAD_TOO_LARGE',
       };
     }
@@ -505,26 +656,50 @@ export function isAllowedStorageImageMime(mimeType: string | undefined): mimeTyp
   return (STORAGE_IMAGE_MIME_TYPES as readonly string[]).includes(value);
 }
 
+/** True when a MIME type may be stored in the private uploads bucket. */
+export function isAllowedStorageUploadMime(mimeType: string | undefined): mimeType is StorageUploadMimeType {
+  const value = (mimeType ?? '').trim().toLowerCase();
+  return (STORAGE_UPLOAD_MIME_TYPES as readonly string[]).includes(value);
+}
+
+/**
+ * Validate a chat request's Storage reference field: at most `max` ids, each a
+ * UUID, no duplicates. Returns the ids in the order the user attached them,
+ * because attachment order is part of the answer contract.
+ */
+export function validateStorageAttachmentIds(
+  value: unknown,
+  max = MAX_ATTACHMENTS,
+  label = 'Attachment',
+): { ok: true; ids: string[] } | { ok: false; message: string } {
+  if (value === undefined) return { ok: true, ids: [] };
+  if (!Array.isArray(value)) return { ok: false, message: `${label} references must be an array.` };
+  if (value.length > max) {
+    return { ok: false, message: `Attach up to ${max} files per message.` };
+  }
+  const ids: string[] = [];
+  const seen = new Set<string>();
+  for (const entry of value) {
+    if (!isAttachmentUuid(entry)) return { ok: false, message: `A ${label.toLowerCase()} reference is invalid.` };
+    if (seen.has(entry)) return { ok: false, message: `The same ${label.toLowerCase()} was referenced twice.` };
+    seen.add(entry);
+    ids.push(entry);
+  }
+  return { ok: true, ids };
+}
+
 /**
  * Validate the `imageAttachmentIds` field of a chat request: at most 10 ids,
- * each a UUID, no duplicates. Returns the ids in the order the user attached
- * them, because attachment order is part of the answer contract.
+ * each a UUID, no duplicates. Kept for older clients; new clients send the
+ * general `attachmentIds` field validated by `validateStorageAttachmentIds`.
  */
 export function validateImageAttachmentIds(
   value: unknown,
 ): { ok: true; ids: string[] } | { ok: false; message: string } {
   if (value === undefined) return { ok: true, ids: [] };
-  if (!Array.isArray(value)) return { ok: false, message: 'Photo references must be an array.' };
-  if (value.length > MAX_IMAGE_ATTACHMENTS) {
+  const result = validateStorageAttachmentIds(value, MAX_IMAGE_ATTACHMENTS, 'Photo');
+  if (!result.ok && result.message.startsWith('Attach up to')) {
     return { ok: false, message: `Attach up to ${MAX_IMAGE_ATTACHMENTS} photos per message.` };
   }
-  const ids: string[] = [];
-  const seen = new Set<string>();
-  for (const entry of value) {
-    if (!isAttachmentUuid(entry)) return { ok: false, message: 'A photo reference is invalid.' };
-    if (seen.has(entry)) return { ok: false, message: 'The same photo was referenced twice.' };
-    seen.add(entry);
-    ids.push(entry);
-  }
-  return { ok: true, ids };
+  return result;
 }

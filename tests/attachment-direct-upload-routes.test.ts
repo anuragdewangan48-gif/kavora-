@@ -1,14 +1,16 @@
 // @vitest-environment node
 /**
- * Direct photo upload API spec: signed URL issuance, upload verification, and
- * the protected expiry sweep. Supabase Storage/PostgREST are mocked; no real
- * object is written and no provider is called.
+ * Direct upload API spec: signed URL issuance for every accepted kind, upload
+ * verification (bytes + bounded processing), and the protected expiry sweep.
+ * Supabase Storage/PostgREST are mocked; no real object is written and no
+ * provider is called.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import sharp from 'sharp';
 import { POST as signUpload } from '@/app/api/attachments/sign/route';
 import { POST as completeUpload } from '@/app/api/attachments/complete/route';
 import { GET as runCleanup } from '@/app/api/attachments/cleanup/route';
+import { DELETE as deleteUpload } from '@/app/api/attachments/[id]/route';
 import { resetRateLimitStore } from '@/lib/ai/rate-limit';
 
 const SUPABASE_URL = 'https://storage.test.supabase.co';
@@ -235,23 +237,26 @@ describe('POST /api/attachments/sign', () => {
     expect(supabase.rows).toHaveLength(0);
   });
 
-  it('rejects non-image and disallowed MIME types', async () => {
+  it('signs documents but still rejects disallowed MIME types', async () => {
     const supabase = mockSupabase();
     vi.stubGlobal('fetch', supabase.fetchMock);
+    // PDFs are first-class multimodal attachments now.
     const pdf = await signUpload(
       request('/api/attachments/sign', {
         files: [{ name: 'doc.pdf', size: 1024, type: 'application/pdf' }],
       }),
     );
-    expect(pdf.status).toBe(400);
+    expect(pdf.status).toBe(200);
 
+    // SVG (and other actively dangerous types) remain refused everywhere.
     const svg = await signUpload(
       request('/api/attachments/sign', {
         files: [{ name: 'vector.svg', size: 1024, type: 'image/svg+xml' }],
       }),
     );
     expect(svg.status).toBe(400);
-    expect(supabase.rows).toHaveLength(0);
+    expect(supabase.rows).toHaveLength(1);
+    expect(supabase.rows[0]).toMatchObject({ original_name: 'doc.pdf', mime_type: 'application/pdf' });
   });
 
   it('rejects a cross-origin request before touching Storage', async () => {
@@ -320,11 +325,29 @@ describe('POST /api/attachments/complete', () => {
     const response = await completeUpload(request('/api/attachments/complete', { id: row.id }));
     expect(response.status).toBe(200);
     const payload = (await response.json()) as {
-      attachments: Array<{ id: string; name: string; mimeType: string; size: number }>;
+      attachments: Array<{
+        id: string;
+        name: string;
+        mimeType: string;
+        size: number;
+        kind: string;
+        processingStatus: string;
+        meta?: Record<string, unknown>;
+      }>;
     };
-    expect(payload.attachments).toEqual([
-      { id: row.id, name: 'photo-1.jpg', mimeType: 'image/jpeg', size: JPEG.length },
-    ]);
+    expect(payload.attachments).toHaveLength(1);
+    expect(payload.attachments[0]).toMatchObject({
+      id: row.id,
+      name: 'photo-1.jpg',
+      mimeType: 'image/jpeg',
+      size: JPEG.length,
+      kind: 'image',
+      // The bounded processing pass runs inline and reports its outcome.
+      processingStatus: 'ready',
+    });
+    // Images carry no text/meta at complete time — they are normalized per
+    // provider during chat hydration, not here.
+    expect(payload.attachments[0]?.meta).toBeUndefined();
     expect(supabase.patchedStatuses).toEqual(['uploaded']);
   });
 
@@ -373,6 +396,94 @@ describe('POST /api/attachments/complete', () => {
       request('/api/attachments/complete', { id: 'owners/x/y.jpg' }),
     );
     expect(response.status).toBe(400);
+  });
+});
+
+describe('DELETE /api/attachments/[id]', () => {
+  const OWNER = 'dev-owner-00000000-0000-0000-0000-000000000000';
+
+  function deleteRequest(id: string, headers: Record<string, string> = {}): Request {
+    return new Request(`http://localhost/api/attachments/${id}`, {
+      method: 'DELETE',
+      headers: {
+        origin: 'http://localhost',
+        'x-forwarded-for': `attachment-delete-${Math.random()}`,
+        ...headers,
+      },
+    });
+  }
+
+  function rowFor(overrides: Partial<Row> = {}): Row {
+    const id = 'a1b2c3d4-0000-4000-8000-0000000000d1';
+    return {
+      id,
+      owner_id: OWNER,
+      object_path: `owners/${OWNER}/${id}.jpg`,
+      original_name: 'photo-1.jpg',
+      mime_type: 'image/jpeg',
+      size_bytes: JPEG.length,
+      status: 'uploaded',
+      created_at: new Date().toISOString(),
+      expires_at: new Date(Date.now() + 3_600_000).toISOString(),
+      ...overrides,
+    };
+  }
+
+  it('removes the Storage object first, then the metadata row', async () => {
+    const row = rowFor();
+    const supabase = mockSupabase({ rows: [row], objects: new Map([[row.object_path, JPEG]]) });
+    vi.stubGlobal('fetch', supabase.fetchMock);
+
+    const response = await deleteUpload(deleteRequest(row.id), { params: { id: row.id } });
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ ok: true });
+    // Object gone before the row: a failure in between keeps the row retryable.
+    expect(supabase.deletedPrefixes).toEqual([[row.object_path]]);
+    expect(supabase.objects.has(row.object_path)).toBe(false);
+    expect(response.headers.get('set-cookie')).toContain('kavora_owner=');
+  });
+
+  it('answers foreign and unknown ids exactly alike (404)', async () => {
+    const foreign = rowFor({ owner_id: '22222222-2222-4222-8222-222222222222' });
+    foreign.object_path = `owners/${foreign.owner_id}/${foreign.id}.jpg`;
+    const supabase = mockSupabase({
+      rows: [foreign],
+      objects: new Map([[foreign.object_path, JPEG]]),
+    });
+    vi.stubGlobal('fetch', supabase.fetchMock);
+
+    const foreignResponse = await deleteUpload(deleteRequest(foreign.id), {
+      params: { id: foreign.id },
+    });
+    expect(foreignResponse.status).toBe(404);
+    expect((await foreignResponse.json()).error.code).toBe('ATTACHMENT_NOT_FOUND');
+
+    const unknownId = 'a1b2c3d4-0000-4000-8000-0000000000ff';
+    const unknownResponse = await deleteUpload(deleteRequest(unknownId), {
+      params: { id: unknownId },
+    });
+    expect(unknownResponse.status).toBe(404);
+    expect((await unknownResponse.json()).error.code).toBe('ATTACHMENT_NOT_FOUND');
+    // Nothing was touched for either.
+    expect(supabase.deletedPrefixes).toEqual([]);
+    expect(supabase.objects.size).toBe(1);
+  });
+
+  it('rejects malformed ids and cross-origin requests', async () => {
+    const supabase = mockSupabase();
+    vi.stubGlobal('fetch', supabase.fetchMock);
+    const malformed = await deleteUpload(deleteRequest('owners/x/y.jpg'), {
+      params: { id: 'owners/x/y.jpg' },
+    });
+    expect(malformed.status).toBe(400);
+    const crossOrigin = await deleteUpload(
+      deleteRequest('a1b2c3d4-0000-4000-8000-0000000000e1', {
+        origin: 'https://evil.example.com',
+      }),
+      { params: { id: 'a1b2c3d4-0000-4000-8000-0000000000e1' } },
+    );
+    expect(crossOrigin.status).toBe(403);
+    expect(supabase.deletedPrefixes).toEqual([]);
   });
 });
 
