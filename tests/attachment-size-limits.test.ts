@@ -1,7 +1,8 @@
 // @vitest-environment node
 /**
  * Attachment upload boundary spec:
- * - The browser accepts no more than 3,000,000 raw bytes per file and 4 MiB per turn.
+ * - The per-file cap is 30,000,000 bytes; the legacy Base64 request stays
+ *   capped at 4 MiB per turn (the direct-upload path uses multipart instead).
  * - Base64 JSON upload batches and attachment-bearing chat bodies are capped at 4 MiB.
  * - Oversized input is rejected with 413 before attachment processing/model work.
  * - Valid uploads still process; malformed JSON, cross-origin requests, and rate limits
@@ -9,7 +10,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { POST as postAttachments, ATTACHMENT_REQUEST_MAX_BYTES } from '@/app/api/attachments/route';
-import { MAX_ATTACHMENT_BYTES, MAX_TOTAL_ATTACHMENT_BYTES } from '@/features/attachments/contracts';
+import { MAX_ATTACHMENT_BYTES } from '@/features/attachments/contracts';
 import { chatRateLimiter, resetRateLimitStore } from '@/lib/ai/rate-limit';
 
 const EXPECTED_ATTACHMENT_REQUEST_MAX_BYTES = 4 * 1024 * 1024;
@@ -113,7 +114,7 @@ describe('attachment upload request limits', () => {
     expect(await response.json()).toMatchObject({ error: { code: 'PAYLOAD_TOO_LARGE' } });
   });
 
-  it('returns 413 when a declared file size exceeds the 3 MB raw limit', async () => {
+  it('returns 413 when a declared file size exceeds the 30 MB per-file limit', async () => {
     const body = JSON.stringify({
       attachments: [
         {
@@ -130,16 +131,15 @@ describe('attachment upload request limits', () => {
     expect(await response.json()).toMatchObject({
       error: {
         code: 'ATTACHMENT_TOO_LARGE',
-        message: 'File too large. Kavora currently supports files up to 3MB.',
+        message: 'File too large. Kavora supports files up to 30 MB each.',
       },
     });
   });
 
-  it('returns 413 when declared raw files exceed the 4 MiB combined limit', async () => {
-    const sizes = [
-      Math.floor(MAX_TOTAL_ATTACHMENT_BYTES / 2) + 1,
-      Math.floor(MAX_TOTAL_ATTACHMENT_BYTES / 2),
-    ];
+  it('returns 413 when declared raw files exceed the request combined limit before decoding', async () => {
+    // Two files that pass the per-file cap but together exceed the 4 MiB the
+    // legacy Base64 request can carry — rejected before any byte is decoded.
+    const sizes = [2_500_001, 2_000_000];
     const body = JSON.stringify({
       attachments: sizes.map((size, index) => ({
         id: `combined-${index}`,

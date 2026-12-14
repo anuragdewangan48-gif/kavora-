@@ -1,6 +1,7 @@
 import {
   validateImageAttachmentIds,
   validatePreparedAttachments,
+  validateStorageAttachmentIds,
   type PreparedAttachment,
 } from '@/features/attachments/contracts';
 import { githubStarterRepository, type GitHubRepository } from '@/features/plugins/github-starter';
@@ -221,8 +222,38 @@ export function validateChatRequest(
     }
   }
 
+  /**
+   * Newer clients send every directly uploaded file (any kind) through
+   * `attachmentIds`. The union of both fields is what the route hydrates, so a
+   * mixed request can never double-reference one asset.
+   */
+  let storageAttachmentIds: string[] | undefined;
+  if (payload.attachmentIds !== undefined) {
+    const referenced = validateStorageAttachmentIds(payload.attachmentIds);
+    if (!referenced.ok) {
+      errors.push({
+        path: 'attachmentIds',
+        code: 'invalid_attachments',
+        message: referenced.message,
+      });
+    } else if (referenced.ids.length) {
+      storageAttachmentIds = referenced.ids;
+    }
+  }
+  let attachmentIds: string[] | undefined;
+  if (storageAttachmentIds || imageAttachmentIds) {
+    const seen = new Set<string>();
+    attachmentIds = [];
+    for (const id of [...(storageAttachmentIds ?? []), ...(imageAttachmentIds ?? [])]) {
+      if (seen.has(id)) continue;
+      seen.add(id);
+      attachmentIds.push(id);
+    }
+    if (attachmentIds.length === 0) attachmentIds = undefined;
+  }
+
   const latest = messages.at(-1);
-  const hasAnyAttachment = Boolean(attachments || imageAttachmentIds);
+  const hasAnyAttachment = Boolean(attachments || attachmentIds);
   const githubReview =
     latest?.role === 'user' && !webSearch && !hasAnyAttachment
       ? githubStarterRepository(latest.content, payload.githubReview)
@@ -306,6 +337,7 @@ export function validateChatRequest(
       webSearch,
       ...(attachments ? { attachments } : {}),
       ...(imageAttachmentIds ? { imageAttachmentIds } : {}),
+      ...(attachmentIds ? { attachmentIds } : {}),
       ...(githubReview ? { githubReview } : {}),
       systemInstructions: typeof instruction === 'string' ? instruction.trim() : undefined,
       responseStyle,

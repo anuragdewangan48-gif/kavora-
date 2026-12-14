@@ -463,7 +463,7 @@ describe('POST /api/chat accepts the attachment body limit it advertises', () =>
 });
 
 describe('attachment metadata round-trips through the workspace snapshot', () => {
-  it('drops a thumbnail but keeps the chip when a stored message is reloaded', () => {
+  it('drops a thumbnail but keeps the chip — including audio/video — when a stored message is reloaded', () => {
     const raw = JSON.stringify({
       version: 1,
       threads: [{ id: 't1', title: 'Files', group: 'Today', modelId: 'kavora', updatedAt: '2026-01-01T00:00:00.000Z' }],
@@ -494,6 +494,8 @@ describe('attachment metadata round-trips through the workspace snapshot', () =>
     const parsed = parseWorkspace(raw)!;
     expect(parsed.conversations.t1?.[0]?.attachments).toEqual([
       { id: 'img', name: 'whiteboard.png', kind: 'image', size: 2048, mimeType: 'image/png' },
+      // Audio and video are first-class kinds now, so their chips round-trip.
+      { id: 'bad', name: 'nope', kind: 'audio', size: 1, mimeType: 'audio/mp3' },
     ]);
   });
 });

@@ -16,7 +16,7 @@ import {
 import {
   HYDRATION_MESSAGES,
   ImageHydrationError,
-  hydrateImageAttachments,
+  hydrateStorageAttachments,
   mergeImageAttachments,
 } from '@/server/attachments/storage';
 import { getOwner, withOwnerCookie } from '@/server/identity/owner';
@@ -301,7 +301,9 @@ export async function POST(request: Request): Promise<Response> {
     modelId: validation.data.modelId,
     webSearch: Boolean(validation.data.webSearch),
     hasAttachments: Boolean(
-      validation.data.attachments?.length || validation.data.imageAttachmentIds?.length,
+      validation.data.attachments?.length ||
+        validation.data.attachmentIds?.length ||
+        validation.data.imageAttachmentIds?.length,
     ),
   });
 
@@ -318,7 +320,7 @@ export async function POST(request: Request): Promise<Response> {
     responseStyle: validation.data.responseStyle ?? null,
     attachments:
       (validation.data.attachments?.length ?? 0) +
-      (validation.data.imageAttachmentIds?.length ?? 0),
+      (validation.data.attachmentIds?.length ?? 0),
     intelligenceRuntime: kirEnabled,
     tier: plan.tier,
     thinkingLevel: plan.thinkingLevel,
@@ -328,18 +330,20 @@ export async function POST(request: Request): Promise<Response> {
   });
 
   /**
-   * Directly uploaded photos: the browser sent opaque ids, so the bytes are
-   * hydrated from private Storage here — owner-scoped, expiry-checked, and
-   * normalised server-side. Any failure is terminal for the turn: answering
-   * with a subset while the user believes every photo was read is the exact
-   * failure mode this pipeline exists to prevent.
+   * Directly uploaded attachments (any kind): the browser sent opaque ids, so
+   * the bytes and cached processing results are resolved from private Storage
+   * here — owner-scoped, expiry-checked, and verified server-side. Any failure
+   * is terminal for the turn: answering with a subset while the user believes
+   * every file was read is the exact failure mode this pipeline exists to
+   * prevent.
    */
-  const imageAttachmentIds = validation.data.imageAttachmentIds ?? [];
+  const storageAttachmentIds =
+    validation.data.attachmentIds ?? validation.data.imageAttachmentIds ?? [];
   let hydratedImages: PreparedAttachment[] = [];
-  if (imageAttachmentIds.length > 0) {
+  if (storageAttachmentIds.length > 0) {
     const owner = await getOwner(request);
     try {
-      hydratedImages = await hydrateImageAttachments(imageAttachmentIds, owner.ownerId, {
+      hydratedImages = await hydrateStorageAttachments(storageAttachmentIds, owner.ownerId, {
         signal: request.signal,
       });
     } catch (error) {
@@ -373,6 +377,7 @@ export async function POST(request: Request): Promise<Response> {
     ...validation.data,
     messages: trimRedundantContext(validation.data.messages),
     imageAttachmentIds: undefined,
+    attachmentIds: undefined,
     ...(mergedAttachments.length
       ? { attachments: mergedAttachments }
       : { attachments: validation.data.attachments }),

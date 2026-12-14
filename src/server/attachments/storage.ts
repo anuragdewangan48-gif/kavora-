@@ -1,29 +1,44 @@
 /**
- * Owner-scoped hydration of directly uploaded photos.
+ * Owner-scoped hydration of directly uploaded attachments.
  *
  * The browser only ever sends opaque attachment ids. This module resolves each
- * id to an owner-scoped metadata row, downloads the private object with the
- * server-only service_role credential, verifies that the bytes really are an
- * allowed raster image, and normalizes them through the same
- * `normalizeImageForVision()` the Base64 upload path uses. The result is the
- * existing `PreparedAttachment` shape, in the user's original order, so the AI
- * engine and every provider serializer stay unchanged.
+ * id to an owner-scoped metadata row and turns it into a model-ready
+ * `PreparedAttachment` in the user's original order:
  *
- * Normalized bytes never go back to the browser and are never written to
- * workspace storage.
+ * - images are downloaded with the server-only service_role credential,
+ *   verified from their magic bytes and normalized for vision;
+ * - documents, audio and video read the cached result of the bounded
+ *   processing pass (run once at `/api/attachments/complete`), falling back to
+ *   the same bounded pass inline when the cache is missing;
+ * - native PDF bytes ride along only below the provider inline cap.
+ *
+ * Every failure is fatal for the turn and names the offending file: answering
+ * with a subset while the user believes everything was read is the exact
+ * failure mode this pipeline exists to prevent. Normalized bytes never go back
+ * to the browser and are never written to workspace storage.
  */
 import {
   IMAGE_HYDRATION_CONCURRENCY,
-  MAX_IMAGE_ATTACHMENT_BYTES,
-  MAX_VISION_IMAGES,
-  isAllowedStorageImageMime,
+  MAX_EXTRACTED_TEXT_CHARS,
+  MAX_NATIVE_PDF_BYTES,
+  MAX_TOTAL_EXTRACTED_TEXT_CHARS,
+  MAX_TOTAL_IMAGE_ATTACHMENT_BYTES,
+  isAllowedStorageUploadMime,
   isAttachmentUuid,
   sanitizeAttachmentName,
   type PreparedAttachment,
 } from '@/features/attachments/contracts';
 import { findAttachmentRecords, type EphemeralAttachmentRecord } from '@/server/attachments/records';
+import { processStoredAttachment, type ProcessedMeta } from '@/server/attachments/processing';
+import { truncateText } from '@/server/attachments/process';
 import { normalizeImageForVision } from '@/server/attachments/vision';
-import { downloadObject, isSafeObjectPath, sniffImageMime } from '@/server/supabase/storage';
+import {
+  downloadObject,
+  isSafeObjectPath,
+  sniffImageMime,
+} from '@/server/supabase/storage';
+import { isAllowedStorageImageMime } from '@/features/attachments/contracts';
+import { resolveAttachmentLimits } from '@/server/attachments/limits';
 
 export type HydrationErrorCode =
   | 'ATTACHMENT_REFERENCE_INVALID'
@@ -33,6 +48,7 @@ export type HydrationErrorCode =
   | 'ATTACHMENT_TOO_LARGE'
   | 'ATTACHMENT_CONTENT_INVALID'
   | 'ATTACHMENT_UNREADABLE'
+  | 'ATTACHMENT_PROCESSING_FAILED'
   | 'ATTACHMENT_STORE_UNAVAILABLE';
 
 export class ImageHydrationError extends Error {
@@ -47,14 +63,15 @@ export class ImageHydrationError extends Error {
 
 /** Recoverable messages: the user can act on every one of these. */
 export const HYDRATION_MESSAGES: Record<HydrationErrorCode, string> = {
-  ATTACHMENT_REFERENCE_INVALID: 'One of the attached photos has an invalid reference.',
-  ATTACHMENT_NOT_FOUND: 'One of the attached photos is no longer available. Attach it again.',
-  ATTACHMENT_EXPIRED: 'An attached photo expired. Attach it again to continue.',
-  ATTACHMENT_NOT_UPLOADED: 'An attached photo did not finish uploading. Retry the upload before sending.',
-  ATTACHMENT_TOO_LARGE: 'An attached photo is larger than the supported 10 MiB limit.',
-  ATTACHMENT_CONTENT_INVALID: 'An attached photo is not a supported image format.',
-  ATTACHMENT_UNREADABLE: 'An attached photo could not be decoded. Try attaching it again.',
-  ATTACHMENT_STORE_UNAVAILABLE: 'Photo storage is temporarily unavailable. Please try again.',
+  ATTACHMENT_REFERENCE_INVALID: 'One of the attached files has an invalid reference.',
+  ATTACHMENT_NOT_FOUND: 'One of the attached files is no longer available. Attach it again.',
+  ATTACHMENT_EXPIRED: 'An attached file expired. Attach it again to continue.',
+  ATTACHMENT_NOT_UPLOADED: 'An attached file did not finish uploading. Retry the upload before sending.',
+  ATTACHMENT_TOO_LARGE: 'An attached file is larger than the supported upload limit.',
+  ATTACHMENT_CONTENT_INVALID: 'An attached file is not in a supported format.',
+  ATTACHMENT_UNREADABLE: 'An attached file could not be decoded. Try attaching it again.',
+  ATTACHMENT_PROCESSING_FAILED: 'An attached file could not be processed.',
+  ATTACHMENT_STORE_UNAVAILABLE: 'Attachment storage is temporarily unavailable. Please try again.',
 };
 
 export type HydrateImageOptions = {
@@ -62,10 +79,6 @@ export type HydrateImageOptions = {
   signal?: AbortSignal;
   now?: () => number;
 };
-
-const MAX_IMAGE_BYTES = MAX_IMAGE_ATTACHMENT_BYTES;
-/** Allow a tiny amount of slack for container overhead around the declared size. */
-const SIZE_TOLERANCE = 0;
 
 async function mapWithConcurrency<T, R>(
   items: T[],
@@ -86,12 +99,23 @@ async function mapWithConcurrency<T, R>(
   return results;
 }
 
+function metaProvenance(meta: ProcessedMeta | null, name: string, kind: string): Array<{ label: string; kind?: string }> {
+  const provenance = meta?.provenance;
+  if (Array.isArray(provenance) && provenance.length) {
+    return provenance
+      .filter((entry) => entry && typeof entry.label === 'string')
+      .slice(0, 64)
+      .map((entry) => ({ label: entry.label.slice(0, 300), ...(entry.kind ? { kind: String(entry.kind).slice(0, 40) } : {}) }));
+  }
+  return [{ label: `${name} · ${kind}`, kind }];
+}
+
 /**
- * Resolve the browser's photo references into model-ready attachments, in the
+ * Resolve the browser's file references into model-ready attachments, in the
  * order the user attached them.
  *
  * Every failure is fatal for the turn: sending a subset while the user believes
- * all photos were read is the exact bug this pipeline exists to prevent.
+ * all files were read is the exact bug this pipeline exists to prevent.
  */
 export async function hydrateImageAttachments(
   ids: string[],
@@ -99,9 +123,10 @@ export async function hydrateImageAttachments(
   options: HydrateImageOptions = {},
 ): Promise<PreparedAttachment[]> {
   if (ids.length === 0) return [];
-  if (ids.length > MAX_VISION_IMAGES) {
+  const limits = resolveAttachmentLimits();
+  if (ids.length > limits.maxAttachments) {
     throw new ImageHydrationError(
-      `Attach up to ${MAX_VISION_IMAGES} photos per message.`,
+      `Attach up to ${limits.maxAttachments} files per message.`,
       'ATTACHMENT_REFERENCE_INVALID',
     );
   }
@@ -112,10 +137,7 @@ export async function hydrateImageAttachments(
     );
   }
   if (!ownerId) {
-    throw new ImageHydrationError(
-      HYDRATION_MESSAGES.ATTACHMENT_NOT_FOUND,
-      'ATTACHMENT_NOT_FOUND',
-    );
+    throw new ImageHydrationError(HYDRATION_MESSAGES.ATTACHMENT_NOT_FOUND, 'ATTACHMENT_NOT_FOUND');
   }
 
   const found = await findAttachmentRecords(ids, ownerId);
@@ -128,6 +150,7 @@ export async function hydrateImageAttachments(
   const byId = new Map(found.data.map((record) => [record.id, record]));
   const now = (options.now ?? Date.now)();
   const ordered: EphemeralAttachmentRecord[] = [];
+  let imageCount = 0;
   for (const id of ids) {
     const record = byId.get(id);
     // A cross-owner id is indistinguishable from a missing one on purpose.
@@ -144,31 +167,96 @@ export async function hydrateImageAttachments(
         'ATTACHMENT_NOT_UPLOADED',
       );
     }
-    if (record.sizeBytes > MAX_IMAGE_BYTES) {
+    if (record.sizeBytes > limits.maxFileBytes) {
       throw new ImageHydrationError(HYDRATION_MESSAGES.ATTACHMENT_TOO_LARGE, 'ATTACHMENT_TOO_LARGE');
     }
-    if (!isAllowedStorageImageMime(record.mimeType) || !isSafeObjectPath(record.objectPath)) {
+    if (!isAllowedStorageUploadMime(record.mimeType) || !isSafeObjectPath(record.objectPath)) {
       throw new ImageHydrationError(
         HYDRATION_MESSAGES.ATTACHMENT_CONTENT_INVALID,
         'ATTACHMENT_CONTENT_INVALID',
       );
     }
+    if (record.mediaKind === 'image') {
+      imageCount += 1;
+      if (imageCount > limits.maxImageAttachments) {
+        throw new ImageHydrationError(
+          `Attach up to ${limits.maxImageAttachments} photos per message.`,
+          'ATTACHMENT_REFERENCE_INVALID',
+        );
+      }
+    }
     ordered.push(record);
   }
 
-  // Bounded concurrency (2) so ten 10 MiB photos never trigger ten concurrent
-  // Sharp pipelines inside one serverless invocation.
-  return mapWithConcurrency(ordered, IMAGE_HYDRATION_CONCURRENCY, async (record) => {
-    const declaredLimit = Math.min(MAX_IMAGE_BYTES + SIZE_TOLERANCE, Math.max(record.sizeBytes, 1) + SIZE_TOLERANCE);
+  // Phase A — non-image attachments, sequentially: these are cache reads in
+  // the normal case, and the shared extracted-text budget must be applied in
+  // the user's attachment order (later files are truncated first).
+  const nonImageResults = new Map<string, PreparedAttachment>();
+  let remainingText = MAX_TOTAL_EXTRACTED_TEXT_CHARS;
+  for (const record of ordered) {
+    if (record.mediaKind === 'image') continue;
+    const outcome = await processStoredAttachment(record, {
+      ...(options.fetchImpl ? { fetchImpl: options.fetchImpl } : {}),
+      ...(options.signal ? { signal: options.signal } : {}),
+    });
+    if (outcome.status === 'failed' || outcome.content === null) {
+      const name = sanitizeAttachmentName(record.originalName);
+      const reason = outcome.error ?? 'the file could not be processed';
+      throw new ImageHydrationError(
+        `"${name}" could not be processed: ${reason} Remove it or attach a different file.`,
+        'ATTACHMENT_PROCESSING_FAILED',
+      );
+    }
+    const name = sanitizeAttachmentName(record.originalName);
+    const meta = outcome.meta;
+    const budgeted = truncateText(outcome.content, Math.min(MAX_EXTRACTED_TEXT_CHARS, Math.max(0, remainingText)));
+    remainingText -= budgeted.text.length;
+    const prepared: PreparedAttachment = {
+      id: record.id,
+      name,
+      mimeType: record.mimeType,
+      size: record.sizeBytes,
+      kind: record.mediaKind,
+      content: budgeted.text,
+      provenance: metaProvenance(meta, name, record.mediaKind),
+      ...(budgeted.truncated || meta?.truncated ? { truncated: true } : {}),
+      ...(typeof meta?.pageCount === 'number' ? { pageCount: meta.pageCount } : {}),
+      ...(typeof meta?.slideCount === 'number' ? { slideCount: meta.slideCount } : {}),
+      ...(Array.isArray(meta?.sheetNames) ? { sheetNames: meta.sheetNames.slice(0, 64) } : {}),
+      ...(typeof meta?.entryCount === 'number' ? { entryCount: meta.entryCount } : {}),
+      ...(typeof meta?.width === 'number' ? { width: meta.width } : {}),
+      ...(typeof meta?.height === 'number' ? { height: meta.height } : {}),
+      storageBacked: true,
+    };
+    // Native PDF bytes: only below the provider inline cap, and only after a
+    // successful download of exactly the declared size.
+    if (record.mediaKind === 'pdf' && record.sizeBytes <= MAX_NATIVE_PDF_BYTES) {
+      const pdfBytes = await downloadObject(record.objectPath, {
+        ...(options.fetchImpl ? { fetchImpl: options.fetchImpl } : {}),
+        ...(options.signal ? { signal: options.signal } : {}),
+        maxBytes: record.sizeBytes,
+      });
+      if (pdfBytes && pdfBytes.length === record.sizeBytes) {
+        prepared.pdfBase64 = pdfBytes.toString('base64');
+      }
+    }
+    nonImageResults.set(record.id, prepared);
+  }
+
+  // Phase B — images: bounded concurrency (2) so ten 30 MB photos never
+  // trigger ten concurrent Sharp pipelines inside one serverless invocation.
+  const imageRecords = ordered.filter((record) => record.mediaKind === 'image');
+  const imageResults = await mapWithConcurrency(imageRecords, IMAGE_HYDRATION_CONCURRENCY, async (record) => {
+    const declaredLimit = Math.max(record.sizeBytes, 1);
     const bytes = await downloadObject(record.objectPath, {
       ...(options.fetchImpl ? { fetchImpl: options.fetchImpl } : {}),
       ...(options.signal ? { signal: options.signal } : {}),
-      maxBytes: declaredLimit > 0 ? declaredLimit : MAX_IMAGE_BYTES,
+      maxBytes: declaredLimit,
     });
     if (!bytes) {
       throw new ImageHydrationError(HYDRATION_MESSAGES.ATTACHMENT_NOT_FOUND, 'ATTACHMENT_NOT_FOUND');
     }
-    if (bytes.length !== record.sizeBytes || bytes.length > MAX_IMAGE_BYTES) {
+    if (bytes.length !== record.sizeBytes || bytes.length > MAX_TOTAL_IMAGE_ATTACHMENT_BYTES) {
       throw new ImageHydrationError(
         HYDRATION_MESSAGES.ATTACHMENT_CONTENT_INVALID,
         'ATTACHMENT_CONTENT_INVALID',
@@ -201,6 +289,7 @@ export async function hydrateImageAttachments(
       imageDataUrl: normalized.dataUrl,
       width: normalized.width,
       height: normalized.height,
+      storageBacked: true,
       provenance: [
         {
           label: `${name} ${normalized.originalWidth || normalized.width}×${
@@ -214,14 +303,29 @@ export async function hydrateImageAttachments(
     };
     return prepared;
   });
+  const imagesById = new Map(imageResults.map((prepared) => [prepared.id, prepared]));
+
+  // Preserve the user's original attachment order across both phases.
+  return ordered.map((record) => {
+    const prepared = record.mediaKind === 'image' ? imagesById.get(record.id) : nonImageResults.get(record.id);
+    if (!prepared) {
+      throw new ImageHydrationError(HYDRATION_MESSAGES.ATTACHMENT_NOT_FOUND, 'ATTACHMENT_NOT_FOUND');
+    }
+    return prepared;
+  });
 }
 
+/** Readable alias: hydration now covers every attachment kind. */
+export const hydrateStorageAttachments = hydrateImageAttachments;
+
 /**
- * Merge hydrated photos with already-validated document attachments.
+ * Merge hydrated Storage attachments with already-validated document
+ * attachments from the legacy Base64 body.
  *
- * Order is stable: photos first (in `imageAttachmentIds` order), then the
- * remaining documents in their original request order. The engine builds the
- * image manifest from this array and never re-sorts it.
+ * Order is stable: storage-backed attachments first (in `attachmentIds`
+ * order), then the remaining legacy documents in their original request
+ * order. The engine builds the image manifest from this array and never
+ * re-sorts it.
  */
 export function mergeImageAttachments(
   documents: PreparedAttachment[],

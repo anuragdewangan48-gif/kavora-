@@ -1,5 +1,5 @@
 /**
- * Owner-scoped metadata for directly uploaded photos.
+ * Owner-scoped metadata for directly uploaded attachments (any kind).
  *
  * Every operation goes through PostgREST with the service_role credential and
  * always scopes by `owner_id`, so one guest can never read, complete, hydrate or
@@ -9,15 +9,28 @@
  */
 import type { StoredObjectInfo } from '@/server/supabase/storage';
 import { resolveSecureSupabaseUrl } from '@/server/supabase/url-policy';
-import { isAttachmentUuid } from '@/features/attachments/contracts';
+import {
+  attachmentKind,
+  isAttachmentUuid,
+  type AttachmentKind,
+} from '@/features/attachments/contracts';
 
 export const EXPIRED_ATTACHMENTS_RPC = 'kavora_expired_attachments';
+export const OWNER_USAGE_RPC = 'kavora_owner_attachment_bytes';
 
 const EPHEMERAL_ATTACHMENTS_TABLE = 'kavora_ephemeral_attachments';
 /** Owner-independent expiry sweep batch, kept small so one cron run stays bounded. */
 export const ATTACHMENT_CLEANUP_BATCH = 100;
+/** Bounded fallback scan when the usage RPC is unavailable. */
+const USAGE_FALLBACK_LIMIT = 1000;
 
 export type EphemeralAttachmentStatus = 'pending' | 'uploaded' | 'used';
+/**
+ * Processing lifecycle of a verified upload. `pending` means "verified or not,
+ * the expensive pass has not run yet"; hydration treats it as "process now,
+ * bounded", so a crash between verify and process never wedges a turn.
+ */
+export type AttachmentProcessingStatus = 'pending' | 'ready' | 'partial' | 'failed';
 
 export type EphemeralAttachmentRecord = {
   id: string;
@@ -27,6 +40,12 @@ export type EphemeralAttachmentRecord = {
   mimeType: string;
   sizeBytes: number;
   status: EphemeralAttachmentStatus;
+  mediaKind: AttachmentKind;
+  processingStatus: AttachmentProcessingStatus;
+  processingError: string | null;
+  processedContent: string | null;
+  processedMeta: Record<string, unknown> | null;
+  clientKey: string | null;
   createdAt: string;
   expiresAt: string;
 };
@@ -100,15 +119,49 @@ type Row = {
   mime_type: string;
   size_bytes: number | string;
   status: EphemeralAttachmentStatus;
+  media_kind?: string | null;
+  processing_status?: string | null;
+  processing_error?: string | null;
+  processed_content?: string | null;
+  processed_meta?: Record<string, unknown> | null;
+  client_key?: string | null;
   created_at: string;
   expires_at: string;
 };
+
+const MEDIA_KINDS: readonly AttachmentKind[] = [
+  'image', 'pdf', 'document', 'spreadsheet', 'presentation', 'archive', 'text', 'audio', 'video',
+];
+const PROCESSING_STATUSES: readonly AttachmentProcessingStatus[] = ['pending', 'ready', 'partial', 'failed'];
+
+/** Every read below asks for the complete column list in one place. */
+const RECORD_COLUMNS =
+  'id,owner_id,object_path,original_name,mime_type,size_bytes,status,media_kind,processing_status,processing_error,processed_content,processed_meta,client_key,created_at,expires_at';
 
 function toRecord(row: Row): EphemeralAttachmentRecord | null {
   const sizeBytes = typeof row.size_bytes === 'string' ? Number(row.size_bytes) : row.size_bytes;
   if (!isAttachmentUuid(row.id) || !row.owner_id || !row.object_path) return null;
   if (!Number.isFinite(sizeBytes) || sizeBytes <= 0) return null;
   if (!['pending', 'uploaded', 'used'].includes(row.status)) return null;
+  // `media_kind` is authoritative when present; rows written before that
+  // column existed derive the kind from the stored name + MIME so an image is
+  // never mis-routed through the document pipeline.
+  const mediaKind = MEDIA_KINDS.includes(row.media_kind as AttachmentKind)
+    ? (row.media_kind as AttachmentKind)
+    : (attachmentKind(row.original_name, row.mime_type) ?? 'document');
+  const processingStatus = PROCESSING_STATUSES.includes(
+    row.processing_status as AttachmentProcessingStatus,
+  )
+    ? (row.processing_status as AttachmentProcessingStatus)
+    : 'pending';
+  const processedContent =
+    typeof row.processed_content === 'string' && row.processed_content.length
+      ? row.processed_content.slice(0, 1_000_000)
+      : null;
+  const processedMeta =
+    row.processed_meta && typeof row.processed_meta === 'object' && !Array.isArray(row.processed_meta)
+      ? (row.processed_meta as Record<string, unknown>)
+      : null;
   return {
     id: row.id,
     ownerId: row.owner_id,
@@ -117,6 +170,15 @@ function toRecord(row: Row): EphemeralAttachmentRecord | null {
     mimeType: row.mime_type,
     sizeBytes,
     status: row.status,
+    mediaKind,
+    processingStatus,
+    processingError:
+      typeof row.processing_error === 'string' && row.processing_error
+        ? row.processing_error.slice(0, 600)
+        : null,
+    processedContent,
+    processedMeta,
+    clientKey: typeof row.client_key === 'string' && row.client_key ? row.client_key.slice(0, 100) : null,
     createdAt: row.created_at,
     expiresAt: row.expires_at,
   };
@@ -143,6 +205,9 @@ export async function insertAttachmentRecord(
           mime_type: record.mimeType,
           size_bytes: record.sizeBytes,
           status: 'pending',
+          media_kind: record.mediaKind,
+          processing_status: 'pending',
+          ...(record.clientKey ? { client_key: record.clientKey } : {}),
           expires_at: record.expiresAt,
         },
       ]),
@@ -166,6 +231,42 @@ export async function insertAttachmentRecord(
   }
 }
 
+/**
+ * Find the owner's record for a client-supplied idempotency key. Retrying a
+ * sign request with the same key re-uses the same row and object path instead
+ * of registering a duplicate upload.
+ */
+export async function findAttachmentRecordByKey(
+  ownerId: string,
+  clientKey: string,
+): Promise<StoreResult<EphemeralAttachmentRecord | null>> {
+  const settings = config();
+  if (!settings) return { ok: false, error: 'unavailable' };
+  if (!ownerId || !clientKey) return { ok: true, data: null };
+  const query = `select=${RECORD_COLUMNS}&client_key=eq.${encodeURIComponent(
+    clientKey,
+  )}&owner_id=eq.${encodeURIComponent(ownerId)}&limit=1`;
+  try {
+    const response = await fetch(`${settings.url}/rest/v1/${EPHEMERAL_ATTACHMENTS_TABLE}?${query}`, {
+      headers: headers(settings.key),
+      cache: 'no-store',
+      redirect: 'error',
+      signal: signal(),
+    });
+    if (!response.ok) {
+      await response.body?.cancel().catch(() => undefined);
+      return { ok: false, error: 'unavailable' };
+    }
+    const rows = (await response.json()) as Row[];
+    const record = Array.isArray(rows)
+      ? rows.map(toRecord).find((row): row is EphemeralAttachmentRecord => row !== null)
+      : null;
+    return { ok: true, data: record ?? null };
+  } catch {
+    return { ok: false, error: 'unavailable' };
+  }
+}
+
 /** Read one record, scoped to its owner. A foreign or unknown id reads as `null`. */
 export async function findAttachmentRecord(
   id: string,
@@ -174,7 +275,7 @@ export async function findAttachmentRecord(
   const settings = config();
   if (!settings) return { ok: false, error: 'unavailable' };
   if (!isAttachmentUuid(id) || !ownerId) return { ok: true, data: null };
-  const query = `select=id,owner_id,object_path,original_name,mime_type,size_bytes,status,created_at,expires_at&id=eq.${encodeURIComponent(
+  const query = `select=${RECORD_COLUMNS}&id=eq.${encodeURIComponent(
     id,
   )}&owner_id=eq.${encodeURIComponent(ownerId)}&limit=1`;
   try {
@@ -211,7 +312,7 @@ export async function findAttachmentRecords(
   const unique = [...new Set(ids.filter(isAttachmentUuid))];
   if (unique.length === 0) return { ok: true, data: [] };
   const list = unique.map((id) => encodeURIComponent(id)).join(',');
-  const query = `select=id,owner_id,object_path,original_name,mime_type,size_bytes,status,created_at,expires_at&id=in.(${list})&owner_id=eq.${encodeURIComponent(
+  const query = `select=${RECORD_COLUMNS}&id=in.(${list})&owner_id=eq.${encodeURIComponent(
     ownerId,
   )}`;
   try {
@@ -262,6 +363,136 @@ export async function updateAttachmentStatus(
     }
     await response.body?.cancel().catch(() => undefined);
     return { ok: true, data: true };
+  } catch {
+    return { ok: false, error: 'unavailable' };
+  }
+}
+
+/**
+ * Persist the outcome of the bounded processing pass. Content is capped well
+ * under the column's CHECK so an over-long extraction can never fail the write
+ * after the fact; the caller truncates first.
+ */
+export async function updateAttachmentProcessing(
+  id: string,
+  ownerId: string,
+  update: {
+    status: AttachmentProcessingStatus;
+    error?: string | null;
+    content?: string | null;
+    meta?: Record<string, unknown> | null;
+  },
+): Promise<StoreResult<boolean>> {
+  const settings = config();
+  if (!settings || !isAttachmentUuid(id) || !ownerId) return { ok: false, error: 'unavailable' };
+  const body: Record<string, unknown> = { processing_status: update.status };
+  body.processing_error = update.error ? update.error.slice(0, 600) : null;
+  if (update.content !== undefined) body.processed_content = update.content;
+  if (update.meta !== undefined) body.processed_meta = update.meta;
+  try {
+    const response = await fetch(
+      `${settings.url}/rest/v1/${EPHEMERAL_ATTACHMENTS_TABLE}?id=eq.${encodeURIComponent(
+        id,
+      )}&owner_id=eq.${encodeURIComponent(ownerId)}`,
+      {
+        method: 'PATCH',
+        headers: headers(settings.key, { Prefer: 'return=minimal' }),
+        body: JSON.stringify(body),
+        cache: 'no-store',
+        redirect: 'error',
+        signal: signal(),
+      },
+    );
+    await response.body?.cancel().catch(() => undefined);
+    if (response.ok) return { ok: true, data: true };
+    return { ok: false, error: 'unavailable' };
+  } catch {
+    return { ok: false, error: 'unavailable' };
+  }
+}
+
+/**
+ * Combined bytes of one owner's not-yet-expired uploads — the quota numerator.
+ * Prefers the indexed `security definer` RPC; falls back to a bounded row scan
+ * so a database missing the RPC degrades to a slightly less exact check rather
+ * than taking uploads down entirely. Both paths fail closed on transport errors.
+ */
+export async function ownerStorageUsage(ownerId: string): Promise<StoreResult<number>> {
+  const settings = config();
+  if (!settings || !ownerId) return { ok: false, error: 'unavailable' };
+  try {
+    const response = await fetch(`${settings.url}/rest/v1/rpc/${OWNER_USAGE_RPC}`, {
+      method: 'POST',
+      headers: headers(settings.key, { 'Content-Type': 'application/json' }),
+      body: JSON.stringify({ p_owner: ownerId }),
+      cache: 'no-store',
+      redirect: 'error',
+      signal: signal(),
+    });
+    if (response.ok) {
+      const value: unknown = await response.json();
+      const bytes = typeof value === 'string' ? Number(value) : value;
+      if (typeof bytes === 'number' && Number.isFinite(bytes) && bytes >= 0) {
+        return { ok: true, data: Math.round(bytes) };
+      }
+    } else {
+      await response.body?.cancel().catch(() => undefined);
+    }
+  } catch {
+    /* fall through to the bounded scan */
+  }
+  try {
+    const query = `select=size_bytes&owner_id=eq.${encodeURIComponent(
+      ownerId,
+    )}&expires_at=gt.${new Date().toISOString()}&limit=${USAGE_FALLBACK_LIMIT}`;
+    const response = await fetch(`${settings.url}/rest/v1/${EPHEMERAL_ATTACHMENTS_TABLE}?${query}`, {
+      headers: headers(settings.key),
+      cache: 'no-store',
+      redirect: 'error',
+      signal: signal(),
+    });
+    if (!response.ok) {
+      await response.body?.cancel().catch(() => undefined);
+      return { ok: false, error: 'unavailable' };
+    }
+    const rows = (await response.json()) as Array<{ size_bytes?: number | string }>;
+    if (!Array.isArray(rows)) return { ok: false, error: 'unavailable' };
+    const total = rows.reduce((sum, row) => {
+      const size = typeof row.size_bytes === 'string' ? Number(row.size_bytes) : row.size_bytes;
+      return sum + (typeof size === 'number' && Number.isFinite(size) && size > 0 ? size : 0);
+    }, 0);
+    return { ok: true, data: total };
+  } catch {
+    return { ok: false, error: 'unavailable' };
+  }
+}
+
+/** How many unfinished (`pending`) uploads the owner currently holds. */
+export async function countPendingUploads(ownerId: string): Promise<StoreResult<number>> {
+  const settings = config();
+  if (!settings || !ownerId) return { ok: false, error: 'unavailable' };
+  try {
+    const query = `select=id&owner_id=eq.${encodeURIComponent(ownerId)}&status=eq.pending&limit=1`;
+    const response = await fetch(`${settings.url}/rest/v1/${EPHEMERAL_ATTACHMENTS_TABLE}?${query}`, {
+      headers: { ...headers(settings.key), Prefer: 'count=exact' },
+      cache: 'no-store',
+      redirect: 'error',
+      signal: signal(),
+    });
+    if (!response.ok) {
+      await response.body?.cancel().catch(() => undefined);
+      return { ok: false, error: 'unavailable' };
+    }
+    // `content-range: 0-0/N` (or `*/N`) carries the exact total; a stripped
+    // header falls back to counting the bounded page that was returned.
+    const range = response.headers.get('content-range') ?? '';
+    const total = Number(range.split('/')[1]);
+    if (Number.isFinite(total) && total >= 0) {
+      await response.body?.cancel().catch(() => undefined);
+      return { ok: true, data: total };
+    }
+    const rows = (await response.json().catch(() => null)) as unknown;
+    return { ok: true, data: Array.isArray(rows) ? rows.length : 0 };
   } catch {
     return { ok: false, error: 'unavailable' };
   }

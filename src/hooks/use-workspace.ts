@@ -21,6 +21,7 @@ import type { ChatMessage, ChatStreamEvent } from '@/lib/ai/types';
 import {
   ATTACHMENT_BODY_HEADER,
   MAX_ATTACHMENTS,
+  isStorageBackedAttachment,
   sanitizeAttachmentName,
   type ProcessedAttachment,
 } from '@/features/attachments/contracts';
@@ -390,14 +391,16 @@ export const ATTACHMENT_RETRY_WINDOW_MS = 24 * 60 * 60 * 1000;
 const ATTACHMENT_SENT_AT = new WeakMap<ProcessedAttachment, number>();
 
 function stampAttachment(attachment: ProcessedAttachment): ProcessedAttachment {
-  if (attachment.kind === 'image') ATTACHMENT_SENT_AT.set(attachment, Date.now());
+  if (isStorageBackedAttachment(attachment)) ATTACHMENT_SENT_AT.set(attachment, Date.now());
   return attachment;
 }
 
 function retryableAttachmentPayloads(attachments: ProcessedAttachment[]): ProcessedAttachment[] {
   const now = Date.now();
   return attachments.filter((attachment) => {
-    if (attachment.kind !== 'image') return true;
+    // Payload-bearing files replay from memory forever; Storage references are
+    // only valid inside the server's 24-hour window (any kind, not just photos).
+    if (!isStorageBackedAttachment(attachment)) return true;
     const sentAt = ATTACHMENT_SENT_AT.get(attachment);
     return sentAt !== undefined && now - sentAt < ATTACHMENT_RETRY_WINDOW_MS;
   });
@@ -1724,9 +1727,12 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
       if (speculativeHit) {
         Object.assign(requestHeaders, speculationHeaders(speculativeHit));
       }
-      // Processed attachments (image previews and native PDF bytes) exceed the
-      // ordinary chat body cap; the route only raises it for this request.
-      if (attachments.length) requestHeaders[ATTACHMENT_BODY_HEADER] = '1';
+      // Legacy payload attachments (image previews and native PDF bytes)
+      // exceed the ordinary chat body cap; the route only raises it when this
+      // request actually carries one. Storage references need no raise.
+      if (attachments.some((attachment) => !isStorageBackedAttachment(attachment))) {
+        requestHeaders[ATTACHMENT_BODY_HEADER] = '1';
+      }
       // The plugin runtime only binds credentials to a verified Supabase user.
       // Guest turns remain anonymous; an expired session is refreshed by the
       // shared helper before its bearer token is attached, and a stored session
@@ -1760,15 +1766,16 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
       try {
         if (webSearch || deepResearch) resetIdleWatchdog();
         else startFirstByteWatchdog();
-        // Photos already live in private Storage: only their opaque ids cross
-        // this request, so a 10 MiB photo never becomes Base64 in the browser.
-        // Documents keep their existing payloads, and native PDFs omit the
-        // duplicate extracted text to leave room for the original Base64.
-        const imageAttachmentIds = attachments
-          .filter((attachment) => attachment.kind === 'image' && !attachment.imageDataUrl)
+        // Directly uploaded files (any kind) already live in private Storage:
+        // only their opaque ids cross this request, so 30 MB never becomes
+        // Base64 in the browser. Legacy payload attachments keep their
+        // existing shape, and native PDFs omit the duplicate extracted text
+        // to leave room for the original Base64.
+        const storageAttachmentIds = attachments
+          .filter((attachment) => isStorageBackedAttachment(attachment))
           .map((attachment) => attachment.id);
         const chatAttachments = attachments
-          .filter((attachment) => !imageAttachmentIds.includes(attachment.id))
+          .filter((attachment) => !storageAttachmentIds.includes(attachment.id))
           .map((attachment) => {
             if (attachment.kind !== 'pdf' || !attachment.pdfBase64) return attachment;
             return {
@@ -1801,11 +1808,11 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
               ...(combinedSystemInstructions
                 ? { systemInstructions: combinedSystemInstructions }
                 : {}),
-              // The chat boundary re-validates every field; photo references are
-              // hydrated server-side from private Storage, PDFs go to Gemini, and
-              // other documents become extracted-text context.
+              // The chat boundary re-validates every field; Storage references
+              // are hydrated server-side from private Storage, PDFs go to
+              // Gemini, and other documents become extracted-text context.
               ...(chatAttachments.length ? { attachments: chatAttachments } : {}),
-              ...(imageAttachmentIds.length ? { imageAttachmentIds } : {}),
+              ...(storageAttachmentIds.length ? { attachmentIds: storageAttachmentIds } : {}),
             };
         const chatInit: RequestInit = {
           method: 'POST',
@@ -2459,11 +2466,9 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
           size: attachment.size,
           mimeType: attachment.mimeType,
           ...(attachment.imageDataUrl ? { previewUrl: attachment.imageDataUrl } : {}),
-          // Photos uploaded straight to Storage carry only an opaque id; the
+          // Files uploaded straight to Storage carry only an opaque id; the
           // durable thread keeps display metadata, never the reference itself.
-          ...(attachment.kind === 'image' && !attachment.imageDataUrl
-            ? { storageBacked: true }
-            : {}),
+          ...(isStorageBackedAttachment(attachment) ? { storageBacked: true as const } : {}),
         }));
       const userMessageId = crypto.randomUUID();
       if (attachments.length) {

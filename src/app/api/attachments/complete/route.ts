@@ -1,12 +1,15 @@
 import {
-  isAllowedStorageImageMime,
+  attachmentKind,
   isAttachmentUuid,
-  validateImageAttachmentIds,
+  validateStorageAttachmentIds,
 } from '@/features/attachments/contracts';
 import {
   findAttachmentRecord,
+  updateAttachmentProcessing,
   updateAttachmentStatus,
 } from '@/server/attachments/records';
+import { needsProcessing, processStoredAttachment } from '@/server/attachments/processing';
+import { verifyAttachmentContent } from '@/server/attachments/process';
 import { getOwner, withOwnerCookie } from '@/server/identity/owner';
 import { isSameOriginRequest, crossOriginRejectionResponse } from '@/lib/same-origin';
 import {
@@ -18,23 +21,34 @@ import {
   readJsonBody,
 } from '@/lib/ai/rate-limit';
 import {
-  downloadObject,
   getObjectInfo,
   isSafeObjectPath,
   isStorageConfigured,
-  sniffImageMime,
+  downloadObjectWindow,
 } from '@/server/supabase/storage';
+import { resolveAttachmentLimits } from '@/server/attachments/limits';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
-/** One opaque id per photo; this route never receives image bytes. */
+/**
+ * Verification is a bounded window read plus two metadata calls, but the
+ * processing pass (text extraction, media metadata, an audio transcript) can
+ * take real time — keep it well inside Vercel's ceiling while never touching
+ * the chat route's budget.
+ */
+export const maxDuration = 120;
+/** One opaque id per file; this route never receives file bytes. */
 const COMPLETE_REQUEST_MAX_BYTES = 8 * 1024;
 
-export type CompletedImageAttachment = {
+export type CompletedAttachment = {
   id: string;
   name: string;
   mimeType: string;
   size: number;
+  kind: string;
+  processingStatus: 'ready' | 'partial' | 'failed' | 'pending';
+  processingError?: string;
+  meta?: Record<string, unknown>;
 };
 
 function errorResponse(message: string, code: string, status: number): Response {
@@ -44,10 +58,12 @@ function errorResponse(message: string, code: string, status: number): Response 
 /**
  * POST /api/attachments/complete
  *
- * Verifies one finished direct upload before Kavora treats the photo as ready.
+ * Verifies one finished direct upload before Kavora treats it as ready, then
+ * runs (once) the bounded processing pass whose result is cached on the row.
  * A browser's "upload succeeded" is never trusted on its own: the record must
- * belong to this owner, be unexpired, and the stored object must exist with the
- * declared byte size and an image payload detected from its actual bytes.
+ * belong to this owner, be unexpired, and the stored object must exist with
+ * the declared byte size and content that really is the claimed file type —
+ * detected from actual bytes, not the filename.
  */
 export async function POST(request: Request): Promise<Response> {
   if (!isSameOriginRequest(request)) return crossOriginRejectionResponse();
@@ -69,41 +85,57 @@ export async function POST(request: Request): Promise<Response> {
   const respond = (response: Response) => withOwnerCookie(response, owner);
 
   if (!isStorageConfigured()) {
-    return respond(errorResponse('Photo storage is not configured on this deployment.', 'STORAGE_UNAVAILABLE', 503));
+    return respond(errorResponse('Attachment storage is not configured on this deployment.', 'STORAGE_UNAVAILABLE', 503));
   }
 
+  const limits = resolveAttachmentLimits();
   const value = parsed.value as { id?: unknown; ids?: unknown } | null;
   const rawIds = Array.isArray(value?.ids) ? value.ids : value?.id !== undefined ? [value.id] : undefined;
-  const validated = validateImageAttachmentIds(rawIds);
+  const validated = validateStorageAttachmentIds(rawIds, limits.maxAttachments, 'Attachment');
   if (!validated.ok || validated.ids.length === 0) {
-    return respond(errorResponse(validated.ok ? 'Provide the uploaded photo id.' : validated.message, 'INVALID_ATTACHMENTS', 400));
+    return respond(errorResponse(validated.ok ? 'Provide the uploaded file id.' : validated.message, 'INVALID_ATTACHMENTS', 400));
   }
 
-  const completed: CompletedImageAttachment[] = [];
+  const completed: CompletedAttachment[] = [];
   for (const id of validated.ids) {
     if (!isAttachmentUuid(id)) {
-      return respond(errorResponse('That photo reference is invalid.', 'INVALID_ATTACHMENTS', 400));
+      return respond(errorResponse('That file reference is invalid.', 'INVALID_ATTACHMENTS', 400));
     }
     const found = await findAttachmentRecord(id, owner.ownerId);
     if (!found.ok) {
-      return respond(errorResponse('Photo storage is temporarily unavailable. Please try again.', 'STORAGE_UNAVAILABLE', 503));
+      return respond(errorResponse('File storage is temporarily unavailable. Please try again.', 'STORAGE_UNAVAILABLE', 503));
     }
     const record = found.data;
     // Unknown, foreign and deleted ids are all reported identically.
     if (!record) {
-      return respond(errorResponse('That photo upload could not be found. Attach it again.', 'ATTACHMENT_NOT_FOUND', 404));
+      return respond(errorResponse('That upload could not be found. Attach it again.', 'ATTACHMENT_NOT_FOUND', 404));
     }
     if (Date.parse(record.expiresAt) <= Date.now()) {
-      return respond(errorResponse('That photo upload expired. Attach it again.', 'ATTACHMENT_EXPIRED', 410));
+      return respond(errorResponse('That upload expired. Attach it again.', 'ATTACHMENT_EXPIRED', 410));
     }
-    if (!isAllowedStorageImageMime(record.mimeType) || !isSafeObjectPath(record.objectPath)) {
-      return respond(errorResponse('That photo upload is not a supported image.', 'INVALID_IMAGE_TYPE', 400));
+    if (record.sizeBytes > limits.maxFileBytes) {
+      return respond(
+        errorResponse(
+          'That file is larger than the supported upload limit.',
+          'ATTACHMENT_TOO_LARGE',
+          413,
+        ),
+      );
+    }
+    if (!isSafeObjectPath(record.objectPath)) {
+      return respond(errorResponse('That upload is not a supported file.', 'INVALID_ATTACHMENT_TYPE', 400));
+    }
+    // The kind is derived from the stored name + MIME (server-side truth), so
+    // a stale `media_kind` column can never mis-route content verification.
+    const kind = attachmentKind(record.originalName, record.mimeType);
+    if (!kind) {
+      return respond(errorResponse('That upload is not a supported file.', 'INVALID_ATTACHMENT_TYPE', 400));
     }
     const info = await getObjectInfo(record.objectPath);
     if (!info) {
       return respond(
         errorResponse(
-          'The photo did not finish uploading. Retry the upload.',
+          'The file did not finish uploading. Retry the upload.',
           'ATTACHMENT_NOT_UPLOADED',
           409,
         ),
@@ -112,33 +144,60 @@ export async function POST(request: Request): Promise<Response> {
     if (info.size !== record.sizeBytes) {
       return respond(
         errorResponse(
-          'The uploaded photo size does not match what was sent. Retry the upload.',
+          'The uploaded file size does not match what was sent. Retry the upload.',
           'ATTACHMENT_SIZE_MISMATCH',
           409,
         ),
       );
     }
-    // Read the first bytes back so the stored object's real format is verified,
-    // not just its declared MIME type. The whole object is already size-checked.
-    const bytes = await downloadObject(record.objectPath, { maxBytes: record.sizeBytes });
-    if (!bytes || bytes.length !== record.sizeBytes) {
+    // Read only the first bytes back so the stored object's real format is
+    // verified from its magic numbers — a 30 MB video never gets downloaded
+    // just to be checked.
+    const head = await downloadObjectWindow(record.objectPath, { maxBytes: 64 * 1024 });
+    if (!head) {
       return respond(
-        errorResponse('The photo could not be verified after upload. Retry the upload.', 'ATTACHMENT_NOT_UPLOADED', 409),
+        errorResponse('The file could not be verified after upload. Retry the upload.', 'ATTACHMENT_NOT_UPLOADED', 409),
       );
     }
-    const sniffed = sniffImageMime(bytes);
-    if (!sniffed || !isAllowedStorageImageMime(sniffed)) {
-      return respond(errorResponse('The uploaded file is not a supported image.', 'INVALID_IMAGE_TYPE', 400));
+    if (!verifyAttachmentContent(head, record.originalName, kind)) {
+      return respond(errorResponse('The uploaded file content does not match its file type.', 'INVALID_ATTACHMENT_TYPE', 400));
     }
-    const updated = await updateAttachmentStatus(record.id, owner.ownerId, 'uploaded');
-    if (!updated.ok) {
-      return respond(errorResponse('Photo storage is temporarily unavailable. Please try again.', 'STORAGE_UNAVAILABLE', 503));
+
+    if (record.status === 'pending') {
+      const updated = await updateAttachmentStatus(record.id, owner.ownerId, 'uploaded');
+      if (!updated.ok) {
+        return respond(errorResponse('File storage is temporarily unavailable. Please try again.', 'STORAGE_UNAVAILABLE', 503));
+      }
     }
+
+    // Bounded processing pass, idempotent: already-processed rows return their
+    // cached outcome, `failed` rows are retried (an upstream blip should not
+    // wedge an attachment forever), and `pending` rows run for the first time.
+    let outcome: Awaited<ReturnType<typeof processStoredAttachment>> | null = null;
+    if (needsProcessing(record)) {
+      outcome = await processStoredAttachment(record, {
+        signal: request.signal,
+        force: record.processingStatus === 'failed',
+      });
+      // Best-effort cache write: a failed persist simply means hydration runs
+      // the same bounded pass again instead of reading the cache.
+      await updateAttachmentProcessing(record.id, owner.ownerId, {
+        status: outcome.status,
+        error: outcome.error,
+        content: outcome.content,
+        meta: outcome.meta,
+      });
+    }
+
     completed.push({
       id: record.id,
       name: record.originalName,
-      mimeType: sniffed,
+      mimeType: record.mimeType,
       size: record.sizeBytes,
+      kind,
+      processingStatus: outcome?.status ?? (record.processingStatus === 'pending' ? 'pending' : record.processingStatus),
+      ...(outcome?.error ? { processingError: outcome.error } : {}),
+      ...(outcome?.meta ? { meta: outcome.meta } : {}),
     });
   }
 

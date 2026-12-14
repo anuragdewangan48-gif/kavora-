@@ -182,6 +182,8 @@ const ATTACHMENT_KINDS: readonly AttachmentKind[] = [
   'presentation',
   'archive',
   'text',
+  'audio',
+  'video',
 ];
 
 /**

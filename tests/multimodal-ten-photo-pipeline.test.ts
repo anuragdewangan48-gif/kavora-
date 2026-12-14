@@ -178,32 +178,35 @@ describe('photo and document limits', () => {
   });
 
   it('enforces the per-photo and combined photo budgets', () => {
-    expect(MAX_IMAGE_ATTACHMENT_BYTES).toBe(10 * 1024 * 1024);
-    expect(MAX_TOTAL_IMAGE_ATTACHMENT_BYTES).toBe(50 * 1024 * 1024);
+    expect(MAX_IMAGE_ATTACHMENT_BYTES).toBe(30_000_000);
+    expect(MAX_TOTAL_IMAGE_ATTACHMENT_BYTES).toBe(90_000_000);
     expect(
       validateAttachment({ name: 'big.jpg', type: 'image/jpeg', size: MAX_IMAGE_ATTACHMENT_BYTES + 1 }),
     ).toMatchObject({ ok: false });
-    // Six 9 MiB photos are individually fine but exceed the 50 MiB collection cap.
-    const six = Array.from({ length: 6 }, (_, index) => ({
+    // Four 25 MB photos are individually fine but exceed the 90 MB collection cap.
+    const four = Array.from({ length: 4 }, (_, index) => ({
       name: `p${index}.jpg`,
       type: 'image/jpeg',
-      size: 9 * 1024 * 1024,
+      size: 25_000_000,
     }));
-    expect(validateAttachmentBatch(six)).toContain(
-      'Photos must total 50 MiB or less. This selection is 54 MiB.',
+    expect(validateAttachmentBatch(four)).toContain(
+      'Photos must total 90 MB or less. This selection is 100 MB.',
     );
   });
 
-  it('keeps the document limits unchanged', () => {
+  it('applies the unified 30 MB document limits', () => {
     expect(
-      validateAttachment({ name: 'big.pdf', type: 'application/pdf', size: 3_000_001 }),
-    ).toEqual({ ok: false, message: 'File too large. Kavora currently supports files up to 3MB.' });
+      validateAttachment({ name: 'big.pdf', type: 'application/pdf', size: 30_000_001 }),
+    ).toEqual({ ok: false, message: 'File too large. Kavora supports files up to 30 MB each.' });
+    // Documents share the 90 MB combined budget with every other kind.
     const documents = [
-      { name: 'one.pdf', type: 'application/pdf', size: 2 * 1024 * 1024 + 1 },
-      { name: 'two.pdf', type: 'application/pdf', size: 2 * 1024 * 1024 },
+      { name: 'one.pdf', type: 'application/pdf', size: 30_000_000 },
+      { name: 'two.pdf', type: 'application/pdf', size: 30_000_000 },
+      { name: 'three.pdf', type: 'application/pdf', size: 30_000_000 },
+      { name: 'four.pdf', type: 'application/pdf', size: 1 },
     ];
     expect(validateAttachmentBatch(documents)).toContain(
-      'The combined attachment size must be 4 MiB or less.',
+      'Attachments must total 90 MB or less. This selection is 90.0 MB.',
     );
   });
 
@@ -497,7 +500,16 @@ describe('browser photo uploads', () => {
       if (url === '/api/attachments/complete') {
         const body = JSON.parse(String(init?.body ?? '{}')) as { id: string };
         return Response.json({
-          attachments: [{ id: body.id, name: 'photo.jpg', mimeType: 'image/jpeg', size: 16 }],
+          attachments: [
+            {
+              id: body.id,
+              name: 'photo.jpg',
+              mimeType: 'image/jpeg',
+              size: 16,
+              kind: 'image',
+              processingStatus: 'ready',
+            },
+          ],
         });
       }
       return new Response('unexpected', { status: 500 });
@@ -545,7 +557,7 @@ describe('browser photo uploads', () => {
     return new File([new Uint8Array(16)], `photo-${index}.jpg`, { type: 'image/jpeg' });
   }
 
-  it('uploads files directly with a maximum concurrency of 3, in progress and ready states', async () => {
+  it('uploads files directly with a maximum concurrency of 2, in progress and ready states', async () => {
     const server = mockUploadServer();
     vi.stubGlobal('fetch', server.fetchMock);
     vi.stubGlobal('XMLHttpRequest', server.MockXHR);
@@ -565,7 +577,8 @@ describe('browser photo uploads', () => {
         },
       },
     );
-    expect(server.peak()).toBe(3);
+    // Bounded at 2 concurrent uploads — never sequentially, never ten at once.
+    expect(server.peak()).toBe(2);
     expect(ready).toHaveLength(9);
     expect(Object.values(states).every((path) => path.at(-1) === 'ready')).toBe(true);
     // Progress is reported per item and the body is the raw File, not Base64.
