@@ -9,8 +9,8 @@
  * now sizes itself (`w-fit`), caps against the turn width
  * (`max-w-[85%]`) and keeps its natural line.
  *
- * The assistant prose keeps a real block rhythm: leading-7 line height,
- * space-y-4 between top-level blocks and a disc list with pl-5.
+ * Assistant Markdown structure is tested here; computed spacing is checked
+ * in the Playwright layout audit.
  */
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -18,7 +18,9 @@ import { createElement } from 'react';
 import { afterEach, describe, expect, it } from 'vitest';
 import { cleanup, render } from '@testing-library/react';
 import { MessageList } from '@/components/chat/MessageList';
-import { MemoizedMarkdown } from '@/components/chat/MemoizedMarkdown';
+import { MemoizedMarkdown, splitStreamingMarkdownBlocks } from '@/components/chat/MemoizedMarkdown';
+
+import { markdownFixtures, markdownSources } from './fixtures/response-markdown';
 
 afterEach(() => {
   cleanup();
@@ -98,27 +100,13 @@ describe('user message bubble sizing', () => {
     expect(row).toMatch(/align-items:\s*flex-start/);
   });
 
-  it('declares the block rhythm once, so paragraphs never double their gap', () => {
-    // Blocks are flush; the previous sibling supplies the 16px gap.
-    const pRule = ruleBlock(/\.editorial-prose\.kv-msg-prose p\s*\{/);
-    expect(pRule).toMatch(/margin:\s*0;/);
-    const flowRule = ruleBlock(/\.editorial-prose\.kv-msg-prose > \* \+ \*\s*\{/);
-    expect(flowRule).toMatch(/margin-top:\s*16px;/);
-
-    // Nothing dangles below the last block: no trailing bottom margins.
-    expect(pRule).toMatch(/margin:\s*0;/);
-    const listRule = ruleBlock(
-      /\.editorial-prose\.kv-msg-prose ul,\n\.editorial-prose\.kv-msg-prose ol\s*\{/,
-    );
-    expect(listRule).toMatch(/margin:\s*0;/);
-    expect(listRule).toMatch(/padding-left:\s*20px;/);
-    for (const selector of ['blockquote', 'pre', 'hr']) {
-      const block = ruleBlock(new RegExp(`\\.editorial-prose\\.kv-msg-prose ${selector}\\s*\\{`));
-      expect(block, `${selector} block`).toMatch(/margin:\s*0/);
-    }
-    // Headings own their rhythm under a `>` child selector, so the generic
-    // `> * + *` rule cannot silently flatten them.
-    expect(chatCss).toMatch(/\.editorial-prose\.kv-msg-prose > h2\s*\{/);
+  it('leaves block spacing to the shared prose stylesheet', () => {
+    const { container } = renderTurn('Hi');
+    const prose = container.querySelector('.kv-markdown');
+    expect(prose).not.toBeNull();
+    expect(prose?.className).not.toMatch(/space-y-|leading-/);
+    const css = readFileSync(join(process.cwd(), 'src/styles/markdown.css'), 'utf8');
+    expect(css).toMatch(/\.kv-markdown > \* \+ \*\s*\{[^}]*margin-block-start:/);
   });
 
   it('keeps the bubble right-aligned inside a strict left-aligned assistant turn', () => {
@@ -132,27 +120,20 @@ describe('user message bubble sizing', () => {
 });
 
 describe('assistant message typography', () => {
-  it('gives the assistant prose a relaxed line height and block rhythm', () => {
-    const { container } = renderTurn('Hii bro');
-    const prose = container.querySelector('.kv-msg-prose');
-    expect(prose).not.toBeNull();
-    const classes = prose!.className;
-    expect(classes).toContain('leading-7');
-    expect(classes).toContain('space-y-4');
-    expect(classes).toContain('text-left');
+  it('keeps the assistant prose left-aligned under the compatibility hook', () => {
+    const { container } = renderTurn('Hi');
+    expect(
+      container.querySelector('.editorial-prose.kv-msg-prose.kv-markdown.text-left p'),
+    ).toHaveTextContent('Reply.');
   });
 
-  it('renders Markdown lists as a real disc list with pl-5', () => {
-    const content = '- repo one\n- repo two\n- repo three';
-    const { container } = render(createElement(MemoizedMarkdown, { content }));
+  it('renders parallel items as a real unordered list without spacing utilities', () => {
+    const { container } = render(
+      createElement(MemoizedMarkdown, { content: markdownFixtures.mixed }),
+    );
     const list = container.querySelector('ul');
-    expect(list).not.toBeNull();
-    const classes = list!.className;
-    expect(classes).toContain('list-disc');
-    expect(classes).toContain('pl-5');
-    expect(classes).toContain('space-y-2');
-    // Lists must be real list items, not flattened paragraphs.
-    expect(container.querySelectorAll('li')).toHaveLength(3);
+    expect(list?.className).not.toMatch(/space-y-|pl-/);
+    expect(list?.querySelectorAll(':scope > li')).toHaveLength(2);
   });
 
   it('renders GFM tables inside the overflow-safe table wrapper', () => {
@@ -166,21 +147,18 @@ describe('assistant message typography', () => {
   it('keeps nested and ordered lists styled as lists', () => {
     const content = '1. first\n2. second\n\n   - nested a\n   - nested b';
     const { container } = render(createElement(MemoizedMarkdown, { content }));
-    expect(container.querySelector('ol')?.className).toContain('list-decimal');
+    expect(container.querySelectorAll('ol > li')).toHaveLength(2);
     expect(container.querySelector('ol ol, ul ul, ul ol, ol ul')).not.toBeNull();
   });
 
-  it('styles paragraphs so successive blocks are separated, not glued together', () => {
-    const content = 'First paragraph.\n\nSecond paragraph.\n\nThird paragraph.';
-    const { container } = render(createElement(MemoizedMarkdown, { content }));
-    const paragraphs = container.querySelectorAll('p');
-    expect(paragraphs).toHaveLength(3);
-    for (const paragraph of paragraphs) {
-      // Margin between blocks is owned by space-y-4 on the wrapper.
-      expect(paragraph.className).not.toContain('mb-');
-    }
-    const pRule = ruleBlock(/\.editorial-prose\.kv-msg-prose\s+p\s*\{/);
-    expect(pRule).toMatch(/margin:\s*0;/);
+  it('renders each paragraph as a separate sibling without presentational margins', () => {
+    const { container } = render(
+      createElement(MemoizedMarkdown, { content: markdownFixtures.definition }),
+    );
+    const paragraphs = [...container.querySelectorAll('p')];
+    expect(paragraphs).toHaveLength(2);
+    expect(paragraphs[0]?.nextElementSibling).toBe(paragraphs[1]);
+    expect(paragraphs.every((paragraph) => paragraph.className === '')).toBe(true);
   });
 
   it('gives the action icons a gap-2 rhythm below the message', () => {
@@ -201,5 +179,101 @@ describe('assistant message typography', () => {
     const bubble = container.querySelector('.user-prompt');
     expect(bubble?.className).toContain('w-fit');
     expect(bubble?.className).toContain('max-w-[85%]');
+  });
+});
+
+const renderMarkdown = (content: string, streaming = false) =>
+  createElement(MemoizedMarkdown, {
+    content,
+    streaming,
+    sources: markdownSources,
+  });
+
+// Ignore React serialization of whitespace between sibling blocks, but keep
+// all HTML, attributes and text inside each semantic block intact.
+const structure = (container: HTMLElement) =>
+  [...container.childNodes]
+    .filter((node) => node.nodeType !== Node.TEXT_NODE || node.textContent?.trim())
+    .map((node) => (node instanceof Element ? node.outerHTML : node.textContent));
+
+describe('Markdown semantics and streaming integrity', () => {
+  it('preserves headings, list numbering, nested blocks, fences and literal code whitespace', () => {
+    const { container } = render(renderMarkdown(markdownFixtures.technical));
+    expect(container.querySelector('h1')).toHaveTextContent('Replaying the event log');
+    expect(container.querySelectorAll('h2')).toHaveLength(2);
+    expect(container.querySelector('ol')).toHaveAttribute('start', '4');
+    expect(container.querySelectorAll('ol li ul > li')).toHaveLength(2);
+    expect(container.querySelectorAll('blockquote > p')).toHaveLength(2);
+    expect(container.querySelector('pre code.language-sh')?.textContent).toContain(
+      '\n\n  ./restore',
+    );
+    expect(container.querySelectorAll('pre')[1]?.textContent).toContain(
+      'offset: 2048\n\nchecksum: d8a7',
+    );
+    expect(container.querySelector('hr')).not.toBeNull();
+    expect(container.querySelector('button[aria-label="Copy code"]')).not.toBeNull();
+  });
+
+  it('renders lower headings, inline code, external links and citations semantically', () => {
+    const heading = render(renderMarkdown(markdownFixtures.explanation));
+    expect(heading.container.querySelector('h3')).toHaveTextContent('Restore drills');
+    expect(heading.container.querySelector('h4')).toHaveTextContent('Keep a record');
+    const mixed = render(renderMarkdown(markdownFixtures.mixed));
+    expect(mixed.container.querySelector('p > code')).toHaveTextContent('--dry-run');
+    const cites = render(renderMarkdown(markdownFixtures.citations));
+    expect(cites.container.querySelector('a[target="_blank"]')).toHaveAttribute(
+      'rel',
+      'noopener noreferrer',
+    );
+    const anchor = cites.container.querySelector('a[href="#source-a1-1"]');
+    expect(anchor).toHaveAttribute('title', 'example.com — Restore checklist');
+    expect(anchor).not.toHaveAttribute('target');
+  });
+
+  it.each(Object.entries(markdownFixtures))(
+    'matches ordinary rendering while streaming and after completion: %s',
+    (_name, content) => {
+      const stream = render(renderMarkdown('', true));
+      const ordinary = render(renderMarkdown(''));
+      // Include mid-line cuts as well as stable block boundaries.
+      for (let end = 37; end < content.length; end += 79) {
+        const prefix = content.slice(0, end);
+        stream.rerender(renderMarkdown(prefix, true));
+        ordinary.rerender(renderMarkdown(prefix));
+        expect(structure(stream.container)).toEqual(structure(ordinary.container));
+      }
+      ordinary.rerender(renderMarkdown(content));
+      stream.rerender(renderMarkdown(content, true));
+      expect(structure(stream.container)).toEqual(structure(ordinary.container));
+      const first = stream.container.firstElementChild;
+      stream.rerender(renderMarkdown(content));
+      expect(structure(stream.container)).toEqual(structure(ordinary.container));
+      expect(stream.container.firstElementChild).toBe(first);
+    },
+  );
+
+  it('keeps completed nodes mounted when growing the active tail', () => {
+    const content = markdownFixtures.technical;
+    const chunks = splitStreamingMarkdownBlocks(content);
+    expect(chunks.length).toBeGreaterThan(1);
+    expect(chunks.join('')).toBe(content);
+    const { container, rerender } = render(renderMarkdown(content, true));
+    const first = container.firstElementChild;
+    rerender(renderMarkdown(content + ' Keep the report for the next operator.', true));
+    expect(container.firstElementChild).toBe(first);
+  });
+
+  it('rejoins a document when later references resolve into earlier chunks', () => {
+    const link = 'Read the [restore guide][guide] and the note[^scope].';
+    const body = link + '\n\n' + markdownFixtures.technical;
+    const stream = render(renderMarkdown(body, true));
+    expect(stream.container.querySelector('a[href]')).toBeNull();
+    const content = body + '\n\n[guide]: https://example.com/restore\n\n[^scope]: Staging only.';
+    expect(splitStreamingMarkdownBlocks(content)).toEqual([content]);
+    stream.rerender(renderMarkdown(content, true));
+    const ordinary = render(renderMarkdown(content));
+    expect(structure(stream.container)).toEqual(structure(ordinary.container));
+    expect(stream.container.querySelector('a[href="https://example.com/restore"]')).not.toBeNull();
+    expect(stream.container.querySelector('[data-footnote-ref]')).not.toBeNull();
   });
 });

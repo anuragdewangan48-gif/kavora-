@@ -2,7 +2,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { POST } from '@/app/api/chat/route';
 import { GET } from '@/app/api/health/route';
 import { resetRateLimitStore } from '@/lib/ai/rate-limit';
-import { sanitizePlainText } from '@/lib/ai/plain-text';
 
 function chatRequest(
   body: unknown,
@@ -159,7 +158,7 @@ describe('POST /api/chat', () => {
 
   it('uses BYOK headers, forwards user preferences, and streams the live answer', async () => {
     const key = 'unit-test-runtime-key';
-    const answer = '## Example\n\n```ts\nexport const value = 42;\n```';
+    const answer = '## Example\n\n- Use **exactly** `value`.\n\n> The indentation matters.\n\n---\n\n~~~ts\n  export const value = 42;\n~~~';
     const upstream = mockOpenAIStream(answer);
     vi.stubEnv('OPENAI_API_KEY', 'unused-server-key');
     const events = await readEvents(
@@ -195,7 +194,7 @@ describe('POST /api/chat', () => {
         .filter(({ type }) => type === 'delta')
         .map(({ content }) => content)
         .join(''),
-    ).toBe(sanitizePlainText(answer));
+    ).toBe(answer);
     expect(events.slice(-2).map(({ type }) => type)).toEqual(['meta', 'done']);
     expect(events.some(({ type }) => type === 'artifact')).toBe(false);
     expect(events.find(({ type }) => type === 'meta')?.usage).toMatchObject({

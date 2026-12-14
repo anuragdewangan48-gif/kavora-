@@ -1,4 +1,4 @@
-import { KAVORA_SYSTEM_PROMPT, KAVORA_VOICE_SPOKEN_ONLY } from '@/config/persona';
+import { KAVORA_VOICE_SYSTEM_PROMPT, KAVORA_VOICE_SPOKEN_ONLY } from '@/config/persona';
 
 /**
  * Server-owned Gemini Live configuration.
@@ -71,7 +71,7 @@ export function buildLiveSessionConfig(): LiveSessionConfig {
     responseModalities: ['AUDIO'],
     temperature: LIVE_SESSION_TEMPERATURE,
     systemInstruction: {
-      parts: [{ text: KAVORA_SYSTEM_PROMPT }, { text: KAVORA_VOICE_SPOKEN_ONLY }],
+      parts: [{ text: KAVORA_VOICE_SYSTEM_PROMPT }, { text: KAVORA_VOICE_SPOKEN_ONLY }],
     },
     // Enables serverContent.outputTranscription so the UI can show the final
     // spoken transcript without the model having to emit text parts.

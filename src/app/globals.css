@@ -5,6 +5,7 @@
 @import '../styles/premium.css';
 @import '../styles/plugins.css';
 @import '../styles/redesign.css';
+@import '../styles/markdown.css';
 /* Imported last: the motion layer is the single authority for press timing. */
 @import '../styles/motion.css';
 
@@ -205,13 +206,6 @@ html:has(.kv-shell) body {
   border-radius: var(--radius-media, var(--radius-md, 12px));
 }
 
-.kavora-table-wrap {
-  max-width: 100%;
-  width: 100%;
-  overflow-x: auto;
-  -webkit-overflow-scrolling: touch;
-}
-
 .editorial-prose table,
 .message-turn table {
   max-width: 100%;
@@ -264,8 +258,7 @@ html[data-keyboard-open='true'] .composer-caption {
   .user-prompt,
   .editorial-prose,
   .editorial-prose pre,
-  .code-block,
-  .kavora-table-wrap {
+  .code-block {
     max-width: 100%;
     min-width: 0;
   }

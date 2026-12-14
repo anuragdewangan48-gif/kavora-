@@ -48,12 +48,9 @@ describe('markdown image safety', () => {
 
 describe('code block contracts', () => {
   it('unifies fenced code on token styling with a direct pre element', () => {
-    const markdownSource = read('src/components/chat/MemoizedMarkdown.tsx');
-    expect(markdownSource).not.toContain('bg-zinc-800');
-    expect(markdownSource).not.toContain('text-white hover:bg-zinc-700');
-    expect(markdownSource).toContain('var(--surface)');
-    expect(markdownSource).toContain('var(--hairline)');
-    expect(markdownSource).toContain('min-h-4 min-w-4');
+    const markdownCss = read('src/styles/markdown.css');
+    expect(markdownCss).toMatch(/\.kv-code-body\s*\{[^}]*background:\s*var\(--surface\)/);
+    expect(markdownCss).toMatch(/\.kv-code-body\s*\{[^}]*border:[^;]*var\(--hairline\)/);
     // The artifact-only CodeBlock component was removed with the Artifact
     // feature; fenced code now renders exclusively through MemoizedMarkdown.
     expect(() => read('src/components/chat/CodeBlock.tsx')).toThrow();
@@ -64,8 +61,8 @@ describe('code block contracts', () => {
     );
     const pre = container.querySelector('pre');
     expect(pre).not.toBeNull();
-    expect(pre!.className).toContain('bg-[var(--surface)]');
-    expect(pre!.className).toContain('border-[var(--hairline)]');
+    expect(pre).toHaveClass('kv-code-body');
+    expect(pre!.querySelector(':scope > code')).toHaveTextContent('const x = 1;');
     expect(pre!.querySelector('button')).not.toBeNull();
   });
 

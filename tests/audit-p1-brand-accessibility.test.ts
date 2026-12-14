@@ -21,7 +21,7 @@ const tokens = read('src/styles/tokens.css');
 const shell = read('src/styles/shell.css');
 const composer = read('src/styles/composer.css');
 const auth = read('src/styles/auth.css');
-const chat = read('src/styles/chat.css');
+const markdown = read('src/styles/markdown.css');
 const plugins = read('src/styles/plugins.css');
 
 const darkBlock = tokens.slice(tokens.indexOf(':root {'), tokens.indexOf('.light {'));
@@ -53,7 +53,7 @@ describe('P1.1 — dedicated --brand token per theme', () => {
       /\.kv-sidebar \.sidebar-plugin-link\.active\s*\{[^}]*color:\s*var\(--brand\)/,
     );
     // Links inside assistant prose.
-    expect(chat).toMatch(/\.editorial-prose\.kv-msg-prose a\s*\{[^}]*color:\s*var\(--brand\)/);
+    expect(markdown).toMatch(/\.kv-markdown a\s*\{[^}]*color:\s*var\(--brand\)/);
   });
 });
 

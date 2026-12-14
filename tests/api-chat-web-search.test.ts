@@ -276,10 +276,8 @@ describe('POST /api/chat with web search', () => {
     expect(system).toContain('never invent citations, quotations, URLs, or current facts');
     expect(system).toContain('briefly qualify');
     expect(system).not.toContain('If the results do not answer the question, say so plainly');
-    expect(system).toContain('Markdown headings and bullet points');
-    expect(system).toContain(
-      'overrides earlier no-headings, no-section, and no-table styling rules',
-    );
+    expect(system).toContain('Markdown headings only when there are meaningful sections');
+    expect(system).toContain('Number sequential steps and use bullets for parallel items');
     expect(system).toContain('database-style table of sources unless the user explicitly asks');
     expect(system).toContain(
       'When sources conflict, state the material disagreement in the answer and explain how it affects the conclusion.',

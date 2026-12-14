@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { POST } from '@/app/api/live-token/route';
-import { KAVORA_SYSTEM_PROMPT } from '@/config/persona';
+import { KAVORA_VOICE_SPOKEN_ONLY, KAVORA_VOICE_SYSTEM_PROMPT } from '@/config/persona';
 import {
   DEFAULT_LIVE_MODEL,
   LIVE_SESSION_TEMPERATURE,
@@ -109,7 +109,10 @@ describe('POST /api/live-token', () => {
     expect(upstreamBody.liveConnectConstraints.config.temperature).toBe(LIVE_SESSION_TEMPERATURE);
     expect(upstreamBody.liveConnectConstraints.config.responseModalities).toEqual(['AUDIO']);
     expect(upstreamBody.liveConnectConstraints.config.systemInstruction.parts[0]!.text).toBe(
-      KAVORA_SYSTEM_PROMPT,
+      KAVORA_VOICE_SYSTEM_PROMPT,
+    );
+    expect(upstreamBody.liveConnectConstraints.config.systemInstruction.parts[1]!.text).toBe(
+      KAVORA_VOICE_SPOKEN_ONLY,
     );
     expect(upstreamBody.liveConnectConstraints.config.outputAudioTranscription).toEqual({});
     const declaration =

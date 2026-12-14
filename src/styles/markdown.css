@@ -1,0 +1,268 @@
+/* Shared assistant Markdown. Keep blocks as direct siblings even while streaming.
+   The next block owns the gap; there are no first or last edge margins. */
+.kv-markdown {
+  --kv-block-gap: var(--space-4);
+  --kv-section-gap: var(--space-6);
+  --kv-item-gap: var(--space-2);
+  min-width: 0;
+  max-width: 100%;
+  font-family: var(--font-ui);
+  font-size: 16px;
+  line-height: 1.7;
+  font-weight: 400;
+  letter-spacing: -0.003em;
+  overflow-wrap: anywhere;
+  word-break: normal;
+}
+
+.kv-markdown :where(p, ul, ol, li, blockquote, pre, hr, h1, h2, h3, h4, h5, h6) {
+  margin: 0;
+}
+
+.kv-markdown > * + * {
+  margin-block-start: var(--kv-block-gap);
+}
+
+.kv-markdown > * + :is(h1, h2, h3, h4, h5, h6, hr) {
+  margin-block-start: var(--kv-section-gap);
+}
+
+.kv-markdown > :is(h1, h2, h3, h4, h5, h6) + :not(hr) {
+  margin-block-start: var(--kv-item-gap);
+}
+
+.kv-markdown :where(h1, h2, h3) {
+  font-family: var(--font-display);
+  font-weight: 450;
+  line-height: 1.25;
+}
+
+.kv-markdown h1 {
+  font-size: 1.75em;
+  letter-spacing: -0.025em;
+}
+.kv-markdown h2 {
+  font-size: 1.4375em;
+  letter-spacing: -0.02em;
+}
+.kv-markdown h3 {
+  font-size: 1.1875em;
+  letter-spacing: -0.015em;
+}
+.kv-markdown :is(h4, h5, h6) {
+  font-size: 1em;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
+.kv-markdown :is(ul, ol) {
+  padding-inline-start: var(--space-5);
+}
+.kv-markdown ul {
+  list-style: disc outside;
+}
+.kv-markdown ol {
+  list-style: decimal outside;
+}
+.kv-markdown li ul {
+  list-style-type: circle;
+}
+.kv-markdown li {
+  padding-inline-start: var(--space-1);
+}
+.kv-markdown li::marker {
+  color: var(--text-muted);
+}
+.kv-markdown li + li,
+.kv-markdown :is(li, blockquote) > * + *,
+.kv-markdown li > :is(ul, ol) {
+  margin-block-start: var(--kv-item-gap);
+}
+
+.kv-markdown strong {
+  font-weight: 600;
+}
+
+.kv-markdown :not(pre) > code {
+  font-family: var(--font-code);
+  font-size: 0.875em;
+  padding: 2px 5px;
+  border-radius: 6px;
+  background: var(--surface);
+  border: 1px solid var(--hairline);
+  overflow-wrap: anywhere;
+}
+
+.kv-markdown a {
+  color: var(--brand);
+  text-decoration-line: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 0.18em;
+  text-decoration-color: color-mix(in srgb, var(--text) 38%, transparent);
+  transition: text-decoration-color 120ms var(--ease-standard);
+}
+
+.kv-markdown a:hover {
+  text-decoration-color: var(--text);
+}
+
+.kv-markdown blockquote {
+  padding: 0 0 0 16px;
+  border-left: 2px solid color-mix(in srgb, var(--accent) 52%, var(--border));
+  color: var(--text-muted);
+}
+
+.kv-markdown hr {
+  border: 0;
+  border-top: 1px solid var(--hairline);
+}
+
+/* Tables stay inside the reading column and scroll themselves, never the page. */
+.kv-markdown .kv-msg-table-wrap {
+  width: 100%;
+  max-width: 100%;
+  border-radius: 12px;
+  border: 1px solid var(--hairline);
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  -webkit-overflow-scrolling: touch;
+}
+
+.kv-markdown table {
+  border-collapse: collapse;
+  width: 100%;
+  font-size: 14px;
+  line-height: 22px;
+}
+
+.kv-markdown th {
+  background: var(--surface);
+  font-size: 13px;
+  line-height: 20px;
+  font-weight: 600;
+  padding: 9px 12px;
+  text-align: left;
+  border-bottom: 1px solid var(--hairline);
+  white-space: nowrap;
+}
+
+.kv-markdown td {
+  padding: 9px 12px;
+  border-bottom: 1px solid var(--hairline);
+  vertical-align: top;
+}
+
+.kv-markdown tr:last-child td {
+  border-bottom: 0;
+}
+
+/* --------------------------------------------------------------------------
+   Inline citations — footnotes, not badges
+   -------------------------------------------------------------------------- */
+.kv-markdown a.citation-ref.kv-msg-citation,
+.kv-msg-citation {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: auto;
+  height: 18px;
+  min-width: 18px;
+  min-height: 18px;
+  padding: 0 4px;
+  margin: 0 2px;
+  border: 1px solid var(--hairline);
+  border-radius: 5px;
+  background: var(--surface);
+  color: var(--text-muted);
+  font-size: 12px;
+  line-height: 18px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  text-decoration: none;
+  vertical-align: 0.08em;
+}
+
+.kv-markdown a.citation-ref.kv-msg-citation:hover,
+.kv-msg-citation:hover {
+  background: var(--hover);
+  border-color: var(--border);
+  color: var(--text);
+  text-decoration: none;
+}
+
+.kv-code-body {
+  position: relative;
+  max-width: 100%;
+  padding: var(--space-4) var(--space-5);
+  border: 1px solid var(--hairline);
+  border-radius: 12px;
+  background: var(--surface);
+  font-family: var(--font-code);
+  font-size: 13px;
+  line-height: 20px;
+  white-space: pre;
+  overflow-wrap: normal;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+}
+
+.kv-code-body code {
+  display: block;
+  clear: both;
+  font: inherit;
+}
+
+/* A dedicated control row keeps the button off long, unwrapped code lines. */
+pre.kv-code-body > .kv-code-copy {
+  display: grid;
+  place-items: center;
+  float: inline-end;
+  position: sticky;
+  inset-inline-end: 0;
+  width: 24px;
+  height: 24px;
+  margin-block: calc(-1 * var(--space-1)) var(--space-1);
+  z-index: 1;
+  border-radius: 8px;
+  color: var(--text-faint);
+}
+
+.kv-code-copy svg {
+  width: 16px;
+  height: 16px;
+}
+
+@media (pointer: coarse) {
+  pre.kv-code-body > .kv-code-copy {
+    width: 44px;
+    height: 44px;
+  }
+}
+
+pre.kv-code-body > .kv-code-copy:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+
+@media (max-width: 768px) {
+  .kv-markdown h1 {
+    font-size: 1.5625em;
+  }
+  .kv-markdown h2 {
+    font-size: 1.3125em;
+  }
+  .kv-markdown h3 {
+    font-size: 1.125em;
+  }
+  .kv-markdown table {
+    font-size: 13px;
+    line-height: 20px;
+  }
+  .kv-markdown :is(th, td) {
+    padding: var(--space-2) 10px;
+  }
+  .kv-code-body {
+    padding: var(--space-3);
+    border-radius: 10px;
+  }
+}

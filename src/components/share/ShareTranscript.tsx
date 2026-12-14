@@ -29,7 +29,7 @@ function SharedMessage({ message }: { message: ShareMessage }) {
   return (
     <article className="kv-share-turn">
       <p className="kv-share-role">{message.role === 'user' ? 'You' : 'Kavora'}</p>
-      <div className="kv-share-body">
+      <div className="kv-share-body kv-markdown">
         <MemoizedMarkdown content={message.content} />
       </div>
     </article>

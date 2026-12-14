@@ -11,9 +11,12 @@ import { buildEvidenceBlock } from '@/lib/ai/evidence';
 import { buildPromptBlock, extractFindings } from '@/server/plugins/runtime/verification';
 
 describe('natural AI writing contract', () => {
-  it('keeps the core system prompt concise and preserves longform formatting rules', () => {
+  it('uses the common formatting rules without a separate long-form template', () => {
     expect(KAVORA_SYSTEM_PROMPT).toContain('Respond naturally and directly');
-    expect(KAVORA_LONGFORM_WRITING_RULES).toContain('use clean Markdown bullet points for lists');
+    expect(KAVORA_SYSTEM_PROMPT).toContain(
+      'Number sequential steps and use bullets for parallel items',
+    );
+    expect(KAVORA_LONGFORM_WRITING_RULES).not.toContain('plain-text section labels');
     expect(KAVORA_LONGFORM_WRITING_RULES).not.toContain('plain-text-only contract');
     expect(KAVORA_SYSTEM_PROMPT).not.toMatch(/Cite sources with the identifiers/i);
     expect(KAVORA_SYSTEM_PROMPT).not.toContain('Mandatory thinking block');

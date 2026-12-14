@@ -330,10 +330,8 @@ export const MessageTurn = memo(function MessageTurn({
           </div>
         </details>
       )}
-      {/* space-y-4 owns the rhythm between top-level blocks; each block drops
-          its own bottom margin (see chat.css) so the two never double up. */}
       <div
-        className="editorial-prose kv-msg-prose space-y-4 text-left leading-7"
+        className="editorial-prose kv-msg-prose kv-markdown text-left"
         data-streaming-indicator={showProseStreaming ? 'true' : undefined}
       >
         <MemoizedMarkdown

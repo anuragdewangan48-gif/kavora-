@@ -42,8 +42,7 @@ import {
 } from '@/server/attachments/process';
 import { extractPdf } from '@/server/attachments/pdf';
 import { mimeTypeFromDataUrl, type PreparedAttachment } from '@/features/attachments/contracts';
-import { sanitizePlainText } from '@/lib/ai/plain-text';
-import { THOUGHT_PROTOCOL_PROMPT, ThoughtContentSanitizer } from '@/lib/ai/thought-stream';
+import { THOUGHT_PROTOCOL_PROMPT } from '@/lib/ai/thought-stream';
 import { computeDagStages } from '@/server/orchestrator/dag-runner';
 import {
   WEB_SEARCH_ERROR_MESSAGES,
@@ -1806,7 +1805,6 @@ const WEB_SEARCH_RULES = [
   'For the final answer, clearly distinguish retrieved facts from background knowledge and inference; never invent citations, quotations, URLs, or current facts. If an essential claim remains uncertain or may be outdated, briefly qualify that claim rather than dwelling on missing data.',
   'Write clean, conversational prose without numbered footnotes, bracketed numeric citations, or internal source IDs.',
   'When a source supports a claim, attribute it naturally in the sentence (for example, "According to Reuters, ...") or use a descriptive inline Markdown link to that result’s exact URL. Only link to or attribute a result for claims it actually supports; never invent or modify a URL.',
-  'For Web Search, write a clean, readable report with Markdown headings and bullet points as appropriate, and honor any explicitly requested format. This Web Search formatting overrides earlier no-headings, no-section, and no-table styling rules.',
   'Never output a database-style table of sources unless the user explicitly asks for one.',
   'When sources conflict, state the material disagreement in the answer and explain how it affects the conclusion.',
 ].join('\n');
@@ -2259,41 +2257,15 @@ export function createChatStream(
   if (externalSignal?.aborted) abortFromRequest();
   else externalSignal?.addEventListener('abort', abortFromRequest, { once: true });
 
-  // Search answers are reports; do not strip their Markdown headings and lists.
-  const streamSanitizer = new ThoughtContentSanitizer({
-    preserveMarkdownStructure: Boolean(request.webSearch),
-  });
-
   return new ReadableStream<Uint8Array>({
     start(controller) {
       let terminalEmitted = false;
       let pendingPageReadCompletion: Extract<ChatStreamEvent, { type: 'search' }> | null = null;
-      const flushSanitizedTail = () => {
-        if (cancelled || abortController.signal.aborted) return;
-        const tail = streamSanitizer.push('', true);
-        if (!tail) return;
-        try {
-          controller.enqueue(
-            encoder.encode(`data: ${JSON.stringify({ type: 'delta', content: tail })}\n\n`),
-          );
-        } catch {
-          cancelled = true;
-          abortController.abort();
-        }
-      };
-
+      // Written deltas are Markdown, not plain text. The API stream interceptor
+      // already handles protocol reasoning envelopes before they reach the UI.
       const emit = (incoming: ChatStreamEvent) => {
         if (cancelled || abortController.signal.aborted || terminalEmitted) return;
         if (incoming.type === 'reasoning' && !request.extendedThinking) return;
-        if (incoming.type === 'meta' || incoming.type === 'done') {
-          flushSanitizedTail();
-          if (cancelled || abortController.signal.aborted) return;
-        }
-        if (incoming.type === 'delta') {
-          const clean = streamSanitizer.push(incoming.content);
-          if (!clean) return;
-          incoming = { ...incoming, content: clean };
-        }
         const event =
           incoming.type === 'reasoning'
             ? { ...incoming, step: conciseReasoningSentence(incoming.step) }
@@ -2314,7 +2286,6 @@ export function createChatStream(
       };
 
       const finish = () => {
-        if (!terminalEmitted) flushSanitizedTail();
         externalSignal?.removeEventListener('abort', abortFromRequest);
         if (!cancelled) {
           try {
@@ -3182,8 +3153,6 @@ export function createChatStream(
           }
 
           if (abortController.signal.aborted) return;
-
-          finalText = sanitizePlainText(finalText);
 
           emit({
             type: 'meta',

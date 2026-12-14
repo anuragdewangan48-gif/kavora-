@@ -210,7 +210,11 @@ describe('Agent 7: globals.css multi-color chatbar & mobile responsive utilities
     // Markdown images and tables never overflow mobile viewports
     expect(mobileSection).toMatch(/\.editorial-prose img[\s\S]*?max-width:\s*100%;/);
     expect(mobileSection).toMatch(/\.editorial-prose table[\s\S]*?max-width:\s*100%;/);
-    expect(mobileSection).toContain('.kavora-table-wrap');
+    const markdownCss = readFileSync(join(projectRoot, 'src/styles/markdown.css'), 'utf8');
+    expect(globalsCss).toContain("@import '../styles/markdown.css'");
+    expect(markdownCss).toMatch(
+      /\.kv-markdown \.kv-msg-table-wrap\s*\{[^}]*max-width:\s*100%;[^}]*overflow-x:\s*auto;/,
+    );
   });
 
   it('defines theme-scoped --text-faint and --hairline in dark and light themes plus 4px spacing & rail geometry tokens', () => {

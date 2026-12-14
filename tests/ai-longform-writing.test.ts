@@ -6,11 +6,16 @@
  * when the professional long-form writing contract is attached, when it is
  * deliberately withheld (so simple answers stay short), and that the contract
  * itself carries the researched quality rules (answer-first, anti-slop
- * blocklist, plain-text structure, honesty). They do not measure model
+ * blocklist, shared Markdown structure, honesty). They do not measure model
  * intelligence against a real provider; that needs a live keyed evaluation.
  */
 import { describe, expect, it, vi } from 'vitest';
-import { KAVORA_LONGFORM_WRITING_RULES, KAVORA_SYSTEM_PROMPT } from '@/config/persona';
+import {
+  KAVORA_LONGFORM_WRITING_RULES,
+  KAVORA_RESPONSE_FORMATTING,
+  KAVORA_SYSTEM_PROMPT,
+  KAVORA_VOICE_SYSTEM_PROMPT,
+} from '@/config/persona';
 import { createChatStream, systemPromptFor } from '@/lib/ai/engine';
 import { detectAnswerDepth, latestUserContent } from '@/lib/ai/longform-intent';
 import type { ValidatedChatRequest } from '@/lib/ai/validation';
@@ -153,9 +158,21 @@ describe('deep-answer writing contract content', () => {
     expect(KAVORA_LONGFORM_WRITING_RULES).toContain('concrete next steps');
   });
 
-  it('keeps clean formatting: bare section labels and Markdown bullets for lists', () => {
-    expect(KAVORA_LONGFORM_WRITING_RULES).toContain('plain-text section labels');
-    expect(KAVORA_LONGFORM_WRITING_RULES).toContain('use clean Markdown bullet points for lists');
+  it('shares adaptive Markdown instructions across written modes but not voice', () => {
+    expect(KAVORA_SYSTEM_PROMPT).toContain(KAVORA_RESPONSE_FORMATTING);
+    expect(KAVORA_VOICE_SYSTEM_PROMPT).not.toContain(KAVORA_RESPONSE_FORMATTING);
+    expect(KAVORA_LONGFORM_WRITING_RULES).not.toContain('plain-text section labels');
+    expect(KAVORA_RESPONSE_FORMATTING).toContain('Number sequential steps');
+    for (const model of ['kavora', 'kavora-pro', 'kavora-light'] as const) {
+      for (const extendedThinking of [false, true]) {
+        const prompt = systemPromptFor({
+          messages: [{ role: 'user', content: 'What is SQLite?' }],
+          modelId: model,
+          extendedThinking,
+        });
+        expect(prompt.split(KAVORA_RESPONSE_FORMATTING)).toHaveLength(2);
+      }
+    }
   });
 
   it('carries the researched anti-slop blocklist', () => {
@@ -175,8 +192,7 @@ describe('deep-answer writing contract content', () => {
   it('demands precision and forbids invented filler content', () => {
     expect(KAVORA_LONGFORM_WRITING_RULES).toContain('specific numbers, names, dates');
     expect(KAVORA_LONGFORM_WRITING_RULES).toContain('Never invent figures');
-    expect(KAVORA_LONGFORM_WRITING_RULES).toContain('End on one beat');
-    expect(KAVORA_LONGFORM_WRITING_RULES).toContain('No summary paragraph after the takeaway');
+    expect(KAVORA_RESPONSE_FORMATTING).toContain('Do not append an automatic summary');
   });
 
   it('scopes the override so everyday answers keep the concise rules', () => {
