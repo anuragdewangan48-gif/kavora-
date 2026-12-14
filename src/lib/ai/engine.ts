@@ -1899,7 +1899,8 @@ async function runCorrectionPass(input: {
         text += chunk;
         if (text.length > 12_000) break;
       }
-      const cleaned = sanitizePlainText(text).trim();
+      // The corrected answer is rendered as Markdown, just like the draft.
+      const cleaned = text.trim();
       if (cleaned.length >= 40) return cleaned;
     } catch {
       // Try next lane.
