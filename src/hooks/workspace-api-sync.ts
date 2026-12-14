@@ -46,21 +46,84 @@ const fingerprint = (m: Message) =>
 const KEEPALIVE_BODY_LIMIT = 60_000;
 const safeKeepalive = (body: string | undefined): boolean =>
   body === undefined || new TextEncoder().encode(body).byteLength <= KEEPALIVE_BODY_LIMIT;
+export type WorkspaceSyncError = Error & {
+  status?: number;
+  code: string;
+  endpoint: string;
+  operation: string;
+  threadVersion?: number;
+  durationMs: number;
+  transient: boolean;
+};
+
 const request = async <T>(url: string, init?: RequestInit, keepalive = false): Promise<T> => {
+  const startedAt = performance.now();
   const body = typeof init?.body === 'string' ? init.body : undefined;
-  const response = await fetch(url, {
-    credentials: 'include',
-    ...init,
-    ...(keepalive && safeKeepalive(body) ? { keepalive: true } : {}),
-  });
-  if (!response.ok) {
-    const error = new Error(
-      `Workspace database unavailable: ${response.status}`,
-    ) as Error & { status?: number };
-    error.status = response.status;
-    throw error;
+  const method = init?.method ?? 'GET';
+  let threadVersion: number | undefined;
+  if (body) {
+    try {
+      const parsed = JSON.parse(body) as { expectedVersion?: unknown };
+      if (typeof parsed.expectedVersion === 'number') threadVersion = parsed.expectedVersion;
+    } catch {
+      // Request bodies are generated internally; diagnostics must never include them.
+    }
   }
-  return response.json() as Promise<T>;
+  const endpoint = new URL(
+    url,
+    typeof location === 'undefined' ? 'https://kavora.invalid' : location.href,
+  ).pathname;
+  const failure = (code: string, status?: number, transient = false, cause?: unknown) => {
+    const error = new Error(
+      status
+        ? `Workspace database unavailable: ${status}`
+        : `Workspace persistence request failed (${code}).`,
+      { cause },
+    ) as WorkspaceSyncError;
+    Object.assign(error, {
+      code,
+      status,
+      endpoint,
+      operation: method.toUpperCase(),
+      threadVersion,
+      durationMs: Math.round(performance.now() - startedAt),
+      transient,
+    });
+    return error;
+  };
+  let response: Response;
+  try {
+    response = await fetch(url, {
+      credentials: 'include',
+      ...init,
+      ...(keepalive && safeKeepalive(body) ? { keepalive: true } : {}),
+    });
+  } catch (cause) {
+    const aborted = cause instanceof DOMException && cause.name === 'AbortError';
+    throw failure(aborted ? 'ABORTED' : 'NETWORK_ERROR', undefined, !aborted, cause);
+  }
+  if (!response.ok) {
+    let code = `HTTP_${response.status}`;
+    try {
+      const payload = (await response.clone().json()) as { error?: { code?: unknown } };
+      if (typeof payload.error?.code === 'string') code = payload.error.code;
+    } catch {
+      // Status remains sufficient when the server returned a non-JSON response.
+    }
+    const transient =
+      response.status === 408 ||
+      response.status === 425 ||
+      response.status === 429 ||
+      response.status >= 500;
+    throw failure(code, response.status, transient);
+  }
+  try {
+    return (await response.json()) as T;
+  } catch (cause) {
+    // A malformed/lost response is uncertain for writes. Callers reconcile
+    // append-only mutations with a fresh detail read before attempting again.
+    throw failure('INVALID_RESPONSE', response.status, method !== 'GET', cause);
+  }
 };
 const write = <T>(url: string, method: string, body: unknown, keepalive = false): Promise<T> =>
   request<T>(
@@ -280,17 +343,75 @@ export function createWorkspaceApiSync() {
         };
       };
       const append = async (target: ThreadLink, onProgress: () => void): Promise<void> => {
-        for (let offset = target.messages.length; offset < inputs.length; offset += 50) {
-          const appended = await write<{ thread: RemoteThread; messages: RemoteMessage[] }>(
-            urlFor(target.remoteId),
-            'PATCH',
-            { expectedVersion: target.version, messages: inputs.slice(offset, offset + 50) },
-            keepalive,
-          );
-          target.version = appended.thread.version;
-          target.messages = fingerprints.slice(0, offset + 50);
-          target.messageIds = [...(target.messageIds ?? []), ...appended.messages.map((m) => m.id)];
-          onProgress();
+        let offset = target.messages.length;
+        let conflictRetries = 0;
+        while (offset < inputs.length) {
+          try {
+            const appended = await write<{ thread: RemoteThread; messages: RemoteMessage[] }>(
+              urlFor(target.remoteId),
+              'PATCH',
+              { expectedVersion: target.version, messages: inputs.slice(offset, offset + 50) },
+              keepalive,
+            );
+            target.version = appended.thread.version;
+            target.messages = fingerprints.slice(0, offset + appended.messages.length);
+            target.messageIds = [
+              ...(target.messageIds ?? []),
+              ...appended.messages.map((m) => m.id),
+            ];
+            offset = target.messages.length;
+            onProgress();
+          } catch (writeError) {
+            const syncError = writeError as Partial<WorkspaceSyncError>;
+            if (
+              syncError.status !== 409 &&
+              !syncError.transient &&
+              syncError.code !== 'INVALID_RESPONSE'
+            ) {
+              throw writeError;
+            }
+            // A PATCH may have committed before its response was lost. Never
+            // blindly replay an append: read the authoritative log first and
+            // adopt matching rows (and their server IDs) before retrying.
+            const detail = await request<Detail>(urlFor(target.remoteId));
+            const remoteFingerprints = detail.messages.map(fingerprint);
+            const knownPrefixMatches = target.messages.every(
+              (value, index) => remoteFingerprints[index] === value,
+            );
+            const desiredPrefixMatches =
+              remoteFingerprints.length <= fingerprints.length &&
+              remoteFingerprints.every((value, index) => value === fingerprints[index]);
+            if (!knownPrefixMatches || !desiredPrefixMatches) {
+              if (syncError.status === 409) {
+                // A different writer appended a different turn. Persist the
+                // observed head, then let the next bounded sync pass take the
+                // existing safe replacement path instead of replaying PATCH.
+                target.version = detail.thread.version;
+                target.messages = remoteFingerprints;
+                target.messageIds = detail.messages.map((message) => message.id);
+                onProgress();
+                Object.assign(syncError, { transient: true });
+              }
+              throw writeError;
+            }
+            const committed = remoteFingerprints.length > offset;
+            target.version = detail.thread.version;
+            target.messages = remoteFingerprints;
+            target.messageIds = detail.messages.map((message) => message.id);
+            if (committed) {
+              offset = target.messages.length;
+              onProgress();
+            } else if (syncError.status === 409 && conflictRetries < 1) {
+              // A 409 may be the thread version check or the PostgREST
+              // repository compare-and-swap. Reissue once from this freshly
+              // read, matching append-only prefix; repeated conflicts stop.
+              conflictRetries++;
+              offset = target.messages.length;
+            } else {
+              if (syncError.status === 409) Object.assign(syncError, { transient: true });
+              throw writeError;
+            }
+          }
         }
       };
       if (!link) {
@@ -301,7 +422,9 @@ export function createWorkspaceApiSync() {
       // PATCH cannot edit/remove messages. Keep the old link authoritative
       // until the replacement has every batch. Until promotion the replacement
       // is a cleanup candidate, so a reload cannot hydrate a partial duplicate.
-      const diverged = link.messages.some((value, i) => value !== fingerprints[i]);
+      const diverged =
+        link.messages.length > fingerprints.length ||
+        link.messages.some((value, i) => value !== fingerprints[i]);
       if (diverged) {
         const oldId = link.remoteId;
         const replacement = await createLink();
