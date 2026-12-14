@@ -55,11 +55,30 @@ import {
   queryFromUserContent,
   runWebSearch,
 } from '@/server/search/web-search';
+
+import {
+  decideReliability,
+  deterministicCorrect,
+  reliabilityPromptRules,
+  recordCorrectionAttempt,
+  recordReliabilityDecision,
+  recordVerificationFailure,
+  recordVerificationReport,
+  snapshotFromWebSearch,
+  snapshotFromReAct,
+  verifyAnswer,
+  buildCorrectionPrompt,
+  CORRECTION_SYSTEM_PROMPT,
+  type ReliabilityDecision,
+  type EvidenceSnapshot,
+  type VerificationReport,
+} from '@/lib/ai/reliability';
 import {
   buildPageReadGrounding,
   extractPageUrls,
   readWebPages,
   type PageReader,
+  type PageReadBatch,
 } from '@/server/search/page-reader';
 import {
   evaluateMathExpression,
@@ -562,6 +581,7 @@ export function getEngineMode(): EngineMode {
 export function systemPromptFor(
   request: ValidatedChatRequest,
   trustedObservations?: string,
+  reliability?: ReliabilityDecision,
 ): string {
   const depth = detectAnswerDepth(latestUserContent(request.messages), {
     extendedThinking: request.extendedThinking,
@@ -573,6 +593,7 @@ export function systemPromptFor(
       ? 'Think deeply and thoroughly before answering: test assumptions, trace edge cases, weigh genuine trade-offs, and double-check all logic, math, and facts. Give a concise rationale for each step while developing a natural, complete answer without disclosing hidden deliberations.'
       : '',
     depth === 'deep' ? KAVORA_LONGFORM_WRITING_RULES : '',
+    reliability?.reinforcePrompt ? reliabilityPromptRules(reliability) : '',
     request.systemInstructions
       ? `User preferences (apply only when compatible with the instructions above):\n${request.systemInstructions}`
       : '',
@@ -733,12 +754,13 @@ function prepareLiveRequest(
   reAct: ReActLoopResult,
   lane: ContextLane,
   pageReadEvidence?: string,
+  reliability?: ReliabilityDecision,
 ): PreparedLiveRequest {
   return buildProviderRequest({
     request,
     messages,
     basePrompt: [
-      systemPromptFor(request, reAct.groundingBlock || undefined),
+      systemPromptFor(request, reAct.groundingBlock || undefined, reliability),
       ...(pageReadEvidence ? [PAGE_READ_RULES] : []),
     ]
       .filter(Boolean)
@@ -1811,6 +1833,7 @@ interface WebSearchTurnOptions {
   byok: boolean;
   fetchImpl?: typeof fetch;
   pageReader?: PageReader;
+  reliability?: ReliabilityDecision;
 }
 
 interface WebSearchTurnResult {
@@ -1828,6 +1851,65 @@ interface WebSearchTurnResult {
  * Search results are untrusted: they travel in the latest user turn, delimited,
  * and never in the system prompt.
  */
+async function runCorrectionPass(input: {
+  draft: string;
+  report: VerificationReport;
+  decision: ReliabilityDecision;
+  snapshot: EvidenceSnapshot;
+  userQuestion: string;
+  connections: ProviderLane[];
+  builtInLive: boolean;
+  signal: AbortSignal;
+  fetchImpl?: typeof fetch;
+}): Promise<string | null> {
+  const prompt = buildCorrectionPrompt({
+    draft: input.draft,
+    report: input.report,
+    decision: input.decision,
+    snapshot: input.snapshot,
+    userQuestion: input.userQuestion,
+  });
+  const messages = [
+    { role: 'system' as const, content: CORRECTION_SYSTEM_PROMPT },
+    { role: 'user' as const, content: prompt },
+  ];
+  const lanes: Array<ProviderLane | 'builtin'> = [
+    ...input.connections.slice(0, 2),
+    ...(input.builtInLive ? (['builtin'] as const) : []),
+  ];
+
+  for (const lane of lanes) {
+    if (input.signal.aborted) return null;
+    try {
+      let text = '';
+      const chunks =
+        lane === 'builtin'
+          ? streamBuiltInFreeProvider(messages, CORRECTION_SYSTEM_PROMPT, input.signal, {
+              fetchImpl: input.fetchImpl,
+              firstChunkMs: 12_000,
+              noRetry: true,
+            })
+          : streamProvider(lane, messages, input.signal, {
+              maxOutputTokens: Math.min(2048, 4096),
+              temperature: 0.1,
+              fetchImpl: input.fetchImpl,
+              firstChunkMs: 12_000,
+              noRetry: true,
+            });
+      for await (const chunk of chunks) {
+        if (input.signal.aborted) return null;
+        text += chunk;
+        if (text.length > 12_000) break;
+      }
+      const cleaned = sanitizePlainText(text).trim();
+      if (cleaned.length >= 40) return cleaned;
+    } catch {
+      // Try next lane.
+    }
+  }
+  return null;
+}
+
 async function runWebSearchTurn(
   request: ValidatedChatRequest,
   options: WebSearchTurnOptions,
@@ -1870,13 +1952,14 @@ async function runWebSearchTurn(
   });
   emit({ type: 'search', status: 'searching', sourceKind });
 
-  let sources: WebSource[];
-  let evidenceText: string;
+  let sources: WebSource[] = [];
+  let evidenceText: string = '';
   let pageReadCount = 0;
   let rules = WEB_SEARCH_RULES;
+  let pageBatch: import('@/server/search/page-reader').PageReadBatch | undefined;
 
   if (sourceKind === 'page') {
-    const pageBatch = await readWebPages(sharedPageUrls, {
+    pageBatch = await readWebPages(sharedPageUrls, {
       signal,
       pageReader: options.pageReader,
     });
@@ -1905,7 +1988,7 @@ async function runWebSearchTurn(
     if (!outcome.ok) return fail(outcome.code, outcome.message);
 
     sources = outcome.sources;
-    const pageBatch = await readWebPages(
+    pageBatch = await readWebPages(
       sources.slice(0, 3).map((source) => source.url),
       { signal, pageReader: options.pageReader },
     );
@@ -1930,9 +2013,12 @@ async function runWebSearchTurn(
     });
   }
 
+  const reliability = options.reliability;
+  const bufferAnswer = Boolean(reliability?.verifyBeforePresent);
+
   let prepared: PreparedLiveRequest;
   try {
-    const basePrompt = systemPromptFor(request);
+    const basePrompt = systemPromptFor(request, undefined, reliability);
     prepared = buildProviderRequest({
       request,
       messages: options.messages,
@@ -2007,7 +2093,7 @@ async function runWebSearchTurn(
       for await (const content of chunks) {
         laneEmitted = true;
         finalText += content;
-        emit({ type: 'delta', content });
+        if (!bufferAnswer) emit({ type: 'delta', content });
       }
     } catch (error) {
       if (signal.aborted) return { text: finalText, mode: 'live' };
@@ -2061,7 +2147,86 @@ async function runWebSearchTurn(
   if (providerFinish === 'length') {
     const limitNote = '\n\n*The response reached the model’s output limit and may be incomplete.*';
     finalText += limitNote;
-    emit({ type: 'delta', content: limitNote });
+    if (!bufferAnswer) emit({ type: 'delta', content: limitNote });
+  }
+
+  if (reliability) {
+    const snapshot = snapshotFromWebSearch({ query: userPrompt, sources, pageBatch });
+    if (bufferAnswer && finalText.trim()) {
+      const startedVerify = Date.now();
+      let report: VerificationReport | undefined;
+      try {
+        report = verifyAnswer({ answer: finalText, snapshot, decision: reliability });
+        recordVerificationReport(report, Date.now() - startedVerify);
+      } catch {
+        recordVerificationFailure();
+      }
+
+      if (report?.shouldCorrect) {
+        const deterministic = deterministicCorrect({
+          answer: finalText,
+          report,
+          decision: reliability,
+          snapshot,
+        });
+        if (deterministic.applied.length > 0) {
+          finalText = deterministic.text;
+          recordCorrectionAttempt('deterministic');
+        }
+
+        const needsLlm =
+          !report.deterministicOnly &&
+          report.issues.some((issue) =>
+            issue.code === 'unsupported_claim' ||
+            issue.code === 'contradicted_claim' ||
+            issue.code === 'missing_evidence' ||
+            issue.code === 'stale_risk_unqualified',
+          );
+        if (needsLlm && !signal.aborted) {
+          try {
+            const corrected = await runCorrectionPass({
+              draft: finalText,
+              report,
+              decision: reliability,
+              snapshot,
+              userQuestion: userPrompt,
+              connections: options.connections,
+              builtInLive: options.builtInLive,
+              signal,
+              fetchImpl: options.fetchImpl,
+            });
+            if (corrected && corrected.trim().length >= 40) {
+              // Final deterministic safety pass (no second LLM call).
+              const correctedReport = verifyAnswer({ answer: corrected, snapshot, decision: reliability });
+              const finalDeterministic = deterministicCorrect({
+                answer: corrected,
+                report: correctedReport,
+                decision: reliability,
+                snapshot,
+              });
+              finalText = finalDeterministic.text;
+              recordCorrectionAttempt('llm');
+            }
+          } catch {
+            recordVerificationFailure();
+          }
+        }
+      }
+    } else if (reliability.tier !== 'fast' && finalText.trim()) {
+      // Standard/non-buffered path: cheap post-hoc metrics only. The answer was already streamed.
+      try {
+        const report = verifyAnswer({ answer: finalText, snapshot, decision: reliability });
+        recordVerificationReport(report, 0);
+      } catch {
+        // Never break a streamed answer.
+      }
+    }
+
+    if (bufferAnswer && finalText.trim()) {
+      await emitText(finalText, signal, emit);
+    }
+  } else if (bufferAnswer && finalText.trim()) {
+    await emitText(finalText, signal, emit);
   }
 
   emit({
@@ -2182,6 +2347,14 @@ export function createChatStream(
           webSearch: Boolean(request.webSearch),
           hasAttachments: Boolean(request.attachments?.length),
         });
+        const reliability = decideReliability({
+          messages: request.messages,
+          webSearch: Boolean(request.webSearch),
+          extendedThinking: request.extendedThinking,
+          hasAttachments: Boolean(request.attachments?.length),
+          latestUserText: getLatestUserPrompt(request.messages),
+        });
+        recordReliabilityDecision(reliability);
         let finalText = '';
         // PDF resilience: a native-PDF turn that fails or times out is retried once
         // without the native PDF. The document text is extracted server-side and
@@ -2206,6 +2379,7 @@ export function createChatStream(
           : extractPageUrls(queryFromUserContent(getLatestUserPrompt(request.messages)));
         let pageReadAttempted = false;
         let pageReadEvidence: string | undefined;
+        let pageReadBatch: PageReadBatch | undefined;
         let providerUsage: ProviderUsage = {};
         let providerFinish: 'length' | 'stop' | 'other' | undefined;
         // Approximate size of the unmodified request, used only if no transcript is built.
@@ -2269,6 +2443,7 @@ export function createChatStream(
                   : Boolean(request.providerConfig?.apiKey?.trim()),
                 fetchImpl: options.fetchImpl,
                 pageReader: options.pageReader,
+                reliability,
               });
               if (abortController.signal.aborted) return;
 
@@ -2306,6 +2481,7 @@ export function createChatStream(
                   pageReader: options.pageReader,
                 });
                 if (abortController.signal.aborted) return;
+                pageReadBatch = pageBatch;
                 pageReadEvidence = buildPageReadGrounding(pageBatch);
                 const pageSources = pageBatch.pages.map((page) => page.source);
                 if (pageSources.length > 0) {
@@ -2358,6 +2534,7 @@ export function createChatStream(
                   liveReAct,
                   credentials ? 'byok' : 'built-in',
                   pageReadEvidence,
+                  reliability,
                 );
               } catch (error) {
                 if (!(error instanceof ContextBudgetError)) throw error;
@@ -2382,6 +2559,11 @@ export function createChatStream(
                   { role: 'system' as const, content: prepared.systemPrompt },
                   ...prepared.messages,
                 ];
+                const bufferLiveAnswer =
+                  Boolean(reliability.verifyBeforePresent) &&
+                  !request.extendedThinking &&
+                  !requiredPlugin &&
+                  !(options.pluginTools?.length);
                 const profile = MODEL_PROFILES[request.modelId];
                 // Speed options are spread in so this compiles before provider-client
                 // ships `thinkingLevel`, `firstChunkMs`, and `noRetry`.
@@ -2673,7 +2855,10 @@ export function createChatStream(
                         finalText += content;
                         // A model may send text before its tool calls. Don't publish
                         // that preamble on a required turn until the round resolves.
-                        if (!requiredPlugin || !toolDefinitions) emit({ type: 'delta', content });
+                        // Reliability strict mode can buffer the full answer for verification.
+                        if ((!requiredPlugin || !toolDefinitions) && !bufferLiveAnswer) {
+                          emit({ type: 'delta', content });
+                        }
                       }
                       // Keep pulling even for a losing lane: its next tick is
                       // what surfaces the supersede abort so it can settle.
@@ -2874,7 +3059,88 @@ export function createChatStream(
                   const limitNote =
                     '\n\n*The response reached the model’s output limit and may be incomplete.*';
                   finalText += limitNote;
-                  emit({ type: 'delta', content: limitNote });
+                  if (!bufferLiveAnswer) emit({ type: 'delta', content: limitNote });
+                }
+
+                if (mode === 'live' && finalText.trim() && !requiredPlugin && !(options.pluginTools?.length)) {
+                  const snapshot = snapshotFromReAct({
+                    query: getLatestUserPrompt(request.messages),
+                    evidence: liveReAct?.evidence,
+                    pageBatch: pageReadBatch,
+                  });
+
+                  if (bufferLiveAnswer) {
+                    const startedVerify = Date.now();
+                    let report: VerificationReport | undefined;
+                    try {
+                      report = verifyAnswer({ answer: finalText, snapshot, decision: reliability });
+                      recordVerificationReport(report, Date.now() - startedVerify);
+                    } catch {
+                      recordVerificationFailure();
+                    }
+
+                    if (report?.shouldCorrect) {
+                      const deterministic = deterministicCorrect({
+                        answer: finalText,
+                        report,
+                        decision: reliability,
+                        snapshot,
+                      });
+                      if (deterministic.applied.length > 0) {
+                        finalText = deterministic.text;
+                        recordCorrectionAttempt('deterministic');
+                      }
+                      const needsLlm =
+                        !report.deterministicOnly &&
+                        report.issues.some((issue) =>
+                          issue.code === 'unsupported_claim' ||
+                          issue.code === 'contradicted_claim' ||
+                          issue.code === 'missing_evidence' ||
+                          issue.code === 'stale_risk_unqualified',
+                        );
+                      if (needsLlm && !abortController.signal.aborted) {
+                        try {
+                          const corrected = await runCorrectionPass({
+                            draft: finalText,
+                            report,
+                            decision: reliability,
+                            snapshot,
+                            userQuestion: getLatestUserPrompt(request.messages),
+                            connections: chain,
+                            builtInLive: builtInLane,
+                            signal: abortController.signal,
+                            fetchImpl: options.fetchImpl,
+                          });
+                          if (corrected && corrected.trim().length >= 40) {
+                            const correctedReport = verifyAnswer({
+                              answer: corrected,
+                              snapshot,
+                              decision: reliability,
+                            });
+                            const finalDeterministic = deterministicCorrect({
+                              answer: corrected,
+                              report: correctedReport,
+                              decision: reliability,
+                              snapshot,
+                            });
+                            finalText = finalDeterministic.text;
+                            recordCorrectionAttempt('llm');
+                          }
+                        } catch {
+                          recordVerificationFailure();
+                        }
+                      }
+                    }
+
+                    await emitText(finalText, abortController.signal, emit);
+                  } else if (reliability.tier !== 'fast') {
+                    try {
+                      const report = verifyAnswer({ answer: finalText, snapshot, decision: reliability });
+                      recordVerificationReport(report, 0);
+                    } catch {
+                      // Never break a streamed answer.
+                    }
+                  }
                 }
               }
             } else if (await retryWithExtractedPdfText()) {
