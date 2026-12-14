@@ -116,19 +116,15 @@ npx vitest run tests/kir-understanding.test.ts tests/kir-execution.test.ts \
                tests/kir-benchmark.test.ts tests/kir-route-integration.test.ts
                 → Test Files 4 passed (4) | Tests 56 passed (56)
 
-npx vitest run tests/api-chat.test.ts tests/api-chat-web-search.test.ts \
-               tests/api-chat-plugins.test.ts tests/api-chat-pro-think-longer.test.ts \
-               tests/agent2-chat-super-answers-photos.test.ts \
-               tests/ai-engine-orchestration.test.ts tests/ai-reliability-engine.test.ts \
-               tests/answer-quality-coverage.test.ts tests/server-react-engine.test.ts \
-               tests/agent5-live-tool.test.ts tests/chat-page-reading.test.ts \
-               tests/ai-longform-writing.test.ts
-                → Test Files 12 passed (12) | Tests 148 passed (148)
-
-combined (16 files)                    → Test Files 16 passed (16) | Tests 204 passed (204)
+npx vitest run $(grep -rl "api/chat/route\|@/lib/ai/engine\|createChatStream" tests/)
+                → Test Files 33 passed (33) | Tests 411 passed (411)
+                  (the mechanically-derived set of every test that imports the
+                   route or the engine — not a hand-picked subset)
 ```
 
 Baseline before this work: 4 files / 62 tests green.
+
+CI gate parity (`npm run lint`, `tsc`, `vitest`, `build`): lint has 4 warnings now vs 7 on the base commit, 0 errors; typecheck and build clean.
 
 ### 3.1 Benchmark report (deterministic, no keys, no network)
 
@@ -207,6 +203,9 @@ Each of these was caught by a *pre-existing* test or by adversarial reasoning, a
 5. **Coding turns whose input could not be built still planned a step.** Fixed by resolving and pruning before the "is there work to do?" decision.
 6. **Verified computation was reported as unverified.** A correct `44.4` from the calculator was flagged `missing_evidence` and handed to the correction pass, which replaced it. KIR's trusted (non-untrusted) tool results are now first-class evidence for the reliability snapshot.
 7. **KIR progress lines leaked into typed-error turns.** Progress is now deferred until the turn is known to answer.
+8. **An attached image was answered with a clarifying question.** "What is on this whiteboard?" is deictic, and the pronoun rule flagged it — but the whiteboard *was* the attachment. KIR asked which file instead of reading the one supplied, so an image turn produced a question and no provider call at all. Caught by a pre-existing test (`tests/chat-attachments-pipeline.test.tsx`) that CI runs and my focused runs had not. Fixed with an `hasAttachments` guard in `detectAmbiguity`; the same words with nothing attached are still clarified. Regression test added to `tests/kir-understanding.test.ts`.
+
+**Process lesson (worth stating plainly):** that bug was found by CI, not by my focused test runs. My selection of "related" test files was drawn from my own list of what I had changed, so it contained exactly the files I expected to be affected — a closed loop. The check that actually works is mechanical: grep the test tree for imports of `@/app/api/chat/route` and `@/lib/ai/engine` and run **every** hit (33 files / 411 tests), not a hand-picked subset.
 
 Two assertions were **strengthened**, not weakened, while fixing the above: a claim whose numbers match no source must be `unsupported` (shared wording alone scored `weakly_supported` before), and the failing-deadline case must be `timed_out`, not `cancelled`.
 

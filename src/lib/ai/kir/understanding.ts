@@ -197,11 +197,18 @@ function detectAmbiguity(
   text: string,
   category: KirTaskCategory,
   speed: SpeedClassification,
+  hasAttachments: boolean,
 ): { ambiguity: KirAmbiguity; note?: string } {
   if (speed.instantKind || category === 'conversation') return { ambiguity: 'none' };
 
   // A pronoun-only turn with no conversation to lean on has nothing to resolve.
+  //
+  // A supplied file *is* the referent: "What is on this whiteboard?" carries its
+  // whiteboard with it. Asking which one would be asking the user to re-send
+  // the thing already attached, so an attachment-bearing turn is never
+  // clarified on deixis alone.
   if (
+    !hasAttachments &&
     speed.wordCount <= 6 &&
     !speed.isFollowUp &&
     /^(?:what|how|why|which|who|when)\b/i.test(text) &&
@@ -304,7 +311,7 @@ export function understandTurn(input: KirTurnInput): KirIntent {
       : 'none';
   }
 
-  const { ambiguity, note } = detectAmbiguity(text, category, speed);
+  const { ambiguity, note } = detectAmbiguity(text, category, speed, input.hasAttachments);
   const wordCount = speed.wordCount;
   const output = outputShapeFor(category, text, wordCount);
 

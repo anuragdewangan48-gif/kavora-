@@ -255,7 +255,6 @@ describe('KIR benchmark — end-to-end report', () => {
     const report = buildReport(cases, '2026-12-14T00:00:00.000Z');
 
     // Real numbers, reported rather than asserted away.
-    // eslint-disable-next-line no-console
     console.info(
       `[kir-benchmark] ${report.scores
         .map((score) => `${score.category}=${score.score}/100 (${score.passed}/${score.total})`)

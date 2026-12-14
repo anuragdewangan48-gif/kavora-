@@ -68,6 +68,24 @@ describe('KIR Engine 1 — understanding', () => {
     }
   });
 
+  it('never asks which file when the turn carries the file', () => {
+    // "What is on this whiteboard?" is deictic, but the whiteboard is attached:
+    // asking the user to identify it would be asking them to re-send the image
+    // they already sent, and it answered with a clarifying question instead of
+    // reading it. An attachment-bearing turn is never clarified on deixis alone.
+    for (const text of ['What is on this whiteboard?', 'What does this show?']) {
+      const intent = understandTurn(
+        input({ text, hasAttachments: true, hasImages: true }),
+      );
+      expect(intent.ambiguity).not.toBe('needs_clarification');
+      expect(intent.needsVision).toBe(true);
+    }
+    // The same words with nothing attached are genuinely unanswerable.
+    expect(understandTurn(input({ text: 'What does this show?' })).ambiguity).toBe(
+      'needs_clarification',
+    );
+  });
+
   it('does not plan retrieval for stable knowledge or conversation', () => {
     for (const text of ['What is a salt in cryptography?', 'Thanks, that helps!']) {
       const intent = understandTurn(input({ text }));
@@ -281,7 +299,7 @@ describe('KIR Engine 3 — planning bounds', () => {
     const route = selectRoute({
       intent,
       input: {
-        env: (key) => 'x',
+        env: () => 'x',
         allowServerProviders: true,
         extendedThinking: false,
         modelId: 'kavora',
