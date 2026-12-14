@@ -60,6 +60,19 @@ import {
   queryFromUserContent,
   runWebSearch,
 } from '@/server/search/web-search';
+import {
+  auditDraft,
+  buildEvidenceSet,
+  decideTurn,
+  disclosureSentence,
+  executeKirDecision,
+  prepareKirTurn,
+  progressText,
+  shouldAutoRetrieve,
+  type KirDecision,
+  type KirTurnInput,
+  type KirTurnOutcome,
+} from '@/lib/ai/kir';
 
 import {
   decideReliability,
@@ -131,6 +144,14 @@ export interface ChatEngineOptions {
    * runtime. Server-only: the route supplies it, never the client body.
    */
   executePluginTool?: PluginToolExecutor;
+  /**
+   * Kavora Intelligence Runtime. When true, every turn is first classified,
+   * routed and planned by KIR before any provider work starts, and a
+   * time-sensitive ordinary turn may be promoted to a grounded search turn
+   * automatically. Defaults to false so an existing caller sees the exact
+   * behaviour it saw before KIR existed.
+   */
+  intelligenceRuntime?: boolean;
   /** A dedicated connected-app turn must not degrade to ordinary chat. */
   requiredPlugin?: {
     provider: string;
@@ -601,6 +622,8 @@ export function systemPromptFor(
   request: ValidatedChatRequest,
   trustedObservations?: string,
   reliability?: ReliabilityDecision,
+  /** KIR's turn-specific composition brief; additive text inside the existing prompt. */
+  kirBrief?: string,
 ): string {
   const depth = detectAnswerDepth(latestUserContent(request.messages), {
     extendedThinking: request.extendedThinking,
@@ -623,6 +646,7 @@ export function systemPromptFor(
     trustedObservations
       ? `Verified server-side tool observations (ground numerical, code-analysis, and factual statements in these verified results):\n${trustedObservations}`
       : '',
+    kirBrief?.trim() ? kirBrief.trim() : '',
   ]
     .filter(Boolean)
     .join('\n\n');
@@ -830,12 +854,13 @@ function prepareLiveRequest(
   lane: ContextLane,
   pageReadEvidence?: string,
   reliability?: ReliabilityDecision,
+  kirBrief?: string,
 ): PreparedLiveRequest {
   return buildProviderRequest({
     request,
     messages,
     basePrompt: [
-      systemPromptFor(request, reAct.groundingBlock || undefined, reliability),
+      systemPromptFor(request, reAct.groundingBlock || undefined, reliability, kirBrief),
       ...(pageReadEvidence ? [PAGE_READ_RULES] : []),
     ]
       .filter(Boolean)
@@ -1913,6 +1938,14 @@ interface WebSearchTurnOptions {
   fetchImpl?: typeof fetch;
   pageReader?: PageReader;
   reliability?: ReliabilityDecision;
+  /** KIR composition brief for this turn (empty when KIR is disabled). */
+  kirBrief?: string;
+  /**
+   * KIR post-answer evidence audit. Returns one fixed sentence to disclose when
+   * the answer contains claims the retrieved sources do not support, or null
+   * when the answer is fully grounded. Absent when KIR is disabled.
+   */
+  auditAnswer?: (input: { text: string; sources: WebSource[]; pageBatch?: PageReadBatch }) => string | null;
 }
 
 interface WebSearchTurnResult {
@@ -1988,6 +2021,76 @@ async function runCorrectionPass(input: {
     }
   }
   return null;
+}
+
+
+/**
+ * KIR turn input for the engine.
+ *
+ * Credential-free by construction: it reads *whether* a provider key and a
+ * search key are configured, never their values, and never copies message
+ * content anywhere except the in-memory classification.
+ */
+function buildKirTurnInput(request: ValidatedChatRequest, options: ChatEngineOptions): KirTurnInput {
+  const env = (key: string): string | undefined => process.env[key];
+  const attachments = request.attachments ?? [];
+  const hasImages = attachments.some((item) => item.kind === 'image' && Boolean(item.imageDataUrl));
+  const hasPdf = attachments.some((item) => item.kind === 'pdf' && Boolean(item.pdfBase64));
+  return {
+    messages: withoutDuplicateSystemInstructions(request).map((message) => ({
+      role: message.role,
+      content: message.content,
+    })),
+    modelId: request.modelId,
+    extendedThinking: Boolean(request.extendedThinking),
+    webSearch: Boolean(request.webSearch),
+    hasAttachments: attachments.length > 0,
+    hasImages,
+    hasPdf,
+    // A connected-app or GitHub-review turn keeps its dedicated lane: KIR must
+    // never reroute it into a generic search turn.
+    hasConnectedAppTurn: Boolean(options.requiredPlugin || request.githubReview),
+    latestUserText: getLatestUserPrompt(request.messages),
+    env,
+    allowServerProviders: options.allowServerProviders !== false,
+    searchConfigured: Boolean(
+      env('TAVILY_SEARCH_API_KEY')?.trim() || env('TAVILY_API_KEY')?.trim(),
+    ),
+  };
+}
+
+/**
+ * Merge KIR's validated tool observations into the turn's grounding block.
+ *
+ * Only succeeded, validated, non-untrusted outputs are included. Retrieved web
+ * text travels separately as untrusted evidence, exactly like the ReAct path.
+ * A KIR failure never removes a ReAct observation: the two are additive.
+ */
+function mergeKirGrounding(reAct: ReActLoopResult, kir: KirTurnOutcome | null): ReActLoopResult {
+  if (!kir) return reAct;
+  const observations: string[] = [];
+  const seen = new Set<string>();
+  for (const result of kir.execution.results) {
+    if (result.status !== 'succeeded' || result.output === undefined) continue;
+    if (result.untrusted) continue;
+    if (result.capabilityId === 'tool:web_search' || result.capabilityId === 'tool:page_read') continue;
+    const key = `${result.capabilityId}:${JSON.stringify(result.output).slice(0, 120)}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    observations.push(
+      `Capability: ${result.capabilityId} (${result.durationMs}ms)\nStructured Output: ${JSON.stringify(result.output)}`,
+    );
+  }
+  if (observations.length === 0) return reAct;
+  return {
+    ...reAct,
+    traces: reAct.traces,
+    groundingBlock: [reAct.groundingBlock, ...observations].filter(Boolean).join('\n\n'),
+    reasoningSteps: [
+      ...reAct.reasoningSteps,
+      `Confirmed ${observations.length} additional check${observations.length === 1 ? '' : 's'} through the intelligence runtime.`,
+    ],
+  };
 }
 
 async function runWebSearchTurn(
@@ -2098,7 +2201,7 @@ async function runWebSearchTurn(
 
   let prepared: PreparedLiveRequest;
   try {
-    const basePrompt = systemPromptFor(request, undefined, reliability);
+    const basePrompt = systemPromptFor(request, undefined, reliability, options.kirBrief);
     prepared = buildProviderRequest({
       request,
       messages: options.messages,
@@ -2309,6 +2412,15 @@ async function runWebSearchTurn(
     await emitText(finalText, signal, emit);
   }
 
+  // KIR evidence audit: state plainly when the finished answer contains claims
+  // the retrieved sources do not support. Appending one fixed sentence is the
+  // honest outcome; silently trimming the answer would hide what was uncertain.
+  const auditNote = options.auditAnswer?.({ text: finalText, sources, pageBatch });
+  if (auditNote && !bufferAnswer && finalText.trim()) {
+    finalText += `\n\n${auditNote}`;
+    emit({ type: 'delta', content: `\n\n${auditNote}` });
+  }
+
   emit({
     type: 'search',
     status: 'complete',
@@ -2408,7 +2520,94 @@ export function createChatStream(
           latestUserText: getLatestUserPrompt(request.messages),
         });
         recordReliabilityDecision(reliability);
+        // KIR decision. Pure and synchronous: it costs no provider token and no
+        // network call, so the fast path is unchanged when it decides `direct`.
+        const kirInput: KirTurnInput | undefined = options.intelligenceRuntime
+          ? buildKirTurnInput(request, options)
+          : undefined;
+        const kirDecision: KirDecision | undefined = kirInput ? decideTurn(kirInput) : undefined;
+        // A time-sensitive ordinary turn is promoted to the grounded search path
+        // the user already has, instead of asking them to press Web Search.
+        const kirPromotedSearch = Boolean(
+          kirDecision &&
+            shouldAutoRetrieve(kirDecision.intent, {
+              webSearch: Boolean(request.webSearch),
+              searchConfigured: kirInput?.searchConfigured ?? false,
+              hasConnectedAppTurn: Boolean(options.pluginTools?.length || options.requiredPlugin),
+              hasAttachments: Boolean(request.attachments?.length),
+            }),
+        );
+        if (kirPromotedSearch) {
+          // The turn announces its retrieval through the same `search` frame the
+          // engine already streams for a grounded turn, so the existing UI shows
+          // its normal searching state without any client change.
+          emit({ type: 'search', status: 'searching', sourceKind: 'search' });
+        }
+        let kirBrief: string | undefined;
+        let kirRan = false;
+        let kirOutcome: KirTurnOutcome | null = null;
+        let pendingKirProgress: string[] = [];
         let finalText = '';
+
+        /**
+         * One KIR execution point per turn, before any provider work.
+         *
+         * It runs here — not per lane or per retry — so a turn can never execute
+         * the same tool twice. A failure is caught and downgraded to "no KIR
+         * observations": the runtime is additive and must never fail a turn.
+         */
+        const kirRunOptions = {
+          run: {
+            signal: abortController.signal,
+            ...(options.fetchImpl ? { fetchImpl: options.fetchImpl } : {}),
+            ...(options.pageReader ? { pageReader: options.pageReader } : {}),
+          },
+        };
+        /** Execution is deferred until the turn is known to be answerable. */
+        let kirPendingDecision: KirDecision | undefined;
+        if (kirDecision && kirInput && !kirRan && !kirPromotedSearch) {
+          kirRan = true;
+          try {
+            // A turn with nothing to execute resolves synchronously, so a plain
+            // question reaches the provider without an extra microtask.
+            const prepared = prepareKirTurn(kirInput, kirRunOptions);
+            const outcome = prepared.outcome;
+            if (outcome) {
+              kirOutcome = outcome;
+              kirBrief = outcome.brief || undefined;
+              // An ambiguous turn is answered here with one fixed question: no
+              // provider call is made, so nothing can be invented, and the turn
+              // still streams through the normal delta/done contract.
+              if (outcome.directAnswer) {
+                emit({ type: 'reasoning', step: 'This request needs one detail before it can be answered.' });
+                emit({ type: 'delta', content: outcome.directAnswer });
+                emit({
+                  type: 'meta',
+                  usage: {
+                    promptTokens: 0,
+                    completionTokens: estimateTokens(outcome.directAnswer),
+                    totalTokens: estimateTokens(outcome.directAnswer),
+                    latencyMs: Math.max(0, now() - startedAt),
+                    mode: 'synthesizer',
+                    usageSource: 'estimated',
+                  },
+                });
+                emit({ type: 'done' });
+                finish();
+                return;
+              }
+              // Progress lines are deferred (see `pendingKirProgress`) so a turn
+              // that ends in a typed provider error keeps exactly the frames it
+              // emitted before this runtime existed.
+              pendingKirProgress = outcome.progress;
+            } else {
+              kirPendingDecision = prepared.decision;
+            }
+          } catch {
+            kirOutcome = null;
+          }
+        }
+
         // PDF resilience: a native-PDF turn that fails or times out is retried once
         // without the native PDF. The document text is extracted server-side and
         // sent as ordinary attachment context to the standard chain, so a PDF
@@ -2484,14 +2683,41 @@ export function createChatStream(
               return;
             }
 
-            if (request.webSearch) {
+            if (kirPendingDecision && kirInput && !kirOutcome) {
+              // The turn is answerable, so now the runtime may spend its budget:
+              // tools run exactly once, before the composer sees the prompt.
+              try {
+                const outcome = await executeKirDecision(kirInput, kirPendingDecision, kirRunOptions);
+                kirOutcome = outcome;
+                kirBrief = outcome.brief || undefined;
+                pendingKirProgress = outcome.progress;
+              } catch {
+                kirOutcome = null;
+              }
+            }
+
+            if (pendingKirProgress.length > 0) {
+              // The turn is really going to answer, so the runtime's status
+              // lines describe work the user is about to see.
+              for (const stage of pendingKirProgress) {
+                emit({ type: 'reasoning', step: `${progressText(stage as never)}…` });
+              }
+              pendingKirProgress = [];
+            }
+
+            if (request.webSearch || kirPromotedSearch) {
+              // A turn KIR promoted is answered on the exact same verified,
+              // citation-grounded path a user-selected Web Search turn uses.
+              const searchRequest = kirPromotedSearch && !request.webSearch
+                ? { ...activeRequest, webSearch: true }
+                : activeRequest;
               // Search-grounded turns never fall back to ungrounded synthesis.
               const builtInSearchLive =
                 !passHasNativePdf &&
                 !request.providerConfig?.apiKey?.trim() &&
                 isDefaultLiveEnabled(options.headers);
               liveAttempted = Boolean(credentials) || builtInSearchLive;
-              const turn = await runWebSearchTurn(activeRequest, {
+              const turn = await runWebSearchTurn(searchRequest, {
                 signal: abortController.signal,
                 emit,
                 messages,
@@ -2503,6 +2729,27 @@ export function createChatStream(
                 fetchImpl: options.fetchImpl,
                 pageReader: options.pageReader,
                 reliability,
+                ...(kirBrief ? { kirBrief } : {}),
+                ...(kirDecision
+                  ? {
+                      auditAnswer: ({ text, sources, pageBatch: batch }: {
+                        text: string;
+                        sources: WebSource[];
+                        pageBatch?: PageReadBatch;
+                      }) => {
+                        const evidence = buildEvidenceSet({
+                          intent: kirDecision.intent,
+                          query: getLatestUserPrompt(request.messages),
+                          outcome: {
+                            sources,
+                            pages: batch?.pages ?? [],
+                          },
+                        });
+                        const audited = auditDraft({ evidence, draft: text });
+                        return disclosureSentence({ intent: kirDecision.intent, evidence: audited });
+                      },
+                    }
+                  : {}),
               });
               if (abortController.signal.aborted) return;
 
@@ -2577,6 +2824,8 @@ export function createChatStream(
               // Kavora's ReAct tool loop always runs before the model answers, so live
               // replies are grounded in verified math, code, and research observations.
               // It runs once per turn: a PDF text retry reuses its verified evidence.
+              // KIR already ran at the top of this turn; its validated observations
+              // are merged into ReAct's grounding below.
               liveReAct ??= await runReActLoop(request, {
                 signal: abortController.signal,
                 isLiveProvider: true,
@@ -2585,15 +2834,17 @@ export function createChatStream(
                 onReasoningStep: (step) => emit({ type: 'reasoning', step }),
               });
 
+              const groundedReAct = mergeKirGrounding(liveReAct, kirOutcome);
               let prepared: PreparedLiveRequest | undefined;
               try {
                 prepared = prepareLiveRequest(
                   activeRequest,
                   messages,
-                  liveReAct,
+                  groundedReAct,
                   credentials ? 'byok' : 'built-in',
                   pageReadEvidence,
                   reliability,
+                  kirBrief,
                 );
               } catch (error) {
                 // Every supplied photo must travel with this request. If they
@@ -3143,11 +3394,39 @@ export function createChatStream(
                 }
 
                 if (mode === 'live' && finalText.trim() && !requiredPlugin && !(options.pluginTools?.length)) {
-                  const snapshot = snapshotFromReAct({
-                    query: getLatestUserPrompt(request.messages),
-                    evidence: liveReAct?.evidence,
-                    pageBatch: pageReadBatch,
-                  });
+                  // KIR's validated, non-untrusted observations (a verified
+                  // calculator result, a code analysis) are first-class evidence:
+                  // a deterministic computation is not a claim needing a search.
+                  // Without this, a correct 44.4 was flagged "unverified" and
+                  // handed to the correction pass, which then replaced it.
+                  const kirTrusted = (kirOutcome?.execution.results ?? []).filter(
+                    (result) => result.status === 'succeeded' && result.untrusted !== true,
+                  );
+                  const snapshot = {
+                    ...snapshotFromReAct({
+                      query: getLatestUserPrompt(request.messages),
+                      evidence: liveReAct?.evidence,
+                      pageBatch: pageReadBatch,
+                    }),
+                    ...(kirTrusted.length > 0
+                      ? {
+                          otherSources: [
+                            ...snapshotFromReAct({
+                              query: getLatestUserPrompt(request.messages),
+                              evidence: liveReAct?.evidence,
+                              pageBatch: pageReadBatch,
+                            }).otherSources,
+                            ...kirTrusted.map((result) => ({
+                              kind: 'trusted_tool' as const,
+                              title: result.capabilityId,
+                              text: JSON.stringify(result.output).slice(0, 2_000),
+                              live: true,
+                            })),
+                          ],
+                          hasLiveEvidence: true,
+                        }
+                      : {}),
+                  };
 
                   if (bufferLiveAnswer) {
                     const startedVerify = Date.now();
