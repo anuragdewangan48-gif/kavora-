@@ -633,17 +633,27 @@ export type ImageAttachmentReference = {
   height?: number;
 };
 
-/** What `/api/attachments/sign` returns for one accepted photo. */
+/** What `/api/attachments/sign` returns for one accepted upload. */
 export type SignedImageUpload = {
   id: string;
   /** Private bucket path. Owner-scoped and server-generated; never client supplied. */
   objectPath: string;
-  /** Absolute, short-lived Supabase Storage signed upload URL. */
-  signedUrl: string;
-  /** The upload token embedded in `signedUrl`, for the documented PUT contract. */
-  token: string;
   expiresAt: string;
-};
+} & (
+  | {
+      /** Absolute, short-lived Supabase Storage signed upload URL. */
+      signedUrl: string;
+      /** The upload token embedded in `signedUrl`, for the documented PUT contract. */
+      token: string;
+      alreadyUploaded?: false;
+    }
+  | {
+      /** Reuse an existing verified object without deleting or overwriting it. */
+      alreadyUploaded: true;
+      signedUrl?: never;
+      token?: never;
+    }
+);
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 

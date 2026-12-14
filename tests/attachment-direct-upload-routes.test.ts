@@ -31,6 +31,7 @@ type Row = {
   mime_type: string;
   size_bytes: number;
   status: 'pending' | 'uploaded' | 'used';
+  client_key?: string;
   created_at: string;
   expires_at: string;
 };
@@ -61,14 +62,19 @@ function mockSupabase(
   const deletedPrefixes: string[][] = [];
 
   const fetchMock = vi.fn<typeof fetch>(async (input, init) => {
-    const url = new URL(typeof input === 'string' ? input : input instanceof URL ? input : input.url);
+    const url = new URL(
+      typeof input === 'string' ? input : input instanceof URL ? input : input.url,
+    );
     const method = (init?.method ?? 'GET').toUpperCase();
 
-    if (url.pathname === '/storage/v1/object/upload/sign' || url.pathname.startsWith(`/storage/v1/object/upload/sign/${BUCKET}/`)) {
+    if (
+      url.pathname === '/storage/v1/object/upload/sign' ||
+      url.pathname.startsWith(`/storage/v1/object/upload/sign/${BUCKET}/`)
+    ) {
       const path = decodeURIComponent(url.pathname.split(`${BUCKET}/`)[1] ?? '');
       signedPaths.push(path);
       return Response.json({
-        url: `/storage/v1/object/upload/sign/${BUCKET}/${encodeURIComponent(path)}?token=signed-${signedPaths.length}`,
+        url: `object/upload/sign/${BUCKET}/${encodeURIComponent(path)}?token=signed-${signedPaths.length}&expiresIn=7200`,
       });
     }
     if (url.pathname.startsWith(`/storage/v1/object/info/${BUCKET}/`)) {
@@ -92,7 +98,10 @@ function mockSupabase(
       for (const prefix of prefixes) objects.delete(prefix);
       return Response.json(prefixes.map((name) => ({ name, bucket_id: BUCKET })));
     }
-    if (url.pathname === '/rest/v1/rpc/kavora_ephemeral_attachment_bucket_ready' && method === 'POST') {
+    if (
+      url.pathname === '/rest/v1/rpc/kavora_ephemeral_attachment_bucket_ready' &&
+      method === 'POST'
+    ) {
       return Response.json(seed.bucketReady ?? true);
     }
     if (url.pathname === '/rest/v1/rpc/kavora_expired_attachments' && method === 'POST') {
@@ -119,7 +128,10 @@ function mockSupabase(
         const id = url.searchParams.get('id');
         const owner = url.searchParams.get('owner_id')?.replace(/^eq\./, '');
         const inList = id?.startsWith('in.(')
-          ? id.slice(4, -1).split(',').map((value) => decodeURIComponent(value))
+          ? id
+              .slice(4, -1)
+              .split(',')
+              .map((value) => decodeURIComponent(value))
           : null;
         const expiry = url.searchParams.get('expires_at');
         const matched = rows.filter(
@@ -161,7 +173,7 @@ afterEach(() => {
 });
 
 describe('POST /api/attachments/sign', () => {
-  it('issues a path-bound signed URL under the caller owner and stores metadata', async () => {
+  it('issues a path-bound guest upload URL without Supabase Auth and stores owner-scoped metadata', async () => {
     const supabase = mockSupabase();
     vi.stubGlobal('fetch', supabase.fetchMock);
     const response = await signUpload(
@@ -177,11 +189,22 @@ describe('POST /api/attachments/sign', () => {
     const upload = payload.uploads[0]!;
     expect(upload.id).toMatch(UUID);
     // The path is server-generated: owner-scoped, opaque, no traversal.
-    expect(upload.objectPath).toBe(`owners/dev-owner-00000000-0000-0000-0000-000000000000/${upload.id}.jpg`);
+    expect(upload.objectPath).toBe(
+      `owners/dev-owner-00000000-0000-0000-0000-000000000000/${upload.id}.jpg`,
+    );
     expect(upload.objectPath).not.toContain('..');
     expect(upload.objectPath).not.toContain('passwd');
     expect(upload.objectPath).not.toContain('/etc/');
     expect(upload.token).toMatch(/^signed-/);
+    const signedUrl = new URL(upload.signedUrl);
+    expect(signedUrl.origin).toBe(SUPABASE_URL);
+    const signedObjectKey = signedUrl.pathname.slice(
+      `/storage/v1/object/upload/sign/${BUCKET}/`.length,
+    );
+    expect(decodeURIComponent(signedObjectKey)).toBe(upload.objectPath);
+    expect(signedUrl.searchParams.get('token')).toBe(upload.token);
+    expect(signedUrl.searchParams.get('expiresIn')).toBe('7200');
+    expect(JSON.stringify(payload)).not.toContain('test-only-service-key');
     expect(supabase.rows.at(-1)).toMatchObject({
       id: upload.id,
       object_path: upload.objectPath,
@@ -192,6 +215,96 @@ describe('POST /api/attachments/sign', () => {
     });
     // The owner cookie is attached to the response.
     expect(response.headers.get('set-cookie')).toContain('kavora_owner=');
+  });
+
+  it('issues a fresh signed URL for a pending retry without creating another record', async () => {
+    const supabase = mockSupabase();
+    vi.stubGlobal('fetch', supabase.fetchMock);
+    const body = {
+      files: [
+        {
+          name: 'retry.jpg',
+          size: JPEG.length,
+          type: 'image/jpeg',
+          uploadKey: 'retry-key-123',
+        },
+      ],
+    };
+
+    const first = await signUpload(request('/api/attachments/sign', body));
+    const firstPayload = (await first.json()) as {
+      uploads: Array<{ id: string; objectPath: string; signedUrl: string; token: string }>;
+    };
+    const ownerCookie = first.headers.get('set-cookie')?.split(';', 1)[0];
+    expect(ownerCookie).toMatch(/^kavora_owner=/);
+
+    const retry = await signUpload(
+      request('/api/attachments/sign', body, { cookie: ownerCookie! }),
+    );
+    const retryPayload = (await retry.json()) as {
+      uploads: Array<{ id: string; objectPath: string; signedUrl: string; token: string }>;
+    };
+    const original = firstPayload.uploads[0]!;
+    const renewed = retryPayload.uploads[0]!;
+
+    expect(retry.status).toBe(200);
+    expect(supabase.rows).toHaveLength(1);
+    expect(renewed.id).toBe(original.id);
+    expect(renewed.objectPath).toBe(original.objectPath);
+    expect(renewed.signedUrl).not.toBe(original.signedUrl);
+    expect(renewed.token).not.toBe(original.token);
+    expect(new URL(renewed.signedUrl).pathname).toContain('/storage/v1/object/upload/sign/');
+    expect(new URL(renewed.signedUrl).searchParams.get('token')).toBe(renewed.token);
+  });
+
+  it('preserves an already-uploaded object when an idempotent retry arrives', async () => {
+    const owner = 'dev-owner-00000000-0000-0000-0000-000000000000';
+    const id = 'a1b2c3d4-0000-4000-8000-0000000000c1';
+    const objectPath = `owners/${owner}/${id}.jpg`;
+    const row: Row = {
+      id,
+      owner_id: owner,
+      object_path: objectPath,
+      original_name: 'retry.jpg',
+      mime_type: 'image/jpeg',
+      size_bytes: JPEG.length,
+      status: 'uploaded',
+      client_key: 'retry-key-123',
+      created_at: new Date().toISOString(),
+      expires_at: new Date(Date.now() + 3_600_000).toISOString(),
+    };
+    const supabase = mockSupabase({ rows: [row], objects: new Map([[objectPath, JPEG]]) });
+    vi.stubGlobal('fetch', supabase.fetchMock);
+
+    const response = await signUpload(
+      request('/api/attachments/sign', {
+        files: [
+          {
+            name: row.original_name,
+            size: row.size_bytes,
+            type: row.mime_type,
+            uploadKey: row.client_key,
+          },
+        ],
+      }),
+    );
+    const payload = (await response.json()) as {
+      uploads: Array<{
+        id: string;
+        objectPath: string;
+        alreadyUploaded?: boolean;
+        signedUrl?: string;
+        token?: string;
+      }>;
+    };
+
+    expect(response.status).toBe(200);
+    expect(payload.uploads[0]).toMatchObject({ id, objectPath, alreadyUploaded: true });
+    expect(payload.uploads[0]?.signedUrl).toBeUndefined();
+    expect(payload.uploads[0]?.token).toBeUndefined();
+    expect(supabase.objects.get(objectPath)).toEqual(JPEG);
+    expect(supabase.deletedPrefixes).toEqual([]);
+    expect(supabase.signedPaths).toEqual([]);
   });
 
   it('never accepts a client-supplied object path', async () => {
@@ -256,7 +369,10 @@ describe('POST /api/attachments/sign', () => {
     );
     expect(svg.status).toBe(400);
     expect(supabase.rows).toHaveLength(1);
-    expect(supabase.rows[0]).toMatchObject({ original_name: 'doc.pdf', mime_type: 'application/pdf' });
+    expect(supabase.rows[0]).toMatchObject({
+      original_name: 'doc.pdf',
+      mime_type: 'application/pdf',
+    });
   });
 
   it('rejects a cross-origin request before touching Storage', async () => {

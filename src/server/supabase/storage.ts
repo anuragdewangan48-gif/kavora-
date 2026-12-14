@@ -63,7 +63,11 @@ export function isSafeObjectPath(path: string): boolean {
   return /^[A-Za-z0-9._-]+$/.test(owner) && /^[A-Za-z0-9._-]+$/.test(file);
 }
 
-function objectUrl(base: string, path: string, prefix: 'object/upload/sign' | 'object/info' | 'object/authenticated'): string {
+function objectUrl(
+  base: string,
+  path: string,
+  prefix: 'object/upload/sign' | 'object/info' | 'object/authenticated',
+): string {
   const encoded = path.split('/').map(encodeURIComponent).join('/');
   return `${base}/storage/v1/${prefix}/${EPHEMERAL_ATTACHMENTS_BUCKET}/${encoded}`;
 }
@@ -93,11 +97,56 @@ export async function createSignedUploadUrl(
     if (!response.ok) return null;
     const payload: unknown = await response.json();
     const relative = (payload as { url?: unknown } | null)?.url;
-    if (typeof relative !== 'string' || !relative) return null;
-    const signedUrl = new URL(relative, `${settings.url}/`).toString();
-    const token = new URL(signedUrl).searchParams.get('token');
-    if (!token) return null;
-    return { signedUrl, token, path };
+    if (
+      typeof relative !== 'string' ||
+      !relative ||
+      relative.trim() !== relative ||
+      relative.includes('\\') ||
+      relative.startsWith('//') ||
+      /^[a-z][a-z\d+.-]*:/i.test(relative) ||
+      relative.includes('#')
+    ) {
+      return null;
+    }
+
+    // Storage returns a path relative to its API, not to the Supabase project
+    // root. Strip one optional leading slash so both `object/...` and
+    // `/object/...` are resolved under /storage/v1/ rather than at `/`.
+    const storageApiBase = new URL(`${settings.url}/storage/v1/`);
+    const relativePath = relative.replace(/^\//, '');
+    const signed = new URL(relativePath, storageApiBase);
+    const project = new URL(settings.url);
+    const expectedPrefix = `/storage/v1/object/upload/sign/${EPHEMERAL_ATTACHMENTS_BUCKET}/`;
+    const isProduction =
+      process.env.NODE_ENV?.trim().toLowerCase() === 'production' ||
+      process.env.VERCEL_ENV?.trim().toLowerCase() === 'production';
+    if (
+      signed.origin !== project.origin ||
+      (isProduction && signed.protocol !== 'https:') ||
+      !signed.pathname.startsWith(expectedPrefix)
+    ) {
+      return null;
+    }
+
+    let signedObjectPath: string;
+    try {
+      signedObjectPath = decodeURIComponent(signed.pathname.slice(expectedPrefix.length));
+    } catch {
+      return null;
+    }
+    if (signedObjectPath !== path) return null;
+
+    const tokens = signed.searchParams.getAll('token');
+    const token = tokens[0];
+    if (
+      tokens.length !== 1 ||
+      !token ||
+      token.trim() !== token ||
+      /[\u0000-\u0020\u007f]/.test(token)
+    ) {
+      return null;
+    }
+    return { signedUrl: signed.toString(), token, path };
   } catch {
     return null;
   }
@@ -211,7 +260,10 @@ async function readCapped(response: Response, maxBytes: number): Promise<Buffer 
     await reader.cancel().catch(() => undefined);
   }
   if (total === 0) return null;
-  return Buffer.concat(chunks.map((chunk) => Buffer.from(chunk)), total);
+  return Buffer.concat(
+    chunks.map((chunk) => Buffer.from(chunk)),
+    total,
+  );
 }
 
 /** Keep only the last `maxBytes` of a fully-read stream (tail windows). */
@@ -270,7 +322,9 @@ export async function downloadObjectWindow(
       return buffer.length ? buffer : null;
     }
     // The server ignored the Range header and sent the whole object: cap it.
-    return options.tail ? await readTailCapped(response, maxBytes) : await readCapped(response, maxBytes);
+    return options.tail
+      ? await readTailCapped(response, maxBytes)
+      : await readCapped(response, maxBytes);
   } catch {
     return null;
   }
@@ -287,14 +341,17 @@ export async function removeObjects(
   if (safe.length === 0) return { ok: true, removed: 0 };
   const fetchImpl = options.fetchImpl ?? globalThis.fetch;
   try {
-    const response = await fetchImpl(`${settings.url}/storage/v1/object/${EPHEMERAL_ATTACHMENTS_BUCKET}`, {
-      method: 'DELETE',
-      headers: { ...authHeaders(settings.key), 'Content-Type': 'application/json' },
-      body: JSON.stringify({ prefixes: safe }),
-      cache: 'no-store',
-      redirect: 'error',
-      signal: signal(options.signal),
-    });
+    const response = await fetchImpl(
+      `${settings.url}/storage/v1/object/${EPHEMERAL_ATTACHMENTS_BUCKET}`,
+      {
+        method: 'DELETE',
+        headers: { ...authHeaders(settings.key), 'Content-Type': 'application/json' },
+        body: JSON.stringify({ prefixes: safe }),
+        cache: 'no-store',
+        redirect: 'error',
+        signal: signal(options.signal),
+      },
+    );
     if (!response.ok) {
       await response.body?.cancel().catch(() => undefined);
       return { ok: false, removed: 0 };
@@ -310,11 +367,18 @@ export async function removeObjects(
 export function sniffImageMime(bytes: Buffer): string | null {
   if (bytes.length < 12) return null;
   if (bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) return 'image/jpeg';
-  if (bytes.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))) return 'image/png';
-  if (bytes.subarray(0, 4).toString('latin1') === 'RIFF' && bytes.subarray(8, 12).toString('latin1') === 'WEBP') {
+  if (bytes.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])))
+    return 'image/png';
+  if (
+    bytes.subarray(0, 4).toString('latin1') === 'RIFF' &&
+    bytes.subarray(8, 12).toString('latin1') === 'WEBP'
+  ) {
     return 'image/webp';
   }
-  if (bytes.subarray(0, 6).toString('latin1') === 'GIF87a' || bytes.subarray(0, 6).toString('latin1') === 'GIF89a') {
+  if (
+    bytes.subarray(0, 6).toString('latin1') === 'GIF87a' ||
+    bytes.subarray(0, 6).toString('latin1') === 'GIF89a'
+  ) {
     return 'image/gif';
   }
   if (bytes.subarray(0, 2).toString('latin1') === 'BM') return 'image/bmp';
@@ -323,7 +387,9 @@ export function sniffImageMime(bytes: Buffer): string | null {
     if (brand === 'avif' || brand === 'avis') return 'image/avif';
     return 'image/heic';
   }
-  if (bytes[0] === 0x49 && bytes[1] === 0x49 && bytes[2] === 0x2a && bytes[3] === 0x00) return 'image/tiff';
-  if (bytes[0] === 0x4d && bytes[1] === 0x4d && bytes[2] === 0x00 && bytes[3] === 0x2a) return 'image/tiff';
+  if (bytes[0] === 0x49 && bytes[1] === 0x49 && bytes[2] === 0x2a && bytes[3] === 0x00)
+    return 'image/tiff';
+  if (bytes[0] === 0x4d && bytes[1] === 0x4d && bytes[2] === 0x00 && bytes[3] === 0x2a)
+    return 'image/tiff';
   return null;
 }

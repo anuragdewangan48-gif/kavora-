@@ -147,7 +147,8 @@ export async function POST(request: Request): Promise<Response> {
   }
   const parsed = await readJsonBody(request, SIGN_REQUEST_MAX_BYTES);
   if (!parsed.ok) {
-    if (parsed.status === 413) return payloadTooLargeResponse('Upload metadata requests must be 64 KB or less.');
+    if (parsed.status === 413)
+      return payloadTooLargeResponse('Upload metadata requests must be 64 KB or less.');
     return errorResponse('Request body must contain valid JSON.', 'INVALID_JSON', 400);
   }
 
@@ -157,14 +158,22 @@ export async function POST(request: Request): Promise<Response> {
 
   if (!isStorageConfigured()) {
     return respond(
-      errorResponse('Attachment storage is not configured on this deployment.', 'STORAGE_UNAVAILABLE', 503),
+      errorResponse(
+        'Attachment storage is not configured on this deployment.',
+        'STORAGE_UNAVAILABLE',
+        503,
+      ),
     );
   }
   // The bucket is created by the migration only where Supabase Storage exists.
   // Never hand out an upload URL for a bucket that was never provisioned.
   if (!(await isEphemeralBucketReady())) {
     return respond(
-      errorResponse('File uploads are not available on this deployment yet.', 'STORAGE_UNAVAILABLE', 503),
+      errorResponse(
+        'File uploads are not available on this deployment yet.',
+        'STORAGE_UNAVAILABLE',
+        503,
+      ),
     );
   }
 
@@ -258,13 +267,20 @@ export async function POST(request: Request): Promise<Response> {
 
   // Idempotent reuse: resolve upload keys first so quota and pending checks
   // only count rows that would actually be created.
-  const reused = new Map<number, import('@/server/attachments/records').EphemeralAttachmentRecord>();
+  const reused = new Map<
+    number,
+    import('@/server/attachments/records').EphemeralAttachmentRecord
+  >();
   for (const [index, file] of accepted.entries()) {
     if (!file.uploadKey) continue;
     const found = await findAttachmentRecordByKey(owner.ownerId, file.uploadKey);
     if (!found.ok) {
       return respond(
-        errorResponse('Uploads are temporarily unavailable. Please try again.', 'STORAGE_UNAVAILABLE', 503),
+        errorResponse(
+          'Uploads are temporarily unavailable. Please try again.',
+          'STORAGE_UNAVAILABLE',
+          503,
+        ),
       );
     }
     const record = found.data;
@@ -298,7 +314,11 @@ export async function POST(request: Request): Promise<Response> {
     const usage = await ownerStorageUsage(owner.ownerId);
     if (!usage.ok) {
       return respond(
-        errorResponse('Uploads are temporarily unavailable. Please try again.', 'STORAGE_UNAVAILABLE', 503),
+        errorResponse(
+          'Uploads are temporarily unavailable. Please try again.',
+          'STORAGE_UNAVAILABLE',
+          503,
+        ),
       );
     }
     const newBytes = newFiles.reduce((sum, file) => sum + file.size, 0);
@@ -316,7 +336,11 @@ export async function POST(request: Request): Promise<Response> {
     const pending = await countPendingUploads(owner.ownerId);
     if (!pending.ok) {
       return respond(
-        errorResponse('Uploads are temporarily unavailable. Please try again.', 'STORAGE_UNAVAILABLE', 503),
+        errorResponse(
+          'Uploads are temporarily unavailable. Please try again.',
+          'STORAGE_UNAVAILABLE',
+          503,
+        ),
       );
     }
     if (pending.data + newFiles.length > limits.maxPendingUploads) {
@@ -341,8 +365,14 @@ export async function POST(request: Request): Promise<Response> {
         id = existing.id;
         objectPath = existing.objectPath;
         expiresAt = existing.expiresAt;
+        if (existing.status !== 'pending') {
+          // The prior attempt already verified this object. Let the client
+          // re-run completion/processing, but never delete or overwrite bytes.
+          uploads.push({ id, objectPath, expiresAt, alreadyUploaded: true });
+          continue;
+        }
         // An interrupted earlier attempt may have left partial bytes at this
-        // path; clear them so the fresh PUT starts from zero.
+        // pending path; clear them so a fresh PUT starts from zero.
         await removeObjects([objectPath]);
       } else {
         id = randomUUID();
@@ -399,14 +429,15 @@ export async function POST(request: Request): Promise<Response> {
     }
   } catch {
     return respond(
-      errorResponse('Uploads are temporarily unavailable. Please try again.', 'STORAGE_UNAVAILABLE', 503),
+      errorResponse(
+        'Uploads are temporarily unavailable. Please try again.',
+        'STORAGE_UNAVAILABLE',
+        503,
+      ),
     );
   }
 
   return respond(
-    Response.json(
-      { uploads },
-      { status: 200, headers: { 'Cache-Control': 'no-store' } },
-    ),
+    Response.json({ uploads }, { status: 200, headers: { 'Cache-Control': 'no-store' } }),
   );
 }

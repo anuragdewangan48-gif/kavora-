@@ -28,13 +28,7 @@ export type ImageUploadState = 'signing' | 'uploading' | 'verifying' | 'ready' |
 
 /** Full lifecycle reported by the unified uploader. */
 export type AttachmentUploadState =
-  | 'validating'
-  | 'signing'
-  | 'uploading'
-  | 'verifying'
-  | 'processing'
-  | 'ready'
-  | 'partial';
+  'validating' | 'signing' | 'uploading' | 'verifying' | 'processing' | 'ready' | 'partial';
 
 export type SignedUploadResult = {
   id: string;
@@ -90,6 +84,41 @@ function isRetryableStatus(status: number): boolean {
   return status === 408 || status === 429 || status >= 500;
 }
 
+/** Extract a short, credential-free diagnostic from the Storage response. */
+function storageErrorDetail(responseText: string): string | null {
+  const raw = responseText.trim();
+  if (!raw) return null;
+  let detail = raw;
+  try {
+    const payload: unknown = JSON.parse(raw);
+    if (payload && typeof payload === 'object') {
+      const record = payload as Record<string, unknown>;
+      const error = record.error;
+      const nestedMessage =
+        error && typeof error === 'object' && 'message' in error
+          ? (error as { message?: unknown }).message
+          : undefined;
+      const candidate =
+        record.message ??
+        record.msg ??
+        record.error_description ??
+        nestedMessage ??
+        (typeof error === 'string' ? error : undefined);
+      if (typeof candidate === 'string' && candidate.trim()) detail = candidate.trim();
+    }
+  } catch {
+    // Storage may return a plain-text diagnostic instead of JSON.
+  }
+  detail = detail
+    .replace(/[\r\n\t]+/g, ' ')
+    .replace(/\s{2,}/g, ' ')
+    .replace(/\bBearer\s+[A-Za-z0-9._~+\/-]+=*/gi, 'Bearer [redacted]')
+    .replace(/\b(token|apikey|authorization)\s*[:=]\s*[^\s,;]+/gi, '$1=[redacted]')
+    .replace(/\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9._-]+\.[A-Za-z0-9._-]+\b/g, '[redacted token]')
+    .slice(0, 240);
+  return detail || null;
+}
+
 class UploadHttpError extends Error {
   constructor(
     message: string,
@@ -106,8 +135,7 @@ function jsonError(payload: unknown, fallback: string, status: number): UploadHt
     payload && typeof payload === 'object' && 'error' in payload
       ? (payload as { error?: { message?: unknown; code?: unknown } }).error
       : undefined;
-  const message =
-    typeof error?.message === 'string' && error.message ? error.message : fallback;
+  const message = typeof error?.message === 'string' && error.message ? error.message : fallback;
   return new UploadHttpError(
     message,
     status,
@@ -129,7 +157,11 @@ async function postJson(url: string, body: unknown, signal?: AbortSignal): Promi
     payload = null;
   }
   if (!response.ok) {
-    throw jsonError(payload, `Kavora could not complete that request (HTTP ${response.status}).`, response.status);
+    throw jsonError(
+      payload,
+      `Kavora could not complete that request (HTTP ${response.status}).`,
+      response.status,
+    );
   }
   return payload;
 }
@@ -144,7 +176,7 @@ async function postJson(url: string, body: unknown, signal?: AbortSignal): Promi
  * upload progress, which the tray renders per item.
  */
 function putSignedUpload(
-  upload: SignedImageUpload,
+  upload: Extract<SignedImageUpload, { signedUrl: string }>,
   file: File,
   options: { onProgress?: (progress: UploadProgress) => void; signal?: AbortSignal } = {},
 ): Promise<void> {
@@ -164,15 +196,27 @@ function putSignedUpload(
     options.signal?.addEventListener('abort', abort, { once: true });
     const finish = () => options.signal?.removeEventListener('abort', abort);
     xhr.upload.onprogress = (event) => {
-      if (event.lengthComputable) options.onProgress?.({ loaded: event.loaded, total: event.total });
+      if (event.lengthComputable)
+        options.onProgress?.({ loaded: event.loaded, total: event.total });
     };
-    xhr.onerror = () => {
+    xhr.onerror = (event) => {
       finish();
-      reject(new UploadHttpError('The upload was interrupted. Check your network and retry.', 0));
+      const eventType = event?.type || 'error';
+      reject(
+        new UploadHttpError(
+          `Network error during upload to Supabase Storage (XHR ${eventType}; no HTTP response was received). Check your network and retry.`,
+          0,
+        ),
+      );
     };
     xhr.ontimeout = () => {
       finish();
-      reject(new UploadHttpError('The upload timed out. Retry the upload.', 0));
+      reject(
+        new UploadHttpError(
+          'Network timeout during upload to Supabase Storage (no HTTP response was received). Retry the upload.',
+          0,
+        ),
+      );
     };
     xhr.onabort = () => {
       finish();
@@ -184,12 +228,11 @@ function putSignedUpload(
         resolve();
         return;
       }
-      // A 400/403 here normally means the signed URL expired mid-upload.
+      const detail = storageErrorDetail(xhr.responseText);
+      const punctuation = detail && /[.!?]$/.test(detail) ? '' : '.';
       reject(
         new UploadHttpError(
-          xhr.status === 403 || xhr.status === 400
-            ? 'The upload link expired. Retry to get a fresh link.'
-            : `The upload failed (HTTP ${xhr.status}). Retry the upload.`,
+          `Supabase Storage upload failed with HTTP ${xhr.status}${detail ? `: ${detail}` : ''}${punctuation} Retry the upload.`,
           xhr.status,
         ),
       );
@@ -265,31 +308,41 @@ export async function uploadAttachment(
         options.signal,
       )) as { uploads?: SignedImageUpload[] };
       upload = signed.uploads?.[0];
-      if (!upload?.signedUrl) throw new UploadHttpError('Kavora could not prepare that upload. Please retry.', 503);
-      options.onSigned?.(upload);
+      if (!upload || (!upload.alreadyUploaded && !upload.signedUrl)) {
+        throw new UploadHttpError('Kavora could not prepare that upload. Please retry.', 503);
+      }
+      if (!upload.alreadyUploaded) options.onSigned?.(upload);
     } catch (error) {
       if (error instanceof DOMException && error.name === 'AbortError') throw error;
-      lastError = error instanceof Error ? error : new Error('The upload could not be prepared. Retry it.');
+      lastError =
+        error instanceof Error ? error : new Error('The upload could not be prepared. Retry it.');
       // 4xx sign failures are permanent (quota, unsupported type, limits).
-      if (error instanceof UploadHttpError && error.status > 0 && !isRetryableStatus(error.status)) {
+      if (
+        error instanceof UploadHttpError &&
+        error.status > 0 &&
+        !isRetryableStatus(error.status)
+      ) {
         throw lastError;
       }
       continue;
     }
 
-    try {
-      options.onState?.('uploading');
-      await putSignedUpload(upload, file, {
-        ...(options.onProgress ? { onProgress: options.onProgress } : {}),
-        ...(options.signal ? { signal: options.signal } : {}),
-      });
-    } catch (error) {
-      if (error instanceof DOMException && error.name === 'AbortError') throw error;
-      lastError = error instanceof Error ? error : new Error('The upload was interrupted. Retry it.');
-      // An expired or rejected link is fixed by re-signing on the next attempt;
-      // every other PUT failure is retried the same way. The idempotency key
-      // guarantees the retry lands on the same object path.
-      continue;
+    if (!upload.alreadyUploaded) {
+      try {
+        options.onState?.('uploading');
+        await putSignedUpload(upload, file, {
+          ...(options.onProgress ? { onProgress: options.onProgress } : {}),
+          ...(options.signal ? { signal: options.signal } : {}),
+        });
+      } catch (error) {
+        if (error instanceof DOMException && error.name === 'AbortError') throw error;
+        lastError =
+          error instanceof Error ? error : new Error('The upload was interrupted. Retry it.');
+        // A rejected link is fixed by re-signing on the next attempt; every
+        // other PUT failure is retried the same way. The idempotency key keeps
+        // retries on the same owner-scoped object path.
+        continue;
+      }
     }
 
     try {
@@ -300,7 +353,8 @@ export async function uploadAttachment(
         options.signal,
       )) as { attachments?: AttachmentUploadResult[] };
       const verified = completed.attachments?.[0];
-      if (!verified) throw new UploadHttpError('That upload could not be verified after upload. Retry it.', 502);
+      if (!verified)
+        throw new UploadHttpError('That upload could not be verified after upload. Retry it.', 502);
       if (verified.processingStatus === 'failed') {
         // The bytes verified but the bounded processing pass failed: surface
         // the fixed server reason and stop. A manual retry re-runs processing.
@@ -313,7 +367,8 @@ export async function uploadAttachment(
       return verified;
     } catch (error) {
       if (error instanceof DOMException && error.name === 'AbortError') throw error;
-      lastError = error instanceof Error ? error : new Error('The upload could not be verified. Retry it.');
+      lastError =
+        error instanceof Error ? error : new Error('The upload could not be verified. Retry it.');
       // 409 = the object was not visible yet; 4xx below that (unknown/expired
       // id, invalid content) will not change on a retry.
       if (
@@ -402,7 +457,10 @@ export async function uploadAttachmentPool(
   handlers: PhotoUploadHandlers = {},
   options: { signal?: AbortSignal; concurrency?: number; maxAttempts?: number } = {},
 ): Promise<void> {
-  const limit = Math.max(1, Math.min(options.concurrency ?? IMAGE_UPLOAD_CONCURRENCY, tasks.length || 1));
+  const limit = Math.max(
+    1,
+    Math.min(options.concurrency ?? IMAGE_UPLOAD_CONCURRENCY, tasks.length || 1),
+  );
   let cursor = 0;
   const run = async () => {
     for (;;) {
@@ -539,9 +597,10 @@ function postAttachmentBatch(
         resolve(record.attachments as ProcessedAttachment[]);
         return;
       }
-      const message = typeof record.error?.message === 'string'
-        ? record.error.message
-        : `Attachment processing failed (HTTP ${xhr.status}).`;
+      const message =
+        typeof record.error?.message === 'string'
+          ? record.error.message
+          : `Attachment processing failed (HTTP ${xhr.status}).`;
       reject(new Error(message));
     };
     xhr.send(JSON.stringify({ attachments: payload }));
