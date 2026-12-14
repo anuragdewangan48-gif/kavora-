@@ -40,7 +40,7 @@ flowchart TD
   Mocked --> Runtime[Executor stress and abort/retry/audit fault injection]
   Runtime --> TLS[Official MCP SDK + production undici fetch/Agent + local TLS fixture]
   Runtime --> SQL[Production connection service/store + test wire bridge + actual PostgreSQL RPCs]
-  SQL --> Migrations[All tracked SQL + Supabase-shaped role/auth fixtures]
+  SQL --> Migrations[All tracked SQL + Supabase-shaped role/auth/vault fixtures]
   Browser[Playwright against running Next app] --> UI[Real UI, mocked plugin API snapshots]
   Browser --> Stream[Real Pro/Think SSE route; optional live model]
   Hosted[Separately authorized staging smoke] --> Platform[Actual Supabase Auth/PostgREST, pg_cron and real OAuth providers]
@@ -58,8 +58,9 @@ flowchart TD
   deadlines, cancellation and failed-session eviction. TLS verification is never
   disabled. No public DNS/provider service is required.
 - **Real SQL:** `vitest.db.config.ts` includes only `tests/db/**/*.integration.ts` and
-  disables file parallelism. The harness creates minimal `auth.users`, `auth.uid()`
-  and platform roles; **every Kavora table/function comes from tracked migrations**.
+  disables file parallelism. The harness creates minimal `auth.users`, `auth.uid()`,
+  the `vault.secrets`/`vault.decrypted_secrets` platform primitive and platform
+  roles; **every Kavora table/function comes from tracked migrations**.
   SQL checks inspect and execute real RLS, ACLs, FKs, indexes, owner-scoped RPCs,
   transaction rollback, simultaneous state consumption/quota and token CAS.
 - **Service + SQL:** `oauth-refresh.integration.ts` uses the production connection

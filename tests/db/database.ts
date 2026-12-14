@@ -44,13 +44,31 @@ export async function createTestDatabase() {
     disconnected.push(new Promise<void>((resolve) => client.once('end', resolve)));
   });
   try {
-    // The only platform fixtures are the Supabase roles and Auth identity
-    // primitive. All Kavora tables/functions MUST come from actual migrations.
+    // The only platform fixtures are the Supabase roles, the Auth identity
+    // primitive, and the Supabase vault primitive (schema + secrets table +
+    // decrypted_secrets view). All Kavora tables/functions MUST come from
+    // actual migrations.
     await pool.query(`create schema auth;
       create table auth.users (id uuid primary key);
       create function auth.uid() returns uuid language sql stable set search_path = pg_catalog
         as $$ select nullif(current_setting('request.jwt.claim.sub', true), '')::uuid $$;
       grant usage on schema auth to anon, authenticated, service_role;
+      create schema vault;
+      create table vault.secrets (
+        id uuid primary key default gen_random_uuid(),
+        name text,
+        description text,
+        secret text,
+        key_id uuid,
+        nonce bytea,
+        created_at timestamptz not null default now(),
+        updated_at timestamptz not null default now()
+      );
+      create view vault.decrypted_secrets as
+        select id, name, description, secret, secret as decrypted_secret,
+               key_id, nonce, created_at, updated_at
+        from vault.secrets;
+      grant usage on schema vault to anon, authenticated, service_role;
       grant usage on schema public to anon, authenticated, service_role;`);
   } catch (error) {
     await pool.end();
