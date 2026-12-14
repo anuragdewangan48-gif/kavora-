@@ -21,6 +21,161 @@ const thread = (id: string) => ({
 });
 const reply = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
 
+type MockServerOptions = {
+  mode?: 'transient' | 'conflict-committed' | 'lost-response' | 'forbidden' | 'delayed';
+  seededMessages?: Array<Record<string, unknown>>;
+};
+
+function mockThreadServer(options: MockServerOptions = {}) {
+  const calls: Array<{ path: string; method: string; body?: Record<string, unknown> }> = [];
+  let remoteThread: (ReturnType<typeof thread> & { version: number }) | null =
+    options.seededMessages ? { ...thread('remote-thread'), version: 2 } : null;
+  let remoteMessages: Array<Record<string, unknown>> = (options.seededMessages ?? []).map(
+    (message, index) => ({
+      id: `remote-message-${index + 1}`,
+      thoughts: [],
+      status: 'complete',
+      sequence: index + 1,
+      ...message,
+    }),
+  );
+  let patchAttempts = 0;
+  let activePatches = 0;
+  let maxConcurrentPatches = 0;
+  const fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const path = String(input);
+    const method = init?.method ?? 'GET';
+    const body =
+      typeof init?.body === 'string'
+        ? (JSON.parse(init.body) as Record<string, unknown>)
+        : undefined;
+    calls.push({ path, method, body });
+    if (path.startsWith('/api/threads?')) {
+      return reply({
+        items: remoteThread ? [{ ...remoteThread }] : [],
+        nextCursor: null,
+      });
+    }
+    if (path === '/api/threads' && method === 'POST') {
+      const inputs = (body?.messages as Array<Record<string, unknown>> | undefined) ?? [];
+      remoteThread = {
+        ...thread('remote-thread'),
+        title: String(body?.title ?? 'Project'),
+        group: (body?.group ?? 'Today') as 'Today',
+        modelId: String(body?.modelId ?? 'pro'),
+        id: 'remote-thread',
+        version: 1,
+      };
+      remoteMessages = inputs.map((message, index) => ({
+        ...message,
+        id: `remote-message-${index + 1}`,
+        sequence: index + 1,
+      }));
+      return reply({ thread: remoteThread, messages: remoteMessages }, 201);
+    }
+    if (path === '/api/threads/remote-thread' && method === 'GET') {
+      if (!remoteThread) return reply({ error: { code: 'THREAD_NOT_FOUND' } }, 404);
+      return reply({ thread: remoteThread, messages: remoteMessages });
+    }
+    if (path === '/api/threads/remote-thread' && method === 'PATCH') {
+      patchAttempts++;
+      activePatches++;
+      maxConcurrentPatches = Math.max(maxConcurrentPatches, activePatches);
+      try {
+        if (options.mode === 'delayed') await new Promise((resolve) => setTimeout(resolve, 60));
+        if (options.mode === 'forbidden') return reply({ error: { code: 'FORBIDDEN' } }, 403);
+        if (options.mode === 'transient' && patchAttempts === 1) {
+          return reply({ error: { code: 'PERSISTENCE_UNAVAILABLE' } }, 503);
+        }
+        const messages = (body?.messages as Array<Record<string, unknown>>) ?? [];
+        if (options.mode === 'conflict-committed' && patchAttempts === 1) {
+          remoteMessages.push(
+            ...messages.map((message, index) => ({
+              ...message,
+              id: `remote-message-${remoteMessages.length + index + 1}`,
+              sequence: remoteMessages.length + index + 1,
+            })),
+          );
+          remoteThread!.version++;
+          return reply({ error: { code: 'VERSION_CONFLICT' } }, 409);
+        }
+        if (options.mode === 'lost-response' && patchAttempts === 1) {
+          remoteMessages.push(
+            ...messages.map((message, index) => ({
+              ...message,
+              id: `remote-message-${remoteMessages.length + index + 1}`,
+              sequence: remoteMessages.length + index + 1,
+            })),
+          );
+          remoteThread!.version++;
+          throw new TypeError('Simulated lost response');
+        }
+        if (Number(body?.expectedVersion) !== remoteThread?.version) {
+          return reply({ error: { code: 'VERSION_CONFLICT' } }, 409);
+        }
+        const offset = remoteMessages.length;
+        remoteMessages.push(
+          ...messages.map((message, index) => ({
+            ...message,
+            id: `remote-message-${offset + index + 1}`,
+            sequence: offset + index + 1,
+          })),
+        );
+        remoteThread!.version++;
+        return reply({ thread: remoteThread, messages: remoteMessages.slice(offset) });
+      } finally {
+        activePatches--;
+      }
+    }
+    throw new Error(`Unexpected fetch ${method} ${path}`);
+  });
+  return {
+    fetch,
+    calls,
+    get messages() {
+      return remoteMessages;
+    },
+    get patchAttempts() {
+      return patchAttempts;
+    },
+    get maxConcurrentPatches() {
+      return maxConcurrentPatches;
+    },
+  };
+}
+
+async function mountLocalThread(server: ReturnType<typeof mockThreadServer>) {
+  localStorage.setItem(STORAGE_KEY, JSON.stringify(empty()));
+  vi.stubGlobal('fetch', server.fetch);
+  const workspace = renderHook(() => useWorkspace({ sync: true, transport: 'local' }));
+  await waitFor(() => expect(workspace.result.current.historyReady).toBe(true));
+  act(() =>
+    workspace.result.current.setState((state) => ({
+      ...state,
+      threads: [thread('local-thread')],
+      conversations: { 'local-thread': [] },
+      activeId: 'local-thread',
+    })),
+  );
+  await waitFor(() => expect(server.calls.some((call) => call.method === 'POST')).toBe(true));
+  return workspace;
+}
+
+const userAndAssistant = (assistantStatus: 'streaming' | 'complete') => [
+  {
+    id: 'user-turn',
+    role: 'user' as const,
+    content: 'Question for the assistant',
+    status: 'complete' as const,
+  },
+  {
+    id: 'assistant-turn',
+    role: 'assistant' as const,
+    content: 'A completed answer',
+    status: assistantStatus,
+  },
+];
+
 beforeEach(() => localStorage.clear());
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -270,6 +425,185 @@ describe('owner-scoped workspace sync', () => {
         .filter(([path, init]) => path === '/api/threads' && init?.method === 'POST')
         .at(-1)?.[1]?.keepalive,
     ).toBe(true);
+  });
+
+  it('persists the completed assistant response after the user turn without delaying local state', async () => {
+    const server = mockThreadServer();
+    const workspace = await mountLocalThread(server);
+    const messages = userAndAssistant('complete');
+    act(() =>
+      workspace.result.current.setState((state) => ({
+        ...state,
+        conversations: { 'local-thread': messages },
+      })),
+    );
+    // The visible response is in workspace state immediately; remote I/O is deferred.
+    expect(workspace.result.current.state.conversations['local-thread']).toEqual(messages);
+    expect(server.messages).toHaveLength(0);
+    await waitFor(() => expect(server.messages).toHaveLength(2));
+    expect(server.messages.map((message) => message.role)).toEqual(['user', 'assistant']);
+    expect(server.messages[1].content).toBe('A completed answer');
+    const freshDetail = await server.fetch('/api/threads/remote-thread');
+    const confirmed = (await freshDetail.json()) as { messages: Array<{ role: string }> };
+    expect(confirmed.messages.map((message) => message.role)).toEqual(['user', 'assistant']);
+  });
+
+  it('recovers a transient PATCH failure with bounded backoff', async () => {
+    const server = mockThreadServer({ mode: 'transient' });
+    const workspace = await mountLocalThread(server);
+    act(() =>
+      workspace.result.current.setState((state) => ({
+        ...state,
+        conversations: { 'local-thread': userAndAssistant('complete') },
+      })),
+    );
+    await waitFor(() => expect(server.messages).toHaveLength(2), { timeout: 5000 });
+    expect(server.patchAttempts).toBe(2);
+  });
+
+  it('reconciles a 409 against remote messages without appending duplicates', async () => {
+    const server = mockThreadServer({ mode: 'conflict-committed' });
+    const workspace = await mountLocalThread(server);
+    act(() =>
+      workspace.result.current.setState((state) => ({
+        ...state,
+        conversations: { 'local-thread': userAndAssistant('complete') },
+      })),
+    );
+    await waitFor(() => expect(server.messages).toHaveLength(2));
+    expect(server.patchAttempts).toBe(1);
+    expect(server.messages.map((message) => message.role)).toEqual(['user', 'assistant']);
+  });
+
+  it('does not duplicate a server-committed PATCH when its response is lost', async () => {
+    const server = mockThreadServer({ mode: 'lost-response' });
+    const workspace = await mountLocalThread(server);
+    act(() =>
+      workspace.result.current.setState((state) => ({
+        ...state,
+        conversations: { 'local-thread': userAndAssistant('complete') },
+      })),
+    );
+    await waitFor(() => expect(server.messages).toHaveLength(2));
+    expect(server.patchAttempts).toBe(1);
+    expect(server.messages.filter((message) => message.role === 'assistant')).toHaveLength(1);
+  });
+
+  it('does not retry permanent authorization failures indefinitely', async () => {
+    const server = mockThreadServer({ mode: 'forbidden' });
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const workspace = await mountLocalThread(server);
+    act(() =>
+      workspace.result.current.setState((state) => ({
+        ...state,
+        conversations: { 'local-thread': userAndAssistant('complete') },
+      })),
+    );
+    await waitFor(() => expect(server.patchAttempts).toBe(1));
+    await new Promise((resolve) => setTimeout(resolve, 650));
+    expect(server.patchAttempts).toBe(1);
+    expect(warn).toHaveBeenCalledWith(
+      '[Kavora persistence]',
+      expect.objectContaining({
+        operation: 'PATCH',
+        status: 403,
+        errorCode: 'FORBIDDEN',
+        retryable: false,
+      }),
+    );
+  });
+
+  it('never persists a streaming assistant message as complete', async () => {
+    const server = mockThreadServer();
+    const workspace = await mountLocalThread(server);
+    act(() =>
+      workspace.result.current.setState((state) => ({
+        ...state,
+        conversations: { 'local-thread': userAndAssistant('streaming') },
+      })),
+    );
+    act(() => window.dispatchEvent(new Event('pagehide')));
+    await waitFor(() => expect(server.messages).toHaveLength(1));
+    expect(server.messages[0].role).toBe('user');
+    expect(server.messages.some((message) => message.role === 'assistant')).toBe(false);
+    act(() =>
+      workspace.result.current.setState((state) => ({
+        ...state,
+        conversations: { 'local-thread': userAndAssistant('complete') },
+      })),
+    );
+    await waitFor(() => expect(server.messages).toHaveLength(2));
+    expect(server.messages[1].status).toBe('complete');
+  });
+
+  it('restores a complete remote conversation after reload', async () => {
+    const server = mockThreadServer({
+      seededMessages: userAndAssistant('complete'),
+    });
+    vi.stubGlobal('fetch', server.fetch);
+    const workspace = renderHook(() => useWorkspace({ sync: true, transport: 'local' }));
+    await waitFor(() => expect(workspace.result.current.historyReady).toBe(true));
+    await waitFor(() =>
+      expect(workspace.result.current.state.conversations['remote-thread']).toHaveLength(2),
+    );
+    expect(
+      workspace.result.current.state.conversations['remote-thread'].map((message) => message.role),
+    ).toEqual(['user', 'assistant']);
+  });
+
+  it('persists a pending assistant turn after the browser comes back online', async () => {
+    const server = mockThreadServer({ mode: 'transient' });
+    const workspace = await mountLocalThread(server);
+    Object.defineProperty(navigator, 'onLine', { configurable: true, value: false });
+    act(() =>
+      workspace.result.current.setState((state) => ({
+        ...state,
+        conversations: { 'local-thread': userAndAssistant('complete') },
+      })),
+    );
+    await waitFor(() => expect(server.patchAttempts).toBe(1));
+    expect(server.messages).toHaveLength(0);
+    Object.defineProperty(navigator, 'onLine', { configurable: true, value: true });
+    act(() => window.dispatchEvent(new Event('online')));
+    await waitFor(() => expect(server.messages).toHaveLength(2));
+  });
+
+  it('serializes rapid snapshots and preserves append order while a write is in flight', async () => {
+    const server = mockThreadServer({ mode: 'delayed' });
+    const workspace = await mountLocalThread(server);
+    act(() =>
+      workspace.result.current.setState((state) => ({
+        ...state,
+        conversations: { 'local-thread': userAndAssistant('complete') },
+      })),
+    );
+    act(() => window.dispatchEvent(new Event('pagehide')));
+    act(() =>
+      workspace.result.current.setState((state) => ({
+        ...state,
+        conversations: {
+          'local-thread': [
+            ...userAndAssistant('complete'),
+            { id: 'user-turn-2', role: 'user', content: 'Second question', status: 'complete' },
+            {
+              id: 'assistant-turn-2',
+              role: 'assistant',
+              content: 'Second answer',
+              status: 'complete',
+            },
+          ],
+        },
+      })),
+    );
+    act(() => window.dispatchEvent(new Event('pagehide')));
+    await waitFor(() => expect(server.messages).toHaveLength(4));
+    expect(server.maxConcurrentPatches).toBe(1);
+    expect(server.messages.map((message) => message.role)).toEqual([
+      'user',
+      'assistant',
+      'user',
+      'assistant',
+    ]);
   });
 
   it('keeps local data on 503 and network failure without an unhandled rejection', async () => {

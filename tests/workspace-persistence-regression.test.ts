@@ -66,6 +66,7 @@ describe('workspace persistence regressions', () => {
     let failOldDelete = true;
     const calls: string[] = [];
     const saved = new Set(['original']);
+    const savedMessages = new Map<string, Message[]>();
     vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
       const method = init?.method ?? 'GET';
       calls.push(`${method} ${url}`);
@@ -73,6 +74,7 @@ describe('workspace persistence regressions', () => {
         const id = ['original', 'incomplete', 'replacement'][creates++];
         saved.add(id);
         const { messages } = JSON.parse(String(init?.body)) as { messages: Message[] };
+        savedMessages.set(id, messages);
         return Response.json({ thread: { ...thread(id), version: 1 }, messages: messages.map((_, i) => ({ id: `${id}-${i}` })) });
       }
       if (method === 'PATCH') {
@@ -86,6 +88,10 @@ describe('workspace persistence regressions', () => {
       }
       if (url.startsWith('/api/threads?')) return Response.json({ items: [...saved].map((id) => ({ ...thread(id), version: 1 })), nextCursor: null });
       if (url.endsWith('/original')) return Response.json({ thread: old, messages: [{ ...message(0), id: 'original-0', sequence: 1 }] });
+      if (url.endsWith('/incomplete')) return Response.json({
+        thread: { ...thread('incomplete'), version: 1 },
+        messages: (savedMessages.get('incomplete') ?? []).map((m, i) => ({ ...m, id: `incomplete-${i}`, sequence: i + 1 })),
+      });
       return Response.json({ thread: { ...thread('replacement'), version: 2 }, messages: updated.conversations.local.map((m, i) => ({ ...m, id: `replacement-${i}`, sequence: i + 1 })) });
     }));
     const sync = createWorkspaceApiSync();

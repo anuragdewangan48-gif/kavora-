@@ -3,7 +3,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { SETTINGS_CACHE_KEY, parseStoredSettings } from '@/features/settings/settings-schema';
 import { readStoredSession, sessionAuthorization } from '@/features/auth/supabase-session';
 import type { SetStateAction } from 'react';
-import { createWorkspaceApiSync } from './workspace-api-sync';
+import { createWorkspaceApiSync, type WorkspaceSyncError } from './workspace-api-sync';
 import { loadMemories, type MemoryItem } from '@/features/memory/memory-store';
 import { createDemoReply, initialConversations, initialThreads } from '@/lib/mock-threads';
 import { sanitizeSearchState } from '@/lib/web-search-client';
@@ -809,10 +809,33 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
         syncAgainRef.current = false;
         useKeepalive ||= syncKeepaliveRef.current;
         syncKeepaliveRef.current = false;
-        try {
-          await apiRef.current?.sync(stateRef.current, { keepalive: useKeepalive });
-        } catch {
-          /* keep the local cache and tombstones for the next sync */
+        for (let attempt = 1; attempt <= 4; attempt++) {
+          useKeepalive ||= syncKeepaliveRef.current;
+          syncKeepaliveRef.current = false;
+          try {
+            await apiRef.current?.sync(stateRef.current, { keepalive: useKeepalive });
+            break;
+          } catch (error) {
+            const failure = error as Partial<WorkspaceSyncError>;
+            const retryable = failure.transient === true;
+            // Safe structured diagnostics only: never include error text, body,
+            // prompt, answer, credentials, or tokens.
+            console.warn('[Kavora persistence]', {
+              endpoint: failure.endpoint ?? 'unknown',
+              operation: failure.operation ?? 'unknown',
+              threadVersion: failure.threadVersion ?? null,
+              durationMs: failure.durationMs ?? null,
+              status: failure.status ?? null,
+              errorCode: failure.code ?? 'PERSISTENCE_ERROR',
+              attempt,
+              retryable,
+            });
+            const offline = typeof navigator !== 'undefined' && navigator.onLine === false;
+            if (!retryable || offline || attempt === 4) break;
+            await new Promise((resolve) => setTimeout(resolve, 250 * 2 ** (attempt - 1)));
+            // Read stateRef again on retry: local UI and storage never wait for
+            // these bounded background writes to settle.
+          }
         }
         useKeepalive = false;
       } while (syncAgainRef.current);
