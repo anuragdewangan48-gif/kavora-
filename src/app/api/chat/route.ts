@@ -58,6 +58,21 @@ const GITHUB_REVIEW_INSTRUCTIONS =
 
 const SPECULATION_ID_PATTERN = /^[A-Za-z0-9_-]{8,64}$/;
 
+/**
+ * Feature flag for the Kavora Intelligence Runtime.
+ *
+ * KIR is on by default because it only *adds* decisions the engine already had
+ * the inputs for, and it fails soft: an internal runtime error leaves the turn
+ * on the exact path it took before KIR existed. `KAVORA_KIR=off` restores that
+ * path bit-for-bit and is the documented rollback switch.
+ */
+export function isIntelligenceRuntimeEnabled(env: Record<string, string | undefined> = process.env): boolean {
+  const flag = env.KAVORA_KIR?.trim().toLowerCase();
+  if (flag === 'off' || flag === 'false' || flag === '0' || flag === 'disabled') return false;
+  if (flag === 'on' || flag === 'true' || flag === '1' || flag === 'enabled') return true;
+  return true;
+}
+
 /** Reads the client's optional speculative-execution id; unknown/malformed values are ignored. */
 function readSpeculationId(headers: Headers): string | null {
   const raw = headers.get('x-kavora-speculation-id')?.trim();
@@ -270,6 +285,16 @@ export async function POST(request: Request): Promise<Response> {
   const speculationId = readSpeculationId(request.headers);
   if (speculationId) headers.set('X-Kavora-Speculation-Accepted', speculationId);
 
+  /**
+   * KIR is not enabled for a dedicated connected-app review or an explicit
+   * Web Search turn: both already prescribe their own execution, and KIR must
+   * integrate with those modes rather than replace them.
+   */
+  const kirEnabled =
+    isIntelligenceRuntimeEnabled() &&
+    !validation.data.githubReview &&
+    !validation.data.webSearch;
+
   const plan = planSpeed({
     messages: validation.data.messages,
     extendedThinking: Boolean(validation.data.extendedThinking),
@@ -294,6 +319,7 @@ export async function POST(request: Request): Promise<Response> {
     attachments:
       (validation.data.attachments?.length ?? 0) +
       (validation.data.imageAttachmentIds?.length ?? 0),
+    intelligenceRuntime: kirEnabled,
     tier: plan.tier,
     thinkingLevel: plan.thinkingLevel,
     maxOutputTokens: plan.maxOutputTokens,
@@ -478,6 +504,7 @@ export async function POST(request: Request): Promise<Response> {
               headers: request.headers,
               fetchImpl,
               allowServerProviders: isServerProvidersEnabled(),
+              intelligenceRuntime: kirEnabled,
             });
       const visualPromise: Promise<ResolvedVisual | null> = visualEnabled
         ? prepareVisualContext(latestUserText, {
@@ -616,6 +643,7 @@ export async function POST(request: Request): Promise<Response> {
               headers: request.headers,
               fetchImpl,
               allowServerProviders: isServerProvidersEnabled(),
+              intelligenceRuntime: kirEnabled,
               // Read-only plugin tools reach the model as real function
               // definitions; a model call is executed only through the
               // owner-verified runtime, which re-validates it before running.
