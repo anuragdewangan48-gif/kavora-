@@ -13,8 +13,17 @@ export type MessageAttachment = {
   kind: AttachmentKind;
   size: number;
   mimeType: string;
-  /** In-memory thumbnail for images (vision-normalized JPEG). Never persisted. */
+  /**
+   * In-memory thumbnail for images. Either a vision-normalized JPEG from a
+   * server-processed upload, or the tray's transient `URL.createObjectURL`
+   * preview. Never persisted and never sent to the server.
+   */
   previewUrl?: string;
+  /**
+   * True when a photo was uploaded directly to private Storage and only its
+   * opaque reference id travels with the request. Display metadata only.
+   */
+  storageBacked?: boolean;
 };
 
 export type Thread = {

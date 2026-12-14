@@ -233,7 +233,55 @@ describe('greeting routing', () => {
     expect(events.at(-1)?.type).toBe('done');
   });
 
+  const PHOTO = {
+    id: 'photo-1',
+    name: 'photo.png',
+    mimeType: 'image/png',
+    size: 1,
+    kind: 'image' as const,
+    imageDataUrl: 'data:image/png;base64,AA==',
+    sha256: 'a'.repeat(64),
+    provenance: [{ label: 'photo.png', kind: 'image' as const }],
+  };
+
   it('keeps an attached image on the model path instead of treating its caption as a greeting', async () => {
+    vi.stubEnv('GROQ_API_KEY', '');
+    vi.stubEnv('GEMINI_API_KEY', '');
+    vi.stubEnv('NVIDIA_API_KEY', '');
+    vi.stubEnv('OPENAI_API_KEY', 'sk-openai-photo-path-test-0001');
+    vi.stubEnv('ANTHROPIC_API_KEY', '');
+    vi.stubEnv('OPENROUTER_API_KEY', '');
+
+    const upstream = vi.fn<typeof fetch>(async () =>
+      sseResponse([textFrame('Remote image answer.')]),
+    );
+    const events = await drain(
+      createChatStream(
+        {
+          messages: [{ role: 'user', content: 'Hii' }],
+          modelId: 'kavora',
+          extendedThinking: false,
+          attachments: [PHOTO],
+        },
+        { fetchImpl: upstream },
+      ),
+    );
+    const sent = JSON.parse(String(upstream.mock.calls[0]?.[1]?.body)) as {
+      max_tokens?: number;
+      messages?: unknown;
+    };
+
+    // A caption-only "Hii" must not turn a photo turn into a pleasantry, and the
+    // image must travel with the request instead of being answered from memory.
+    expect(upstream).toHaveBeenCalledOnce();
+    expect(sent.max_tokens).toBeGreaterThan(0);
+    expect(JSON.stringify(sent.messages)).toContain('image_url');
+    expect(textOf(events)).toBe('Remote image answer.');
+    // No offline synthesizer answer may ever stand in for a photo.
+    expect(events.some((event) => event.mode === 'synthesizer')).toBe(false);
+  });
+
+  it('fails closed instead of answering a photo on a text-only provider', async () => {
     vi.stubEnv('GROQ_API_KEY', '');
     vi.stubEnv('GEMINI_API_KEY', '');
     vi.stubEnv('NVIDIA_API_KEY', 'nvapi-instant-image-test-0001');
@@ -250,27 +298,20 @@ describe('greeting routing', () => {
           messages: [{ role: 'user', content: 'Hii' }],
           modelId: 'kavora',
           extendedThinking: false,
-          attachments: [
-            {
-              id: 'photo-1',
-              name: 'photo.png',
-              mimeType: 'image/png',
-              size: 1,
-              kind: 'image',
-              imageDataUrl: 'data:image/png;base64,AA==',
-              provenance: [{ label: 'photo.png', kind: 'image' }],
-            },
-          ],
+          attachments: [PHOTO],
         },
         { fetchImpl: upstream },
       ),
     );
-    const sent = JSON.parse(String(upstream.mock.calls[0]?.[1]?.body)) as {
-      max_tokens?: number;
-    };
 
-    expect(upstream).toHaveBeenCalledOnce();
-    expect(sent.max_tokens).toBeGreaterThan(0);
-    expect(textOf(events)).toBe('Remote image answer.');
+    // NIM's Kavora catalogue is text-only, so there is no lane that can carry
+    // the photo: the turn must say so rather than answer blind.
+    expect(upstream).not.toHaveBeenCalled();
+    expect(events).toContainEqual(
+      expect.objectContaining({ type: 'error', code: 'provider_model' }),
+    );
+    expect(textOf(events)).toBe('');
+    expect(events.some((event) => event.mode === 'synthesizer')).toBe(false);
+    expect(events.at(-1)?.type).toBe('done');
   });
 });

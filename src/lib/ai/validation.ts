@@ -1,4 +1,8 @@
-import { validatePreparedAttachments, type PreparedAttachment } from '@/features/attachments/contracts';
+import {
+  validateImageAttachmentIds,
+  validatePreparedAttachments,
+  type PreparedAttachment,
+} from '@/features/attachments/contracts';
 import { githubStarterRepository, type GitHubRepository } from '@/features/plugins/github-starter';
 import { isApiKey, isModel, isProvider, type Provider } from '@/lib/ai/provider-client';
 import { DEFAULT_MODEL_ID, MODEL_ID_ALIASES, MODEL_PROFILES } from '@/config/persona';
@@ -10,6 +14,11 @@ export const MAX_MESSAGE_LENGTH = 32_000;
 export type ResponseStylePreference = 'concise' | 'balanced' | 'detailed';
 
 export type ValidatedChatRequest = ChatRequest & {
+  /**
+   * Photo references resolved by the route before the engine runs. Present only
+   * on an inbound request; never trusted as attachment content on its own.
+   */
+  imageAttachmentIds?: string[];
   githubReview?: GitHubRepository;
   systemInstructions?: string;
   /** User response-style preference (lower priority than the server rules). */
@@ -194,9 +203,28 @@ export function validateChatRequest(
     }
   }
 
+  /**
+   * Directly uploaded photos travel as opaque ids, never as bytes. The route
+   * hydrates them from private Storage after this structural validation.
+   */
+  let imageAttachmentIds: string[] | undefined;
+  if (payload.imageAttachmentIds !== undefined) {
+    const referenced = validateImageAttachmentIds(payload.imageAttachmentIds);
+    if (!referenced.ok) {
+      errors.push({
+        path: 'imageAttachmentIds',
+        code: 'invalid_attachments',
+        message: referenced.message,
+      });
+    } else if (referenced.ids.length) {
+      imageAttachmentIds = referenced.ids;
+    }
+  }
+
   const latest = messages.at(-1);
+  const hasAnyAttachment = Boolean(attachments || imageAttachmentIds);
   const githubReview =
-    latest?.role === 'user' && !webSearch && !attachments
+    latest?.role === 'user' && !webSearch && !hasAnyAttachment
       ? githubStarterRepository(latest.content, payload.githubReview)
       : undefined;
   if (payload.githubReview !== undefined && !githubReview) {
@@ -277,6 +305,7 @@ export function validateChatRequest(
       extendedThinking,
       webSearch,
       ...(attachments ? { attachments } : {}),
+      ...(imageAttachmentIds ? { imageAttachmentIds } : {}),
       ...(githubReview ? { githubReview } : {}),
       systemInstructions: typeof instruction === 'string' ? instruction.trim() : undefined,
       responseStyle,

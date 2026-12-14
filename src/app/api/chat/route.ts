@@ -11,7 +11,15 @@ import { createChatStream, isDefaultLiveEnabled, type PluginToolActivity } from 
 import {
   ATTACHMENT_BODY_HEADER,
   MAX_ATTACHMENT_REQUEST_BYTES,
+  type PreparedAttachment,
 } from '@/features/attachments/contracts';
+import {
+  HYDRATION_MESSAGES,
+  ImageHydrationError,
+  hydrateImageAttachments,
+  mergeImageAttachments,
+} from '@/server/attachments/storage';
+import { getOwner, withOwnerCookie } from '@/server/identity/owner';
 import { providers, resolveBuiltInLiveModel } from '@/lib/ai/provider-client';
 import {
   chatRateLimiter,
@@ -226,6 +234,7 @@ export async function POST(request: Request): Promise<Response> {
   const hasPdfAttachment =
     validation.data.attachments?.some((attachment) => attachment.kind === 'pdf') === true;
 
+
   if (validation.data.webSearch) {
     // Web searches cost provider quota, so they get their own budget on top of the chat limit.
     const searchLimit = await webSearchRateLimiter.checkAsync(clientKey);
@@ -266,7 +275,9 @@ export async function POST(request: Request): Promise<Response> {
     extendedThinking: Boolean(validation.data.extendedThinking),
     modelId: validation.data.modelId,
     webSearch: Boolean(validation.data.webSearch),
-    hasAttachments: Boolean(validation.data.attachments?.length),
+    hasAttachments: Boolean(
+      validation.data.attachments?.length || validation.data.imageAttachmentIds?.length,
+    ),
   });
 
   // Trace what the composer actually asked for. The client sends its picker id
@@ -280,7 +291,9 @@ export async function POST(request: Request): Promise<Response> {
     extendedThinking: Boolean(validation.data.extendedThinking),
     webSearch: Boolean(validation.data.webSearch),
     responseStyle: validation.data.responseStyle ?? null,
-    attachments: validation.data.attachments?.length ?? 0,
+    attachments:
+      (validation.data.attachments?.length ?? 0) +
+      (validation.data.imageAttachmentIds?.length ?? 0),
     tier: plan.tier,
     thinkingLevel: plan.thinkingLevel,
     maxOutputTokens: plan.maxOutputTokens,
@@ -288,10 +301,55 @@ export async function POST(request: Request): Promise<Response> {
     byok: hasByok,
   });
 
+  /**
+   * Directly uploaded photos: the browser sent opaque ids, so the bytes are
+   * hydrated from private Storage here — owner-scoped, expiry-checked, and
+   * normalised server-side. Any failure is terminal for the turn: answering
+   * with a subset while the user believes every photo was read is the exact
+   * failure mode this pipeline exists to prevent.
+   */
+  const imageAttachmentIds = validation.data.imageAttachmentIds ?? [];
+  let hydratedImages: PreparedAttachment[] = [];
+  if (imageAttachmentIds.length > 0) {
+    const owner = await getOwner(request);
+    try {
+      hydratedImages = await hydrateImageAttachments(imageAttachmentIds, owner.ownerId, {
+        signal: request.signal,
+      });
+    } catch (error) {
+      const hydrationError = error instanceof ImageHydrationError ? error : null;
+      const message = hydrationError
+        ? hydrationError.message
+        : HYDRATION_MESSAGES.ATTACHMENT_STORE_UNAVAILABLE;
+      const response = Response.json(
+        {
+          error: {
+            code: hydrationError?.code ?? 'ATTACHMENT_STORE_UNAVAILABLE',
+            message,
+          },
+        },
+        {
+          status:
+            hydrationError?.code === 'ATTACHMENT_STORE_UNAVAILABLE' ? 503 : 409,
+          headers: { 'Cache-Control': 'no-store' },
+        },
+      );
+      return withOwnerCookie(response, owner);
+    }
+  }
+
   const showThoughtSummary = Boolean(validation.data.extendedThinking || validation.data.webSearch);
+  const mergedAttachments = mergeImageAttachments(
+    validation.data.attachments ?? [],
+    hydratedImages,
+  );
   const enhancedRequest: ValidatedChatRequest = {
     ...validation.data,
     messages: trimRedundantContext(validation.data.messages),
+    imageAttachmentIds: undefined,
+    ...(mergedAttachments.length
+      ? { attachments: mergedAttachments }
+      : { attachments: validation.data.attachments }),
     systemInstructions: [
       validation.data.extendedThinking && !validation.data.webSearch
         ? STRUCTURED_THOUGHT_JSON_PROMPT

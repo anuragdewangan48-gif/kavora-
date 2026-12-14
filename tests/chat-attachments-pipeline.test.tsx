@@ -311,7 +311,7 @@ describe('POST /api/chat accepts the attachment body limit it advertises', () =>
       providerConfig: {
         provider: 'openai',
         apiKey: 'sk-test-openai-key-1234',
-        upstreamModel: 'gpt-4o-mini',
+        upstreamModel: 'gpt-4.1-mini',
       },
     };
     const body = JSON.stringify(payload);
@@ -380,7 +380,7 @@ describe('POST /api/chat accepts the attachment body limit it advertises', () =>
           providerConfig: {
             provider: 'openai',
             apiKey: 'sk-test-openai-key-1234',
-            upstreamModel: 'gpt-4o-mini',
+            upstreamModel: 'gpt-4.1-mini',
           },
         }),
       }),

@@ -15,7 +15,15 @@ export const dynamic = 'force-dynamic';
 export const maxDuration = 120;
 /** Base64 attachment JSON is bounded to the 4 MiB per-request budget. */
 export const ATTACHMENT_REQUEST_MAX_BYTES = MAX_ATTACHMENT_REQUEST_BYTES;
-// TODO: For files larger than 4 MiB, use Supabase Storage direct uploads with signed URLs.
+/**
+ * Photos no longer travel through this route: the browser uploads them directly
+ * to the private `kavora-ephemeral-attachments` bucket with a short-lived signed
+ * URL from `/api/attachments/sign`, then `/api/attachments/complete` verifies
+ * the stored object. This route keeps handling documents (PDF, Office, text,
+ * archives) with the unchanged 4 MiB JSON budget. The body handler still accepts
+ * images so older clients and direct API callers keep working; their limits are
+ * the shared image limits rather than the document limits.
+ */
 
 function errorResponse(message: string, code: string, status: number): Response {
   return Response.json(

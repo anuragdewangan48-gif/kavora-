@@ -137,6 +137,52 @@ export function documentedReasoningModel(provider: Provider): string | undefined
   return providers[provider].models.find((model) => supportsDocumentedReasoning(provider, model));
 }
 
+/**
+ * Verified image-input capability per provider/model.
+ *
+ * Only ids with official documentation that the model accepts image input are
+ * listed. Everything else — every Groq text model, unknown BYOK ids, and models
+ * whose vision support is not documented — fails closed rather than being sent a
+ * text-only request that the user would read as "the photo was analyzed".
+ *
+ * Sources: OpenAI chat-completions image inputs (`image_url` content parts) for
+ * the GPT-4.1 family; Anthropic Messages `image` content blocks for Claude
+ * Sonnet/Opus/Haiku 4.x; Gemini `generateContent` `inlineData` parts for the
+ * Flash family; OpenRouter passes through the underlying model's vision support.
+ */
+const DOCUMENTED_VISION_MODELS: Record<Provider, readonly string[]> = {
+  // NIM's hosted Llama/Nemotron chat catalogue is text-only for Kavora's models.
+  nvidia: [],
+  openai: ['gpt-4.1-mini', 'gpt-4.1'],
+  anthropic: ['claude-sonnet-4-6', 'claude-opus-4-6', 'claude-haiku-4-5'],
+  gemini: ['gemini-3.8-flash', 'gemini-3.8-flash-lite', 'gemini-3.5-flash-lite'],
+  // Groq's documented chat models are text-only; pixels never go there.
+  groq: [],
+  openrouter: ['openai/gpt-4.1-mini', 'anthropic/claude-sonnet-4.6', 'google/gemini-3.5-flash-lite'],
+};
+
+/** True only when official docs confirm this exact provider/model pair reads images. */
+export function supportsDocumentedVision(provider: Provider, model: string): boolean {
+  return DOCUMENTED_VISION_MODELS[provider].includes(model);
+}
+
+/** Every model for this provider that is verified to accept image input. */
+export function documentedVisionModel(provider: Provider): string | undefined {
+  return DOCUMENTED_VISION_MODELS[provider][0];
+}
+
+/** Safe, actionable failure for a provider/model that cannot read photos. */
+export const VISION_UNSUPPORTED_MESSAGE =
+  'The selected model cannot read photos. Choose a photo-capable model, or remove the photos to continue.';
+
+export class VisionUnsupportedError extends Error {
+  readonly code = 'vision_unsupported';
+  constructor() {
+    super(VISION_UNSUPPORTED_MESSAGE);
+    this.name = 'VisionUnsupportedError';
+  }
+}
+
 /** Native request fields for a verified provider/model pair; undefined means fail closed. */
 function reasoningRequestFields(
   provider: Provider,
@@ -1632,7 +1678,14 @@ export class ProviderHttpError extends Error {
 /** Credential-free classification of one upstream failure, for structured logs. */
 export interface ProviderFailureDescription {
   /** `http` = non-2xx response, `timeout` = watchdog fired, `network` = fetch threw. */
-  kind: 'http' | 'timeout' | 'aborted' | 'reasoning_unavailable' | 'network' | 'error';
+  kind:
+    | 'http'
+    | 'timeout'
+    | 'aborted'
+    | 'reasoning_unavailable'
+    | 'vision_unsupported'
+    | 'network'
+    | 'error';
   /** Upstream status when the provider answered at all. */
   status?: number;
   /** Error class name only; upstream messages may echo request content. */
@@ -1654,6 +1707,9 @@ export function describeProviderFailure(error: unknown): ProviderFailureDescript
   }
   if (error instanceof ReasoningUnavailableError) {
     return { kind: 'reasoning_unavailable', name: error.name };
+  }
+  if (error instanceof VisionUnsupportedError) {
+    return { kind: 'vision_unsupported', name: error.name };
   }
   if (error.name === 'TimeoutError') return { kind: 'timeout', name: error.name };
   if (error.name === 'AbortError') return { kind: 'aborted', name: error.name };
@@ -1761,6 +1817,11 @@ export async function* streamProvider(
 ): AsyncGenerator<string> {
   const { provider, model } = connection;
   const fetchImpl = options.fetchImpl ?? globalThis.fetch;
+  // Photo turns only ever reach a provider/model pair whose image input is
+  // documented. A text-only fallback would answer about photos it never saw.
+  if (messages.some((message) => message.images?.length) && !supportsDocumentedVision(provider, model)) {
+    throw new VisionUnsupportedError();
+  }
   const system = messages
     .filter((m) => m.role === 'system')
     .map((m) => m.content)

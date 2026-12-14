@@ -21,6 +21,12 @@ export interface ChatRequest {
   webSearch?: boolean;
   /** Server-processed files for this turn (images normalized, documents extracted). */
   attachments?: PreparedAttachment[];
+  /**
+   * Opaque, owner-scoped ids of photos uploaded directly to private Storage.
+   * The route hydrates these into `attachments` before the engine runs; the
+   * browser never sends photo bytes to this endpoint.
+   */
+  imageAttachmentIds?: string[];
 }
 
 export interface ModelProfile {

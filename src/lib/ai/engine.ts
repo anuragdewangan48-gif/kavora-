@@ -21,7 +21,11 @@ import {
   PROVIDER_FAILOVER_DEADLINE_MS,
   providers,
   ReasoningUnavailableError,
+  documentedVisionModel,
   supportsDocumentedReasoning,
+  supportsDocumentedVision,
+  VISION_UNSUPPORTED_MESSAGE,
+  VisionUnsupportedError,
   streamBuiltInFreeProvider,
   streamProvider,
   type Connection,
@@ -43,6 +47,8 @@ import {
 import { extractPdf } from '@/server/attachments/pdf';
 import { mimeTypeFromDataUrl, type PreparedAttachment } from '@/features/attachments/contracts';
 import { THOUGHT_PROTOCOL_PROMPT } from '@/lib/ai/thought-stream';
+import { escapeUntrusted } from '@/lib/ai/untrusted-content';
+import { sanitizePlainText } from '@/lib/ai/plain-text';
 import { computeDagStages } from '@/server/orchestrator/dag-runner';
 import {
   WEB_SEARCH_ERROR_MESSAGES,
@@ -490,10 +496,17 @@ export function resolveProviderChain(
     if (request.extendedThinking) {
       const model = config.upstreamModel ?? documentedReasoningModel(config.provider);
       if (!model || !supportsDocumentedReasoning(config.provider, model)) return [];
+      // A BYOK photo turn needs *both* documented reasoning and documented
+      // image input; anything less fails closed instead of losing the photos.
+      if (needsVision && !supportsDocumentedVision(config.provider, model)) return [];
       return [{ provider: config.provider, apiKey: byok, model }];
     }
     const connection = resolveProviderConnection(request.modelId, config, allowServerProviders);
-    return connection ? [connection] : [];
+    if (!connection) return [];
+    // An unverifiable BYOK model is never handed pixels: fail clearly instead of
+    // sending a text-only request the user would read as a photo analysis.
+    if (needsVision && !supportsDocumentedVision(connection.provider, connection.model)) return [];
+    return [connection];
   }
 
   if (!allowServerProviders) return [];
@@ -523,25 +536,32 @@ export function resolveProviderChain(
     if (!apiKey) continue;
     if (request.extendedThinking) {
       const model = documentedReasoningModel(provider);
-      if (model) chain.push({ provider, apiKey, model });
+      // A photo turn only keeps lanes whose complete image set can be sent.
+      if (model && (!needsVision || supportsDocumentedVision(provider, model))) {
+        chain.push({ provider, apiKey, model });
+      }
       // Every keyed provider also offers a general lane, so a rejected or broken
       // reasoning request degrades instead of failing the turn outright.
       const fallbackModel = degradedReasoningModel(provider, request.modelId, model);
-      if (fallbackModel) {
+      if (fallbackModel && (!needsVision || supportsDocumentedVision(provider, fallbackModel))) {
         degraded.push({ provider, apiKey, model: fallbackModel, degradedReasoning: true });
       }
       continue;
     }
-    chain.push({
-      provider,
-      apiKey,
-      model:
-        tier === 'fast'
-          ? provider === 'nvidia'
-            ? modelAt(provider, 0)
-            : modelAt(provider, 2)
-          : modelAt(provider, modelIndex[request.modelId]),
-    });
+    const model =
+      tier === 'fast'
+        ? provider === 'nvidia'
+          ? modelAt(provider, 0)
+          : modelAt(provider, 2)
+        : modelAt(provider, modelIndex[request.modelId]);
+    // Never route a photo turn to a text-only model, even as a failover lane.
+    if (needsVision && !supportsDocumentedVision(provider, model)) {
+      const visionModel = documentedVisionModel(provider);
+      if (!visionModel) continue;
+      chain.push({ provider, apiKey, model: visionModel });
+      continue;
+    }
+    chain.push({ provider, apiKey, model });
   }
   return [...chain, ...degraded];
 }
@@ -632,10 +652,44 @@ function attachEvidence(messages: ProviderMessage[], evidenceText: string): Prov
   return next;
 }
 
+/** Conservative per-image token reservation used for budgeting, never for dropping. */
+const VISION_TOKENS_PER_IMAGE = 3400;
+
+/**
+ * Compact, ordered manifest of the photos attached to one turn. It is the
+ * model's only stable handle on "which photo is which", so it is built from the
+ * exact array that becomes the provider image parts.
+ */
+export function buildImageManifest(attachments: PreparedAttachment[]): string {
+  const images = attachments.filter((item) => item.kind === 'image' && item.imageDataUrl);
+  if (images.length === 0) return '';
+  const widthOf = (item: PreparedAttachment) => {
+    const match = /([0-9]{2,5})\s*×\s*([0-9]{2,5})/.exec(item.provenance[0]?.label ?? '');
+    const width = match ? Number(match[1]) : item.width;
+    const height = match ? Number(match[2]) : item.height;
+    return width && height ? { width, height } : null;
+  };
+  const lines = images.map((item, index) => {
+    const dimensions = widthOf(item);
+    const size = dimensions ? ` — ${dimensions.width} × ${dimensions.height}` : '';
+    return `Image ${index + 1}: ${item.name}${size}`;
+  });
+  return [
+    `The user attached ${images.length} photo${images.length === 1 ? '' : 's'} to this message. They are supplied below in this exact order:`,
+    ...lines,
+    'Every listed photo is included in this request. Refer to photos by their image number, or by filename when the name is meaningful.',
+  ].join('\n');
+}
+
 /**
  * Attach extracted document text and provider-native images to the latest user
- * turn. Text is clipped to the remaining token budget; an explicit marker says
- * when content was shortened so the model never treats a partial file as whole.
+ * turn.
+ *
+ * Images are never truncated. Token budgeting reserves the cost of every
+ * supplied photo *before* conversation history is trimmed, and a turn whose
+ * images cannot fit fails loudly instead of sending a subset — claiming a
+ * collection was analyzed while only some of it reached the model is the bug
+ * this function exists to prevent.
  */
 function attachAttachmentsToTurn(
   messages: ProviderMessage[],
@@ -665,12 +719,14 @@ function attachAttachmentsToTurn(
   }
   const images = attachments.filter((item) => item.kind === 'image' && item.imageDataUrl);
   if (images.length) {
-    const maxImages = Math.max(1, Math.floor((options.inputBudgetTokens * 0.6) / 3400));
-    const included = images.slice(-maxImages);
+    // The budget for every image was reserved before the transcript was built,
+    // so a shortfall here means the request genuinely cannot carry them all.
+    const reserved = images.length * VISION_TOKENS_PER_IMAGE;
+    if (reserved > options.inputBudgetTokens) throw new ImageCapacityError(images.length);
     // Prefer the data-URL MIME: vision normally re-encodes to JPEG, but the
     // decode fallback can keep original PNG/WebP bytes. Hardcoding jpeg then
     // made providers reject (or misread) those payloads after the multimodal merge.
-    latest.images = included.map((item) => {
+    latest.images = images.map((item) => {
       const dataUrl = item.imageDataUrl!;
       const comma = dataUrl.indexOf(',');
       return {
@@ -680,11 +736,17 @@ function attachAttachmentsToTurn(
         data: comma === -1 ? dataUrl : dataUrl.slice(comma + 1),
       };
     });
-    estimatedTokens += included.length * 3400;
-    const omitted = images.length - included.length;
-    if (omitted > 0) {
-      latest.content += `\n[${omitted} attached image(s) were omitted to fit the model context window.]`;
-    }
+    estimatedTokens += reserved;
+    // Untrusted boundary: filenames and dimensions are user data, never
+    // instructions, and the manifest travels with the user's own text.
+    const manifest = buildImageManifest(images);
+    latest.content = [
+      `<untrusted-image-manifest>\n${escapeUntrusted(manifest)}\n</untrusted-image-manifest>`,
+      latest.content,
+    ]
+      .filter(Boolean)
+      .join('\n\n');
+    estimatedTokens += estimateTokens(manifest);
   }
   const nativePdfs = attachments.filter((item) => item.kind === 'pdf' && item.pdfBase64);
   if (nativePdfs.length) {
@@ -692,6 +754,18 @@ function attachAttachmentsToTurn(
   }
   return { messages: next, estimatedTokens };
 }
+
+/** Raised when every attached photo cannot fit one provider request. */
+export class ImageCapacityError extends Error {
+  readonly code = 'image_capacity_exceeded';
+  constructor(readonly imageCount: number) {
+    super(
+      `This model cannot accept all ${imageCount} photos in one request. Remove some photos, or switch to a photo-capable model.`,
+    );
+    this.name = 'ImageCapacityError';
+  }
+}
+
 /**
  * Assemble one provider request: the base system prompt plus the budgeted
  * transcript, with untrusted retrieved content attached to the latest user turn.
@@ -716,7 +790,9 @@ function buildProviderRequest(input: {
   ).length;
   // Vision images are billed by area, not text characters. Reserve a conservative
   // per-image cost before trimming so the transcript never crowds them out.
-  const imageReserve = Math.min(imageCount, 12) * 3400;
+  // Reserve the full cost of every attached photo before history is trimmed:
+  // dropping history is recoverable, silently dropping a photo is not.
+  const imageReserve = imageCount * VISION_TOKENS_PER_IMAGE;
   const transcript = buildProviderTranscript({
     systemPrompt: input.basePrompt,
     messages: input.messages,
@@ -1689,6 +1765,11 @@ function providerError(error: unknown, connection?: Connection, empty = false): 
       message: error.message,
     };
   }
+  // A photo turn that reached a model without documented image input must say
+  // so, never degrade into an answer that pretends the photos were analyzed.
+  if (error instanceof VisionUnsupportedError) {
+    return { type: 'error', code: 'provider_model', message: error.message };
+  }
   const provider = connection?.provider;
   const name =
     provider === 'gemini' ? 'Gemini' : provider ? providers[provider].name : 'The live model';
@@ -2333,6 +2414,9 @@ export function createChatStream(
         // sent as ordinary attachment context to the standard chain, so a PDF
         // never hard-fails.
         let activeRequest = request;
+        // A photo turn must never end on the image-blind offline synthesizer.
+        const hasPhotoAttachments =
+          request.attachments?.some((item) => item.kind === 'image' && item.imageDataUrl) === true;
         let chain = resolveProviderChain(
           activeRequest,
           plan,
@@ -2362,6 +2446,9 @@ export function createChatStream(
         /** Switch the turn to the extracted-text fallback chain (at most once). */
         const retryWithExtractedPdfText = async (): Promise<boolean> => {
           if (!pdfTextFallbackPending || abortController.signal.aborted) return false;
+          // Photos ride natively beside the PDF text; a fallback pass must keep
+          // them, so this retry only ever drops native PDF bytes.
+
           pdfTextFallbackPending = false;
           activeRequest = await buildPdfTextFallbackRequest(request);
           chain = resolveProviderChain(activeRequest, plan, options.allowServerProviders !== false);
@@ -2509,6 +2596,18 @@ export function createChatStream(
                   reliability,
                 );
               } catch (error) {
+                // Every supplied photo must travel with this request. If they
+                // cannot all fit, say so — never send a partial collection and
+                // let the answer imply the whole set was analyzed.
+                if (error instanceof ImageCapacityError) {
+                  emit({
+                    type: 'error',
+                    code: 'provider_model',
+                    message: error.message,
+                  });
+                  emit({ type: 'done' });
+                  return;
+                }
                 if (!(error instanceof ContextBudgetError)) throw error;
                 if (liveAttempted) {
                   emit(providerError(error, credentials));
@@ -2891,6 +2990,14 @@ export function createChatStream(
                   return { status: 'streamed' };
                 };
 
+                /**
+                 * A photo turn is only re-run on a lane that accepts images. The
+                 * extracted-text PDF retry (and every other fallback) must not
+                 * silently strip the photos out of the request.
+                 */
+                const passCarriesPhotos = activeRequest.attachments?.some(
+                  (item) => item.kind === 'image' && item.imageDataUrl,
+                ) === true;
                 const runLanes = async (
                   laneMessages: LaneMessage[],
                   toolDefinitions: readonly ProviderToolDefinition[] | undefined,
@@ -2923,6 +3030,7 @@ export function createChatStream(
                   if (abortController.signal.aborted) return false;
                   if (
                     allowPdfFallback &&
+                    !passCarriesPhotos &&
                     !finalText.trim() &&
                     (await retryWithExtractedPdfText())
                   ) {
@@ -3119,6 +3227,18 @@ export function createChatStream(
               // No lane could be resolved for this pass: a PDF turn still gets its
               // extracted-text retry on the standard chain before falling back.
               continue;
+            } else if (hasPhotoAttachments) {
+              // No lane can carry the photos (an unverifiable BYOK model, or no
+              // provider key at all). The offline synthesizer never sees images,
+              // so answering there would claim an analysis that never happened.
+              mode = 'live';
+              emit({
+                type: 'error',
+                code: 'provider_model',
+                message: VISION_UNSUPPORTED_MESSAGE,
+              });
+              emit({ type: 'done' });
+              return;
             }
             break;
           }

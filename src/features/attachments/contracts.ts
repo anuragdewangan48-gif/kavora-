@@ -5,10 +5,53 @@
  */
 export const ATTACHMENT_BODY_HEADER = 'x-kavora-attachments';
 
-/** A single raw file is capped at 3,000,000 bytes before Base64 conversion. */
+/** A single raw *document* file is capped at 3,000,000 bytes before Base64 conversion. */
 export const MAX_ATTACHMENT_BYTES = 3_000_000;
+/** Global per-message file cap, photos included. */
 export const MAX_ATTACHMENTS = 12;
-/** Combined raw bytes across one turn; validated before any file is Base64-encoded. */
+
+// ---------------------------------------------------------------------------
+// Photos vs documents
+//
+// Photos never travel through a Next.js API route as Base64: the browser uploads
+// them directly to private Supabase Storage with a short-lived signed URL, and the
+// server hydrates them again from Storage. Their limits are therefore separate
+// from the document limits, which still bound the JSON attachment/chat bodies.
+// ---------------------------------------------------------------------------
+
+/** Maximum photos a single message may carry. 10 selected must mean 10 analyzed. */
+export const MAX_IMAGE_ATTACHMENTS = 10;
+/** Maximum raw bytes for one photo, before any server-side normalization. */
+export const MAX_IMAGE_ATTACHMENT_BYTES = 10 * 1024 * 1024;
+/** Maximum combined raw bytes across every photo in one message. */
+export const MAX_TOTAL_IMAGE_ATTACHMENT_BYTES = 50 * 1024 * 1024;
+/** Maximum photos hydrated into one provider request (mirrors the per-message cap). */
+export const MAX_VISION_IMAGES = MAX_IMAGE_ATTACHMENTS;
+/**
+ * MIME allowlist for the private Storage bucket. Raster formats only: SVG is
+ * excluded because it is an executable document, not a photograph.
+ */
+export const STORAGE_IMAGE_MIME_TYPES = [
+  'image/jpeg',
+  'image/png',
+  'image/webp',
+  'image/gif',
+  'image/heic',
+  'image/heif',
+  'image/avif',
+  'image/bmp',
+  'image/tiff',
+] as const;
+export type StorageImageMimeType = (typeof STORAGE_IMAGE_MIME_TYPES)[number];
+/** How long an uploaded photo may be re-used by a chat turn or a supported retry. */
+export const ATTACHMENT_EXPIRY_MS = 24 * 60 * 60 * 1000;
+/** Signed Supabase upload authorizations are deliberately much shorter lived. */
+export const SIGNED_UPLOAD_TTL_SECONDS = 2 * 60 * 60;
+/** Bounded server-side photo download/normalization concurrency. */
+export const IMAGE_HYDRATION_CONCURRENCY = 2;
+/** Bounded browser-side photo upload concurrency. */
+export const IMAGE_UPLOAD_CONCURRENCY = 3;
+/** Combined raw bytes of *documents*; photos are governed by the limits above. */
 export const MAX_TOTAL_ATTACHMENT_BYTES = 4 * 1024 * 1024;
 /** Hard cap for JSON request bodies carrying Base64 attachment data. */
 export const MAX_ATTACHMENT_REQUEST_BYTES = 4 * 1024 * 1024;
@@ -175,17 +218,65 @@ export function attachmentKind(name: string, mimeType = ''): AttachmentKind | nu
   return null;
 }
 
+/** Human-readable byte limit, used in validation messages. */
+function megabytes(bytes: number): string {
+  const mib = bytes / (1024 * 1024);
+  return Number.isInteger(mib) ? `${mib} MiB` : `${mib.toFixed(1)} MiB`;
+}
+
+export function attachmentSizeLimit(kind: AttachmentKind): number {
+  return kind === 'image' ? MAX_IMAGE_ATTACHMENT_BYTES : MAX_ATTACHMENT_BYTES;
+}
+
+/** Server-normalized image payloads keep the existing 3 MB single-image cap. */
+export function attachmentLimitMessage(kind: AttachmentKind): string {
+  return kind === 'image'
+    ? `Photo too large. Kavora supports photos up to ${megabytes(MAX_IMAGE_ATTACHMENT_BYTES)} each.`
+    : 'File too large. Kavora currently supports files up to 3MB.';
+}
+
 export function validateAttachment(input: { name: string; size: number; type?: string }): { ok: true; kind: AttachmentKind; name: string; mimeType: string } | { ok: false; message: string } {
   const name = sanitizeAttachmentName(input.name);
   if (!Number.isSafeInteger(input.size) || input.size < 1) return { ok: false, message: 'The file is empty or its size is invalid.' };
-  if (input.size > MAX_ATTACHMENT_BYTES) {
-    return { ok: false, message: 'File too large. Kavora currently supports files up to 3MB.' };
-  }
   const kind = attachmentKind(name, input.type ?? '');
   if (!kind) return { ok: false, message: `${name} is not a supported image, PDF, Office document, presentation, spreadsheet, ZIP archive, ebook, text, or code file.` };
+  // Photos and documents have separate caps; a photo never fails the 3 MB
+  // document rule and a document never fails the 10 MiB photo rule.
+  if (input.size > attachmentSizeLimit(kind)) {
+    return { ok: false, message: attachmentLimitMessage(kind) };
+  }
   return { ok: true, kind, name, mimeType: normalizedMimeType(name, input.type ?? '') };
 }
 
+/** Photo count and photo byte budget for one message, independent of documents. */
+export function imageAttachmentErrors(files: Array<{ name: string; size: number; type?: string }>): string[] {
+  const errors: string[] = [];
+  const images = files.filter((file) => attachmentKind(sanitizeAttachmentName(file.name), file.type ?? '') === 'image');
+  if (images.length > MAX_IMAGE_ATTACHMENTS) {
+    errors.push(
+      `Attach up to ${MAX_IMAGE_ATTACHMENTS} photos per message. Remove ${
+        images.length - MAX_IMAGE_ATTACHMENTS
+      } before sending.`,
+    );
+  }
+  const imageBytes = images.reduce((sum, file) => sum + Math.max(0, file.size), 0);
+  if (imageBytes > MAX_TOTAL_IMAGE_ATTACHMENT_BYTES) {
+    errors.push(
+      `Photos must total ${megabytes(MAX_TOTAL_IMAGE_ATTACHMENT_BYTES)} or less. This selection is ${megabytes(
+        imageBytes,
+      )}.`,
+    );
+  }
+  return errors;
+}
+
+/**
+ * Validate one message's complete selection.
+ *
+ * - The global 12-file cap applies to photos and documents together.
+ * - Photos are limited to 10 files / 50 MiB.
+ * - Documents keep the 3 MB per-file and 4 MiB combined rules.
+ */
 export function validateAttachmentBatch(files: Array<{ name: string; size: number; type?: string }>): string[] {
   const errors: string[] = [];
   if (files.length > MAX_ATTACHMENTS) errors.push(`Attach up to ${MAX_ATTACHMENTS} files at once.`);
@@ -193,8 +284,14 @@ export function validateAttachmentBatch(files: Array<{ name: string; size: numbe
     const result = validateAttachment(file);
     if (!result.ok) errors.push(result.message);
   }
-  const total = files.reduce((sum, file) => sum + Math.max(0, file.size), 0);
-  if (total > MAX_TOTAL_ATTACHMENT_BYTES) errors.push('The combined attachment size must be 4 MiB or less.');
+  errors.push(...imageAttachmentErrors(files));
+  const documentBytes = files
+    .filter((file) => {
+      const kind = attachmentKind(sanitizeAttachmentName(file.name), file.type ?? '');
+      return kind !== null && kind !== 'image';
+    })
+    .reduce((sum, file) => sum + Math.max(0, file.size), 0);
+  if (documentBytes > MAX_TOTAL_ATTACHMENT_BYTES) errors.push('The combined attachment size must be 4 MiB or less.');
   return errors;
 }
 
@@ -365,4 +462,69 @@ export function validatePreparedAttachments(values: unknown):
 export function isSafeZipEntry(path: string): boolean {
   const normalized = path.replaceAll('\\', '/');
   return !normalized.startsWith('/') && !normalized.split('/').some((part) => part === '..') && !/^[a-z]:\//i.test(normalized);
+}
+
+// ---------------------------------------------------------------------------
+// Direct photo upload references
+//
+// The browser never sends photo bytes to /api/chat. It sends the opaque ids the
+// sign route issued; the server re-resolves each id against the owner-scoped
+// metadata table and downloads the object from private Storage itself.
+// ---------------------------------------------------------------------------
+
+/** Metadata-only photo reference carried by a chat turn. */
+export type ImageAttachmentReference = {
+  id: string;
+  name: string;
+  mimeType: string;
+  size: number;
+  width?: number;
+  height?: number;
+};
+
+/** What `/api/attachments/sign` returns for one accepted photo. */
+export type SignedImageUpload = {
+  id: string;
+  /** Private bucket path. Owner-scoped and server-generated; never client supplied. */
+  objectPath: string;
+  /** Absolute, short-lived Supabase Storage signed upload URL. */
+  signedUrl: string;
+  /** The upload token embedded in `signedUrl`, for the documented PUT contract. */
+  token: string;
+  expiresAt: string;
+};
+
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+export function isAttachmentUuid(value: unknown): value is string {
+  return typeof value === 'string' && UUID_PATTERN.test(value);
+}
+
+export function isAllowedStorageImageMime(mimeType: string | undefined): mimeType is StorageImageMimeType {
+  const value = (mimeType ?? '').trim().toLowerCase();
+  return (STORAGE_IMAGE_MIME_TYPES as readonly string[]).includes(value);
+}
+
+/**
+ * Validate the `imageAttachmentIds` field of a chat request: at most 10 ids,
+ * each a UUID, no duplicates. Returns the ids in the order the user attached
+ * them, because attachment order is part of the answer contract.
+ */
+export function validateImageAttachmentIds(
+  value: unknown,
+): { ok: true; ids: string[] } | { ok: false; message: string } {
+  if (value === undefined) return { ok: true, ids: [] };
+  if (!Array.isArray(value)) return { ok: false, message: 'Photo references must be an array.' };
+  if (value.length > MAX_IMAGE_ATTACHMENTS) {
+    return { ok: false, message: `Attach up to ${MAX_IMAGE_ATTACHMENTS} photos per message.` };
+  }
+  const ids: string[] = [];
+  const seen = new Set<string>();
+  for (const entry of value) {
+    if (!isAttachmentUuid(entry)) return { ok: false, message: 'A photo reference is invalid.' };
+    if (seen.has(entry)) return { ok: false, message: 'The same photo was referenced twice.' };
+    seen.add(entry);
+    ids.push(entry);
+  }
+  return { ok: true, ids };
 }

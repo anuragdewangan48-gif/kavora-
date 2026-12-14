@@ -5,6 +5,7 @@ import {
   MAX_EXTRACTED_TEXT_CHARS,
   MAX_TOTAL_ATTACHMENT_BYTES,
   MAX_TOTAL_EXTRACTED_TEXT_CHARS,
+  MAX_TOTAL_IMAGE_ATTACHMENT_BYTES,
   mimeTypeFromDataUrl,
   sanitizeAttachmentName,
   validateAttachment,
@@ -25,16 +26,19 @@ export class AttachmentProcessingError extends Error {
 }
 
 export const VISUAL_ACCURACY_INSTRUCTIONS = [
-  'A photo or screenshot is attached. Analyze the actual pixels that were supplied.',
-  'Always inspect the entire frame before answering: foreground and background, edges, borders, partial objects, reflections, and anything cut off by the frame.',
+  'Photos or screenshots are attached. Analyze the actual pixels that were supplied.',
+  'Inspect every supplied photograph, in the order it was attached. Do not skip the first or the last one, and do not answer from a sample of the collection.',
+  'Keep the attachment order consistent with the numbered image manifest. Refer to photos by image number, or by filename when the name is meaningful, so the user can tell which photo you mean.',
+  'When the question requires a comparison, compare the photos explicitly: shared details, differences in position, color, text, quantity, and anything present in one photo and absent in another.',
+  'Always inspect the entire frame of every photo before answering: foreground and background, edges, borders, partial objects, reflections, and anything cut off by the frame.',
   'Transcribe visible text exactly, preserving spelling, numbers, punctuation, and layout ordering. Read labels, signs, UI chrome, chart axes, legends, and small print when legible.',
-  'Read only what is actually visible and never invent unreadable text, hidden details, or plausible-but-unseen context. Mark genuinely illegible text as [illegible] and say which region is unclear.',
+  'Read only what is actually visible and never invent unreadable text, hidden details, or plausible-but-unseen context. Mark genuinely illegible text as [illegible] and say which photo and region is unclear.',
   'Separate direct observation from inference. State what is visible, then what you infer and why.',
   'For people, describe visible appearance and actions without guessing identity, ethnicity, health, or other sensitive traits.',
   'For charts, tables, and diagrams, read values from the axes and labels rather than estimating from area unless you say it is approximate.',
   'For screenshots, identify the application, the visible state, and any error or status text, then answer the user’s question about it.',
-  'With multiple images, compare them explicitly by attachment name and note differences in position, color, text, and content.',
-  'If the image does not contain enough information to answer, say exactly what is missing instead of filling the gap.',
+  'If any photo is unreadable, cropped, or does not contain enough information, name that photo and say exactly what is missing instead of filling the gap.',
+  'Never claim to have inspected a photo that was not supplied, and never describe details you cannot actually see.',
 ].join(' ');
 
 export const ATTACHMENT_INSTRUCTIONS = [
@@ -201,13 +205,31 @@ export async function processAttachments(raw: unknown): Promise<ProcessedAttachm
     };
   });
 
-  if (inputs.some((input) => input.size > MAX_ATTACHMENT_BYTES)) {
-    throw new AttachmentProcessingError(
-      'File too large. Kavora currently supports files up to 3MB.',
-      'ATTACHMENT_TOO_LARGE',
-    );
+  // Photos reach this route only through the legacy Base64 body (kept for
+  // documents and for callers without Storage); the production photo path is the
+  // direct signed upload. Per-kind limits are still enforced here so a mixed
+  // batch is judged by the same rules on both sides of the wire.
+  const declaredImages: typeof inputs = [];
+  const declaredDocuments: typeof inputs = [];
+  for (const input of inputs) {
+    const checked = validateAttachment({
+      name: input.name,
+      size: input.size,
+      type: input.mimeType,
+    });
+    if (!checked.ok) {
+      throw new AttachmentProcessingError(
+        checked.message,
+        input.size > MAX_ATTACHMENT_BYTES ? 'ATTACHMENT_TOO_LARGE' : 'UNSUPPORTED_ATTACHMENT',
+      );
+    }
+    (checked.kind === 'image' ? declaredImages : declaredDocuments).push(input);
   }
-  const declaredTotal = inputs.reduce((sum, input) => sum + input.size, 0);
+  const declaredImageTotal = declaredImages.reduce((sum, input) => sum + input.size, 0);
+  if (declaredImageTotal > MAX_TOTAL_IMAGE_ATTACHMENT_BYTES) {
+    throw new AttachmentProcessingError('Photos must total 50 MiB or less.', 'ATTACHMENTS_TOO_LARGE');
+  }
+  const declaredTotal = declaredDocuments.reduce((sum, input) => sum + input.size, 0);
   if (declaredTotal > MAX_TOTAL_ATTACHMENT_BYTES) {
     throw new AttachmentProcessingError('The combined attachment size must be 4 MiB or less.', 'ATTACHMENTS_TOO_LARGE');
   }
@@ -223,9 +245,13 @@ export async function processAttachments(raw: unknown): Promise<ProcessedAttachm
     if (bytes.length !== input.size) {
       throw new AttachmentProcessingError(`Attachment "${input.name}" byte length does not match its declared size.`, 'INVALID_ATTACHMENT_DATA');
     }
-    total += bytes.length;
-    if (total > MAX_TOTAL_ATTACHMENT_BYTES) {
-      throw new AttachmentProcessingError('The combined attachment size must be 4 MiB or less.', 'ATTACHMENTS_TOO_LARGE');
+    // Documents keep the 4 MiB combined budget; photos are bounded by their own
+    // per-file and combined limits above.
+    if (result.kind !== 'image') {
+      total += bytes.length;
+      if (total > MAX_TOTAL_ATTACHMENT_BYTES) {
+        throw new AttachmentProcessingError('The combined attachment size must be 4 MiB or less.', 'ATTACHMENTS_TOO_LARGE');
+      }
     }
     const format = sniff(bytes);
     if (!formatMatchesKind(format, result.kind, input.name)) {

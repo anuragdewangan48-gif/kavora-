@@ -250,6 +250,11 @@ export const ComposerDock = memo(function ComposerDock({
   const [submissionNonce, setSubmissionNonce] = useState(0);
   const [attachments, setAttachments] = useState<ProcessedAttachment[]>([]);
   const [attachmentsBusy, setAttachmentsBusy] = useState(false);
+  /**
+   * True while a required attachment failed or is still incomplete. Sending is
+   * disabled rather than silently dropping the file from the turn.
+   */
+  const [attachmentsBlocked, setAttachmentsBlocked] = useState(false);
   const [attachmentReset, setAttachmentReset] = useState(0);
   const [attachSignal, setAttachSignal] = useState(0);
   const [menuOpen, setMenuOpen] = useState(false);
@@ -263,6 +268,7 @@ export const ComposerDock = memo(function ComposerDock({
   const draftRef = useRef(draft);
   const attachmentsRef = useRef(attachments);
   const attachmentsBusyRef = useRef(attachmentsBusy);
+  const attachmentsBlockedRef = useRef(attachmentsBlocked);
   const extendedRef = useRef(extended);
   const webSearchRef = useRef(webSearch);
   const deepResearchRef = useRef(deepResearch);
@@ -279,6 +285,7 @@ export const ComposerDock = memo(function ComposerDock({
     draftRef.current = draft;
     attachmentsRef.current = attachments;
     attachmentsBusyRef.current = attachmentsBusy;
+    attachmentsBlockedRef.current = attachmentsBlocked;
     extendedRef.current = extended;
     webSearchRef.current = webSearch;
     deepResearchRef.current = deepResearch;
@@ -426,7 +433,10 @@ export const ComposerDock = memo(function ComposerDock({
     if (!code) lastDictationErrorRef.current = null;
   }, [dictation.errorCode]);
 
-  const canSend = !attachmentsBusy && (draft.trim().length > 0 || attachments.length > 0);
+  const canSend =
+    !attachmentsBusy &&
+    !attachmentsBlocked &&
+    (draft.trim().length > 0 || attachments.length > 0);
 
   // Mode priority: deep research > web > think > chat. The shell enforces
   // mutual exclusivity between web and deep research.
@@ -450,7 +460,7 @@ export const ComposerDock = memo(function ComposerDock({
   }, [draftInjection, updateDraft]);
 
   const send = useCallback(() => {
-    if (attachmentsBusyRef.current) return;
+    if (attachmentsBusyRef.current || attachmentsBlockedRef.current) return;
     const active = attachmentsRef.current;
     const text =
       draftRef.current.trim() || (active.length > 0 ? 'Analyze the attached files.' : '');
@@ -625,6 +635,7 @@ export const ComposerDock = memo(function ComposerDock({
             attachments={attachments}
             onChange={setAttachments}
             onBusyChange={setAttachmentsBusy}
+            onBlockedChange={setAttachmentsBlocked}
             resetSignal={attachmentReset}
             openSignal={attachSignal}
             disabled={streaming}

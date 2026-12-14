@@ -377,6 +377,32 @@ const ATTACHMENT_REPLAY_BYTES = 64 * 1024 * 1024;
  * localStorage both threatens the ~5 MB quota and would freeze stale images
  * into every later reload. Display metadata is kept, the bytes are not.
  */
+/**
+ * Photo attachments are uploaded to private Storage and referenced by opaque
+ * ids. A retry is only allowed to reuse those ids inside the server's 24-hour
+ * window; beyond it the upload is gone and the user must attach it again.
+ *
+ * The browser cannot verify expiry itself (the timestamp is server-owned), so
+ * any photo older than the documented window is dropped from the replay and the
+ * turn is not silently retried as if the photo were still attached.
+ */
+export const ATTACHMENT_RETRY_WINDOW_MS = 24 * 60 * 60 * 1000;
+const ATTACHMENT_SENT_AT = new WeakMap<ProcessedAttachment, number>();
+
+function stampAttachment(attachment: ProcessedAttachment): ProcessedAttachment {
+  if (attachment.kind === 'image') ATTACHMENT_SENT_AT.set(attachment, Date.now());
+  return attachment;
+}
+
+function retryableAttachmentPayloads(attachments: ProcessedAttachment[]): ProcessedAttachment[] {
+  const now = Date.now();
+  return attachments.filter((attachment) => {
+    if (attachment.kind !== 'image') return true;
+    const sentAt = ATTACHMENT_SENT_AT.get(attachment);
+    return sentAt !== undefined && now - sentAt < ATTACHMENT_RETRY_WINDOW_MS;
+  });
+}
+
 function persistableSnapshot(snapshot: WorkspaceSnapshot): WorkspaceSnapshot {
   let stripped = false;
   const conversations: Record<string, Message[]> = {};
@@ -392,6 +418,7 @@ function persistableSnapshot(snapshot: WorkspaceSnapshot): WorkspaceSnapshot {
           kind: attachment.kind,
           size: attachment.size,
           mimeType: attachment.mimeType,
+          ...(attachment.storageBacked ? { storageBacked: true as const } : {}),
         })),
       };
     });
@@ -488,9 +515,11 @@ async function readErrorDetails(response: Response): Promise<WorkspaceError> {
   const fallbackMessage =
     response.status === 429
       ? 'Rate limit reached. Please wait a moment before sending another message.'
-      : response.status === 503
-        ? 'Kavora is temporarily unavailable. Please try again in a moment.'
-        : 'Your message could not be processed. Check the request and try again.';
+      : response.status === 409 || response.status === 410
+        ? 'An attached photo is no longer available. Attach it again to continue.'
+        : response.status === 503
+          ? 'Kavora is temporarily unavailable. Please try again in a moment.'
+          : 'Your message could not be processed. Check the request and try again.';
   const rawRetryAfter = response.headers?.get?.('retry-after');
   const parsedRetrySec = rawRetryAfter ? Number(rawRetryAfter.trim()) : NaN;
   const retryAfterSec =
@@ -1731,21 +1760,28 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
       try {
         if (webSearch || deepResearch) resetIdleWatchdog();
         else startFirstByteWatchdog();
-        // Native PDFs are read directly by Gemini; omit the duplicate extracted
-        // text from this network payload to leave room for the original Base64.
-        const chatAttachments = attachments.map((attachment) => {
-          if (attachment.kind !== 'pdf' || !attachment.pdfBase64) return attachment;
-          return {
-            id: attachment.id,
-            name: attachment.name,
-            mimeType: attachment.mimeType,
-            size: attachment.size,
-            kind: attachment.kind,
-            pdfBase64: attachment.pdfBase64,
-            ...(attachment.pageCount === undefined ? {} : { pageCount: attachment.pageCount }),
-            ...(attachment.truncated ? { truncated: true } : {}),
-          };
-        });
+        // Photos already live in private Storage: only their opaque ids cross
+        // this request, so a 10 MiB photo never becomes Base64 in the browser.
+        // Documents keep their existing payloads, and native PDFs omit the
+        // duplicate extracted text to leave room for the original Base64.
+        const imageAttachmentIds = attachments
+          .filter((attachment) => attachment.kind === 'image' && !attachment.imageDataUrl)
+          .map((attachment) => attachment.id);
+        const chatAttachments = attachments
+          .filter((attachment) => !imageAttachmentIds.includes(attachment.id))
+          .map((attachment) => {
+            if (attachment.kind !== 'pdf' || !attachment.pdfBase64) return attachment;
+            return {
+              id: attachment.id,
+              name: attachment.name,
+              mimeType: attachment.mimeType,
+              size: attachment.size,
+              kind: attachment.kind,
+              pdfBase64: attachment.pdfBase64,
+              ...(attachment.pageCount === undefined ? {} : { pageCount: attachment.pageCount }),
+              ...(attachment.truncated ? { truncated: true } : {}),
+            };
+          });
         // Deep research runs on its own SSE endpoint; single-turn chat stays on /api/chat.
         const endpoint = deepResearch ? '/api/research' : '/api/chat';
         const requestBody = deepResearch
@@ -1765,10 +1801,11 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
               ...(combinedSystemInstructions
                 ? { systemInstructions: combinedSystemInstructions }
                 : {}),
-              // The chat boundary re-validates every field; images become
-              // provider-native vision parts, PDFs go to Gemini, and other
-              // documents become extracted-text context.
+              // The chat boundary re-validates every field; photo references are
+              // hydrated server-side from private Storage, PDFs go to Gemini, and
+              // other documents become extracted-text context.
               ...(chatAttachments.length ? { attachments: chatAttachments } : {}),
+              ...(imageAttachmentIds.length ? { imageAttachmentIds } : {}),
             };
         const chatInit: RequestInit = {
           method: 'POST',
@@ -1801,7 +1838,10 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
         if (generationRef.current !== gen || controller.signal.aborted) return;
 
         // Explicit non-search client/rate-limit rejections (400 / 429) must not fabricate a local answer.
-        if (!webSearch && (response.status === 429 || response.status === 400)) {
+        if (
+          !webSearch &&
+          (response.status === 429 || response.status === 400 || response.status === 409 || response.status === 410)
+        ) {
           const errorInfo = await readErrorDetails(response);
           if (generationRef.current !== gen || controller.signal.aborted) return;
           setState((s) => ({
@@ -2419,6 +2459,11 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
           size: attachment.size,
           mimeType: attachment.mimeType,
           ...(attachment.imageDataUrl ? { previewUrl: attachment.imageDataUrl } : {}),
+          // Photos uploaded straight to Storage carry only an opaque id; the
+          // durable thread keeps display metadata, never the reference itself.
+          ...(attachment.kind === 'image' && !attachment.imageDataUrl
+            ? { storageBacked: true }
+            : {}),
         }));
       const userMessageId = crypto.randomUUID();
       if (attachments.length) {
@@ -2428,7 +2473,7 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
         retained.delete(userMessageId);
         retained.set(
           userMessageId,
-          attachments.map((attachment) => ({ ...attachment })),
+          attachments.map((attachment) => stampAttachment({ ...attachment })),
         );
         let bytes = 0;
         for (const [id, kept] of retained) {
@@ -2517,7 +2562,11 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
       // in memory (never in storage), so a recent turn from this session can be
       // replayed. After a reload, or once a turn ages out of the small retained
       // window, the retry goes out as text only — never as invented file data.
-      const replayAttachments = attachmentPayloads.current.get(messages[userIndex]!.id) ?? [];
+      // Photos replay as their opaque Storage ids (the server re-verifies owner
+      // and expiry); an expired upload fails loudly instead of retrying silently.
+      const replayAttachments = retryableAttachmentPayloads(
+        attachmentPayloads.current.get(messages[userIndex]!.id) ?? [],
+      );
       const base = messages.slice(0, userIndex + 1);
       if (content !== undefined) base[userIndex] = { ...base[userIndex]!, content };
       startGeneration({

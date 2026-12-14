@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   MAX_ATTACHMENT_BYTES,
+  MAX_IMAGE_ATTACHMENT_BYTES,
   MAX_TOTAL_ATTACHMENT_BYTES,
   MAX_TOTAL_EXTRACTED_TEXT_CHARS,
   isSafeZipEntry,
@@ -16,13 +17,21 @@ function payload(name: string, mimeType: string, text: string, id = 'file-1') {
 }
 
 describe('multimodal attachment foundation', () => {
-  it('accepts the 3 MB per-file limit and rejects one byte over it', () => {
+  it('applies separate photo and document per-file limits', () => {
     expect(MAX_ATTACHMENT_BYTES).toBe(3_000_000);
     expect(MAX_TOTAL_ATTACHMENT_BYTES).toBe(4 * 1024 * 1024);
-    expect(validateAttachment({ name: 'photo.jpg', type: 'image/jpeg', size: MAX_ATTACHMENT_BYTES }).ok).toBe(true);
-    expect(validateAttachment({ name: 'photo.jpg', type: 'image/jpeg', size: MAX_ATTACHMENT_BYTES + 1 })).toEqual({
+    // Documents keep the 3 MB cap.
+    expect(validateAttachment({ name: 'notes.md', type: 'text/markdown', size: MAX_ATTACHMENT_BYTES }).ok).toBe(true);
+    expect(validateAttachment({ name: 'notes.md', type: 'text/markdown', size: MAX_ATTACHMENT_BYTES + 1 })).toEqual({
       ok: false,
       message: 'File too large. Kavora currently supports files up to 3MB.',
+    });
+    // Photos get the documented 10 MiB cap.
+    expect(MAX_IMAGE_ATTACHMENT_BYTES).toBe(10 * 1024 * 1024);
+    expect(validateAttachment({ name: 'photo.jpg', type: 'image/jpeg', size: MAX_IMAGE_ATTACHMENT_BYTES }).ok).toBe(true);
+    expect(validateAttachment({ name: 'photo.jpg', type: 'image/jpeg', size: MAX_IMAGE_ATTACHMENT_BYTES + 1 })).toEqual({
+      ok: false,
+      message: 'Photo too large. Kavora supports photos up to 10 MiB each.',
     });
   });
 
