@@ -1,5 +1,6 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
+import { TechnologyRail, LandingCodeDemo } from './welcome-details';
 import { WelcomeFilm } from './welcome-film';
 import { WelcomeShowcase } from './welcome-showcase';
 import styles from './welcome.module.css';
@@ -37,12 +38,8 @@ export default function WelcomePage() {
         <div id="explore" className={styles.stage}><WelcomeShowcase /></div>
       </section>
 
-      <section className={`${styles.wrap} ${styles.stack}`} aria-label="Technology behind Kavora">
-        <p className={styles.eyebrow}>TECHNOLOGY BEHIND KAVORA</p>
-        <ul>{['Supabase', 'GitHub', 'Vercel', 'Next.js', 'React'].map((name) => <li key={name}>{name}</li>)}</ul>
-      </section>
-
-      <div id="capabilities" className={styles.features}>
+      <TechnologyRail />
+<div id="capabilities" className={styles.features}>
         <section className={`${styles.wrap} ${styles.editorial}`} aria-labelledby="research-title">
           <div><p className={styles.eyebrow}>01 / DEEP RESEARCH</p><h2 id="research-title">Follow the question further.</h2><p>Go further with Deep Research.</p></div>
           <figure className={styles.brief}><figcaption>Example research brief</figcaption><h3>Choose a database for an offline-first app</h3><ol><li>Define the sync and conflict requirements.</li><li>Compare the operational trade-offs.</li><li>Identify what to verify in a prototype.</li></ol></figure>
@@ -58,7 +55,7 @@ export default function WelcomePage() {
         </section>
         <section className={`${styles.wrap} ${styles.codeSection}`} aria-labelledby="code-title">
           <div><p className={styles.eyebrow}>04 / CODE</p><h2 id="code-title">See what the code does.</h2><p>Copy code. Preview HTML. Stay in the conversation.</p></div>
-          <figure className={styles.code}><figcaption>HTML · Example</figcaption><pre><code>{'<section>\n  <h1>Ready to launch</h1>\n  <p>Start with the essentials.</p>\n</section>'}</code></pre></figure>
+          <LandingCodeDemo />
         </section>
       </div>
 
