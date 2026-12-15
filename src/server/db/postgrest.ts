@@ -139,10 +139,11 @@ async function throwForFailedResponse(response: Response): Promise<void> {
 }
 
 function ownerFilter(ownerId: string): string {
-  // Quote text filter values so punctuation in an opaque owner id cannot turn
-  // into additional PostgREST operators. The URLSearchParams layer encodes it.
-  const escaped = ownerId.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
-  return `eq."${escaped}"`;
+  // Owner ids are server-issued UUIDs. Do not wrap them in a quoted PostgREST
+  // value: production PostgREST treats `eq."uuid"` as a literal value in this
+  // text column, so rows written by the replacement RPC are invisible to the
+  // next request even when it carries the same owner cookie.
+  return `eq.${ownerId}`;
 }
 
 async function readRevision(

@@ -61,7 +61,13 @@ function mockPostgrest(options: { failWrite?: boolean } = {}) {
       TableName | undefined;
     if (table) {
       const ownerFilter = url.searchParams.get('owner_id') ?? '';
-      const ownerId = ownerFilter === 'is.null' ? null : ownerFilter.slice(4, -1);
+      const rawOwnerId = ownerFilter.startsWith('eq.') ? ownerFilter.slice(3) : '';
+      const ownerId =
+        ownerFilter === 'is.null'
+          ? null
+          : rawOwnerId.startsWith('"') && rawOwnerId.endsWith('"')
+            ? rawOwnerId.slice(1, -1)
+            : rawOwnerId;
       const ownedRows = rows[table].filter((row) => row.owner_id === ownerId);
       const offset = Number(url.searchParams.get('offset') ?? 0);
       const limit = Number(url.searchParams.get('limit') ?? 1_000);
@@ -242,5 +248,31 @@ describe('durable thread repository adapter', () => {
     const freshRepository = await getDatabaseForRequest(ownerId);
     const detail = freshRepository.getThreadDetail(ownerId, createdBody.thread.id);
     expect(detail.messages.map((message) => message.content)).toEqual(['The stored answer.']);
+  });
+
+  it('reads and appends a thread after the creating request commits it', async () => {
+    mockPostgrest();
+    const created = await createThread(
+      jsonRequest(`${SUPABASE_URL}/api/threads`, 'POST', { title: 'Cross-request append' }),
+    );
+    const ownerCookie = cookiePairFromResponse(created);
+    const body = (await created.json()) as { thread: { id: string; version: number } };
+
+    const appended = await updateThread(
+      jsonRequest(
+        `${SUPABASE_URL}/api/threads/${body.thread.id}`,
+        'PATCH',
+        {
+          expectedVersion: body.thread.version,
+          messages: [{ role: 'assistant', content: 'Persisted after reload.' }],
+        },
+        ownerCookie,
+      ),
+      { params: { id: body.thread.id } },
+    );
+
+    expect(appended.status).toBe(200);
+    const result = (await appended.json()) as { messages: Array<{ content: string }> };
+    expect(result.messages.map((message) => message.content)).toEqual(['Persisted after reload.']);
   });
 });
