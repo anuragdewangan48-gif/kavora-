@@ -6,7 +6,9 @@
     "node": "24.x"
   },
   "scripts": {
+    "predev": "node scripts/prepare-welcome-video.mjs",
     "dev": "next dev",
+    "prebuild": "node scripts/prepare-welcome-video.mjs",
     "build": "next build",
     "start": "next start",
     "autopilot:worker": "node scripts/autopilot-worker.mjs",

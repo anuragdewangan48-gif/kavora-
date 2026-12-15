@@ -80,3 +80,24 @@
   .tiles[aria-hidden='true'] { display: none; }
   .tiles li, .composerDemo { transform: none; }
 }
+
+.cinema { max-width: 74rem; margin-inline: auto; }
+.cinema > p { margin-bottom: .85rem; }
+.screen { display:grid; place-items:center; overflow:hidden; aspect-ratio:16 / 9; background:#07090e; border-radius:1.4rem; box-shadow:0 0 0 1px #ffffff17, 0 2rem 6rem #0009; }
+.screen video { display:block; width:100%; height:100%; object-fit:contain; }
+.stackHeading, .promptControls { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:.75rem; }
+.stackHeading button, .promptControls button { cursor:pointer; background:transparent; }
+.stackRail { overflow:hidden; margin-top:1.4rem; padding-block:1rem; mask-image:linear-gradient(90deg, transparent, black 8%, black 92%, transparent); }
+.stackTiles { display:flex; margin:0; padding:0; list-style:none; }
+.stackTiles li { display:grid; place-items:center; width:clamp(9rem, 18vw, 15rem); min-height:5rem; margin-right:.75rem; border-radius:.85rem; background:linear-gradient(150deg,#191f31,#0e111b); box-shadow:inset 0 1px #ffffff14,0 .45rem #080b12; font-size:clamp(1rem,2.4vw,1.65rem); font-weight:700; }
+.track[data-paused='true'], .stackRail:hover .track { animation-play-state:paused; }
+.promptControls { justify-content:center; }
+.promptControls button { color:inherit; border:1px solid #525d7c; padding:.6rem .95rem; border-radius:999px; }
+.promptControls button[aria-pressed='true'] { color:#111934; background:#d9e2ff; border-color:#d9e2ff; }
+.page button:focus-visible { outline:2px solid #b8c9ff; outline-offset:3px; }
+.demoStage { perspective:65rem; padding:2rem 0 1rem; }
+.liveComposer { transform:rotateX(7deg) rotateY(-5deg); transition:transform 650ms cubic-bezier(.2,.8,.2,1); text-align:left; width:min(100%,43rem); margin:auto; padding:clamp(1rem,4vw,2.2rem); background:linear-gradient(150deg,#202d58,#0d1225 70%); border-radius:1.5rem; box-shadow:0 0 0 1px #94acff59,0 .65rem #111933,0 2rem 5rem #345eff2e; }
+.demoStage:hover .liveComposer, .demoStage:focus-within .liveComposer { transform:none; }
+.demoExchange { animation:exchange-in 500ms ease-out both; padding:1rem; background:#ffffff0a; border-radius:.75rem; }
+@keyframes exchange-in { from { opacity:0; transform:translateY(.45rem); } to { opacity:1; transform:translateY(0); } }
+@media (prefers-reduced-motion:reduce) { .stackRail { mask-image:none; } .stackRail .track { width:auto; } .stackTiles { flex-wrap:wrap; gap:.65rem; } .stackTiles[aria-hidden='true'] { display:none; } .stackTiles li { margin:0; } .liveComposer,.demoExchange { transform:none; transition:none; animation:none; } }

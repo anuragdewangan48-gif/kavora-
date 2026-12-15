@@ -53,3 +53,5 @@ agent/
 # Supabase CLI local cache (not migrations/config)
 supabase/.temp/
 .env
+
+/public/kavora-showcase.mp4
