@@ -265,13 +265,6 @@ export function PrivacySection() {
     <div className="kv-settings-page">
       <SettingsHeader title="Privacy" backHref="/settings" />
       <div className="kv-settings-cards">
-        <SettingsCard label="Your data">
-          <p className="kv-settings-copy">
-            Chats are stored on this device and may be synchronized to the workspace backend.
-            When signed in, settings sync to your account. Use Data controls to export your data,
-            or delete it below.
-          </p>
-        </SettingsCard>
         <SettingsCard label="AI improvement">
           <SettingsRow
             label="Help improve Kavora"
@@ -285,10 +278,7 @@ export function PrivacySection() {
             }}
           />
           <p className="kv-settings-note">
-            Off by default. When enabled, completed answers may be checked asynchronously after
-            delivery using sanitized claim searches against external web search providers, and
-            derived quality candidates require review before any use. Normal chat speed is
-            unchanged, and you can turn this off or delete your data at any time.
+            Off by default. Lets Kavora check completed answers using sanitized web searches.
           </p>
         </SettingsCard>
         <SettingsCard label="Danger zone">

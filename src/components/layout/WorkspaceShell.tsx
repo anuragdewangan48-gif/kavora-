@@ -159,19 +159,16 @@ function WorkspaceShellContent() {
 
   const handleTextStarterSend = useCallback(
     (starter: StarterPrompt, prompt: string) => {
-      const sent = sendWithSpeculation(
-        prompt,
-        starter.extended || extended,
-        webSearch,
-        starter.extended ? false : deepResearch,
-      );
-      if (sent && starter.extended) {
-        setExtended(true);
-        setDeepResearch(false);
+      const research = starter.title === 'Research';
+      const sent = sendWithSpeculation(prompt, !research, false, research);
+      if (sent) {
+        setExtended(!research);
+        setWebSearch(false);
+        setDeepResearch(research);
       }
       return sent;
     },
-    [deepResearch, extended, sendWithSpeculation, webSearch],
+    [sendWithSpeculation],
   );
 
   const handleGitHubStarterSend = useCallback(
@@ -439,7 +436,6 @@ function WorkspaceShellContent() {
             ) : (
               <div className="welcome-inner kv-welcome-inner flex w-full flex-1 flex-col items-center justify-center">
                 <WelcomeGreeting animate={!hasEverSent} />
-                <p className="kv-welcome-subtitle">Draft, plan, or research with sources.</p>
               </div>
             )}
             {/* Keep the dock mounted in the same position when a conversation starts. */}

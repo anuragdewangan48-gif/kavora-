@@ -17,27 +17,42 @@ export interface CitationSource {
   title?: string;
 }
 
-function CopyablePre({ children }: { children?: React.ReactNode }) {
+function CopyablePre({ children, language }: { children?: React.ReactNode; language: string }) {
   const ref = useRef<HTMLPreElement>(null);
   const [status, setStatus] = useState('Copy code');
-  const [copied, setCopied] = useState(false);
+  const [preview, setPreview] = useState<string | null>(null);
+  const readCode = () => ref.current?.querySelector('code')?.textContent ?? '';
   async function copy() {
     try {
-      await navigator.clipboard.writeText(ref.current?.querySelector('code')?.textContent ?? '');
+      await navigator.clipboard.writeText(readCode());
       setStatus('Copied');
-      setCopied(true);
     } catch {
       setStatus('Copy failed');
-      setCopied(false);
     }
   }
   return (
-    <pre ref={ref} className="kv-code-body">
-      <button type="button" onClick={copy} className="kv-code-copy" aria-label={status}>
-        {copied ? <Check aria-hidden="true" /> : <Copy aria-hidden="true" />}
-      </button>
-      {children}
-    </pre>
+    <div className="my-4 min-w-0 overflow-hidden rounded-xl border border-current/15">
+      <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-sm">
+        <span className="font-semibold">{language || 'Code'}</span>
+        <div className="flex items-center gap-3">
+          <button type="button" onClick={copy} className="inline-flex items-center gap-1 rounded px-2 py-1" aria-label={status}>
+            {status === 'Copied' ? <Check size={15} aria-hidden="true" /> : <Copy size={15} aria-hidden="true" />}
+            <span aria-live="polite">{status}</span>
+          </button>
+          {language === 'html' && (
+            <button type="button" className="rounded border border-current/20 px-2 py-1" aria-expanded={preview !== null} onClick={() => setPreview(preview === null ? readCode() : null)}>
+              {preview === null ? 'Preview HTML' : 'Close preview'}
+            </button>
+          )}
+        </div>
+      </div>
+      <pre ref={ref} className="kv-code-body max-h-[32rem] overflow-auto">{children}</pre>
+      {preview !== null && (
+        <iframe className="block h-80 w-full border-0 bg-white" title="Static HTML preview (scripts disabled)" sandbox="" referrerPolicy="no-referrer"
+          srcDoc={`<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; form-action 'none'; base-uri 'none'">${preview}`}
+        />
+      )}
+    </div>
   );
 }
 
@@ -55,7 +70,12 @@ function createMarkdownComponents(sources?: CitationSource[]): Components {
   return {
     pre: ({ node, children }) => {
       void node;
-      return <CopyablePre>{children}</CopyablePre>;
+      const element = node?.children.find((child) => child.type === 'element' && child.tagName === 'code');
+      const classes = element?.type === 'element' ? element.properties.className : undefined;
+      const language = (Array.isArray(classes) ? classes : [classes])
+        .find((name): name is string => typeof name === 'string' && name.startsWith('language-'))
+        ?.slice('language-'.length).toLowerCase() ?? '';
+      return <CopyablePre language={language}>{children}</CopyablePre>;
     },
     table: (props) => {
       const { node, ...rest } = props;

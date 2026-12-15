@@ -26,7 +26,6 @@ const read = (relative: string) => readFileSync(join(root, relative), 'utf8');
 
 const composerCss = read('src/styles/composer.css');
 const chatCss = read('src/styles/chat.css');
-const premiumCss = read('src/styles/premium.css');
 
 beforeAll(() => {
   window.matchMedia = vi.fn().mockImplementation(() => ({
@@ -105,9 +104,7 @@ describe('P2.2 — the empty state mounts chips and the subtitle', () => {
     fireEvent.click(screen.getAllByRole('button', { name: /New thread/ })[0]);
     expect(screen.getByRole('heading', { name: 'What are you working on?' })).toBeInTheDocument();
     expect(screen.getByRole('region', { name: 'Starter prompts' })).toBeInTheDocument();
-    expect(screen.getByText('Draft, plan, or research with sources.')).toBeInTheDocument();
-    // The subtitle is no longer display:none'd by the premium layer.
-    expect(premiumCss).not.toMatch(/\.kv-shell \.kv-welcome-subtitle\s*\{[^}]*display:\s*none/);
+    expect(screen.queryByText('Draft, plan, or research with sources.')).not.toBeInTheDocument();
   });
 
   it('opens a focused Research dialog before sending', async () => {
