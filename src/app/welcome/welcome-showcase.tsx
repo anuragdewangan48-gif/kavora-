@@ -1,50 +1,35 @@
 'use client';
 
-import { useState } from 'react';
+import { useRef } from 'react';
 import styles from './welcome.module.css';
 
-const workflows = [
-  {
-    name: 'Research',
-    question: 'Review this repository and identify potential problems in its latest changes.',
-    steps: ['Inspect connected files', 'Check the changes', 'Prepare a review summary'],
-    result: 'Review summary',
-    detail: 'Separate potential regressions from follow-up questions. Include file references and explain what to verify before merging.',
-  },
-  {
-    name: 'Analyze',
-    question: 'Find recurring themes in these customer feedback notes.',
-    steps: ['Read the supplied notes', 'Group recurring observations', 'Separate findings from assumptions'],
-    result: 'Analysis outline',
-    detail: 'Group repeated friction by the task users were trying to complete, then list the open questions and suggested next steps.',
-  },
-  {
-    name: 'Write',
-    question: 'Turn these rough notes into a clear beta announcement.',
-    steps: ['Read the brief', 'Organize the key points', 'Draft the announcement'],
-    result: 'Draft approach',
-    detail: 'Lead with what people can try today. Explain who the beta is for and give readers one clear next step.',
-  },
-] as const;
-
 export function WelcomeShowcase() {
-  const [selected, setSelected] = useState(0);
-  const workflow = workflows[selected] ?? workflows[0];
+  const card = useRef<HTMLElement>(null);
   return (
-    <section className={styles.workflowPreview} aria-label="Kavora Pro workflow example">
-      <header className={styles.workflowHeader}><strong>Kavora Pro</strong><span>Illustrative workflow · not a live execution</span></header>
-      <div className={styles.workflowModes} role="group" aria-label="Choose a workflow example">
-        {workflows.map(({ name }, index) => <button key={name} type="button" aria-pressed={selected === index} onClick={() => setSelected(index)}>{name}</button>)}
+    <figure ref={card} className={styles.composerVisual}
+        onPointerMove={(event) => {
+          if (event.pointerType !== 'mouse' || !window.matchMedia('(prefers-reduced-motion: no-preference)').matches) return;
+          const rect = event.currentTarget.getBoundingClientRect();
+          const x = Math.max(-1, Math.min(1, ((event.clientX - rect.left) / rect.width - 0.5) * 2));
+          const y = Math.max(-1, Math.min(1, ((event.clientY - rect.top) / rect.height - 0.5) * 2));
+          card.current?.style.setProperty('--tilt-x', `${-y * 5}deg`);
+          card.current?.style.setProperty('--tilt-y', `${x * 7}deg`);
+        }}
+        onPointerLeave={() => {
+          card.current?.style.removeProperty('--tilt-x');
+          card.current?.style.removeProperty('--tilt-y');
+        }} aria-label="Illustration of the Kavora Pro composer">
+      <div className={styles.composerFace}>
+        <p>Ask Kavora</p>
+        <figcaption className={styles.composerBar}>
+          <strong>Kavora Pro</strong>
+          <span className={styles.composerGlyph} aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M12 18V6m-5 5 5-5 5 5" />
+            </svg>
+          </span>
+        </figcaption>
       </div>
-      <div className={styles.workflowContent} aria-live="polite">
-        <div key={workflow.name} className={styles.workflowExchange}>
-          <p className={styles.workflowQuestion}>{workflow.question}</p>
-          <div className={styles.workflowResult}>
-            <ol aria-label="Example workflow steps">{workflow.steps.map((step) => <li key={step}><span aria-hidden="true">✓</span>{step}<small>Example step</small></li>)}</ol>
-            <h3>{workflow.result}</h3><p>{workflow.detail}</p>
-          </div>
-        </div>
-      </div>
-    </section>
+    </figure>
   );
 }
