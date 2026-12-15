@@ -52,3 +52,31 @@
 .grid p { margin: 0; color: var(--welcome-muted); line-height: 1.55; }
 .closing { text-align: center; padding-block: clamp(4rem, 9vw, 8rem); }
 @media (prefers-reduced-motion: reduce) { .stars { animation: none; } }
+
+.video { display: block; width: 100%; aspect-ratio: 16 / 9; object-fit: contain; background: #060812; border-radius: 1rem; }
+.showcase, .modelDemo { max-width: 67rem; margin-inline: auto; padding-top: clamp(4rem, 10vw, 8rem); }
+.showcase h2, .modelDemo h2 { font-size: clamp(1.9rem, 5vw, 3.6rem); letter-spacing: -0.06em; line-height: 1.04; margin: 0.6rem 0 1.5rem; }
+.rail { overflow-x: auto; padding-block: 0.75rem; }
+.track { display: flex; width: max-content; animation: orbit 32s linear infinite; }
+.rail:hover .track, .rail:focus-within .track { animation-play-state: paused; }
+.tiles { margin: 0; padding: 0; list-style: none; display: flex; perspective: 55rem; }
+.tiles li { width: clamp(14rem, 28vw, 20rem); margin-inline-end: 0.8rem; padding: 1.4rem; border: 1px solid #38496c; border-radius: 1rem; background: linear-gradient(140deg, #172245, #0b1023); transform: rotateY(-6deg); }
+.tiles p { color: var(--welcome-muted); margin-bottom: 0; }
+@keyframes orbit { to { transform: translateX(-50%); } }
+.modelDemo { text-align: center; perspective: 70rem; }
+.composerDemo { max-width: 40rem; margin: 2rem auto 0; padding: clamp(1rem, 4vw, 2rem); text-align: left; border: 1px solid #839eff; border-radius: 1.5rem; background: linear-gradient(140deg, #1b2c5b, #11152a 65%); box-shadow: 0 0 3rem #395eff55, inset 0 1px #bfceff80; transform: rotateX(7deg); }
+.composerDemo p { min-height: 4rem; font-size: clamp(1rem, 2.5vw, 1.3rem); }
+.demoLabel, .demoBar { color: var(--welcome-muted); font-size: 0.88rem; }
+.demoBar, .footer, .footer nav { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.75rem 1.25rem; }
+.demoBar { padding-top: 1rem; border-top: 1px solid #475984; }
+.demoBar a, .footer a { color: inherit; text-decoration: underline; text-underline-offset: 0.2em; }
+.footer { max-width: 72rem; margin-inline: auto; border-top: 1px solid #28334e; padding-block: 1.7rem; color: var(--welcome-muted); }
+@supports (animation-timeline: view()) {
+  .modelDemo { animation: showcase-enter 1s ease-out 0.5s both; animation-timeline: view(); animation-range: entry 0% entry 70%; }
+  @keyframes showcase-enter { from { opacity: 0.7; transform: translateY(1.3rem); } to { opacity: 1; transform: translateY(0); } }
+}
+@media (prefers-reduced-motion: reduce) {
+  .track, .modelDemo { animation: none; }
+  .tiles[aria-hidden='true'] { display: none; }
+  .tiles li, .composerDemo { transform: none; }
+}
