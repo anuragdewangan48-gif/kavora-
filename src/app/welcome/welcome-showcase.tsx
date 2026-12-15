@@ -4,63 +4,50 @@ import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import styles from './welcome.module.css';
 
-const brands = ['Supabase', 'GitHub', 'Vercel', 'Next.js', 'React', 'Tailwind CSS'];
-const prompts = ['Compare database options for my app.', 'Draft a launch announcement from these notes.', 'Find patterns in customer feedback.', 'Summarize the decisions from this meeting.'];
-const modes = ['Research', 'Write', 'Analyze', 'Summarize'];
-const movie = '/kavora-showcase.mp4';
+const capabilities = [
+  { index: '01', title: 'Research deeply', body: 'Trace a question across the web, your files, and the context you already built.', accent: 'violet' },
+  { index: '02', title: 'Write clearly', body: 'Move from a blank page to a strong first draft without losing your voice.', accent: 'cyan' },
+  { index: '03', title: 'See connections', body: 'Surface the patterns hiding between ideas, conversations, and decisions.', accent: 'lime' },
+];
+
+const prompts = [
+  { label: 'Research', prompt: 'Map the strongest arguments around climate adaptation.', response: 'I found 18 relevant sources and grouped the signal into 4 themes.' },
+  { label: 'Write', prompt: 'Turn these rough notes into a sharp launch narrative.', response: 'Here is a clear, confident first draft with your voice intact.' },
+  { label: 'Understand', prompt: 'What are the decisions hiding in this meeting?', response: 'Three decisions emerged, along with two owners and a next step.' },
+];
 
 export function WelcomeShowcase() {
-  const video = useRef<HTMLVideoElement>(null);
-  const [failed, setFailed] = useState(false);
-  const [paused, setPaused] = useState(false);
+  const stage = useRef<HTMLDivElement>(null);
   const [selected, setSelected] = useState(0);
 
   useEffect(() => {
-    const player = video.current;
-    if (!player || !('IntersectionObserver' in window)) return;
-    const motion = window.matchMedia('(prefers-reduced-motion: reduce)');
-    const observer = new IntersectionObserver(([entry]) => {
-      if (!entry?.isIntersecting || motion.matches) return;
-      player.muted = true;
-      void player.play().catch(() => {});
-      observer.disconnect();
-    }, { threshold: 0.35 });
-    observer.observe(player);
-    return () => observer.disconnect();
+    const node = stage.current;
+    if (!node) return;
+    const onMove = (event: PointerEvent) => {
+      const rect = node.getBoundingClientRect();
+      node.style.setProperty('--mx', `${((event.clientX - rect.left) / rect.width) * 100}%`);
+      node.style.setProperty('--my', `${((event.clientY - rect.top) / rect.height) * 100}%`);
+    };
+    node.addEventListener('pointermove', onMove);
+    return () => node.removeEventListener('pointermove', onMove);
   }, []);
 
   return (
     <>
-      <section className={styles.cinema} aria-label="Kavora in motion">
-        <p className={styles.eyebrow}>KAVORA IN MOTION</p>
-        <div className={styles.screen}>
-          {failed ? <p>Video unavailable. <a href={movie}>Open the video directly</a>.</p> : <video ref={video} src={movie} controls muted playsInline preload="metadata" aria-label="Kavora showcase video" onError={() => setFailed(true)} />}
-        </div>
+      <section className={styles.capabilities} id="capabilities" aria-labelledby="capabilities-title">
+        <div className={styles.sectionIntro}><p className={styles.eyebrow}>A CALMER KIND OF POWER</p><h2 id="capabilities-title">Everything you need<br /><em>to go further.</em></h2></div>
+        <div className={styles.capabilityGrid}>{capabilities.map((item) => <article className={`${styles.capability} ${styles[item.accent]}`} key={item.index}><span className={styles.capabilityIndex}>{item.index}</span><div className={styles.capabilityIcon} aria-hidden="true">{item.accent === 'violet' ? '⌁' : item.accent === 'cyan' ? '◌' : '✦'}</div><h3>{item.title}</h3><p>{item.body}</p><span className={styles.capabilityArrow}>↗</span></article>)}</div>
       </section>
-      <section className={styles.showcase} aria-labelledby="stack-title">
-        <p className={styles.eyebrow}>UNDER THE HOOD</p>
-        <div className={styles.stackHeading}>
-          <h2 id="stack-title">Technology behind Kavora.</h2>
-          <button type="button" className={styles.secondary} aria-pressed={paused} onClick={() => setPaused((value) => !value)}>{paused ? 'Resume motion' : 'Pause motion'}</button>
-        </div>
-        <div className={styles.stackRail}>
-          <div className={styles.track} data-paused={paused}>
-            {[false, true].map((duplicate) => <ul className={styles.stackTiles} key={String(duplicate)} aria-hidden={duplicate || undefined}>{brands.map((brand) => <li key={brand}>{brand}</li>)}</ul>)}
+
+      <section className={styles.experience} id="experience" aria-labelledby="experience-title">
+        <div className={styles.experienceCopy}><p className={styles.eyebrow}>THE KAVORA EXPERIENCE</p><h2 id="experience-title">Start anywhere.<br /><em>Go everywhere.</em></h2><p>Good work rarely begins with a perfect prompt. Kavora is designed for the messy middle—the moment where a question becomes a direction.</p><Link className={styles.textCta} href="/sign-in?next=%2F">Enter your workspace <span aria-hidden="true">→</span></Link></div>
+        <div className={styles.demoWrap} ref={stage}>
+          <div className={styles.demoSpotlight} aria-hidden="true" />
+          <div className={styles.demoWindow}>
+            <div className={styles.demoHeader}><span className={styles.windowDots}><i /><i /><i /></span><span className={styles.demoTitle}><span className={styles.miniMark}>✦</span> New thread</span><span className={styles.demoMenu}>•••</span></div>
+            <div className={styles.demoContent}><span className={styles.demoEyebrow}>KAVORA / {prompts[selected].label.toUpperCase()}</span><p className={styles.prompt}>{prompts[selected].prompt}</p><div className={styles.response}><span className={styles.responseMark}>✦</span><div><span className={styles.responseLabel}>KAVORA</span><p>{prompts[selected].response}</p></div></div><div className={styles.demoComposer}><span>Ask a follow-up...</span><b>↑</b></div></div>
           </div>
-        </div>
-      </section>
-      <section className={styles.modelDemo} aria-labelledby="model-demo-title">
-        <p className={styles.eyebrow}>INTERACTIVE DEMO</p>
-        <h2 id="model-demo-title">See how Kavora Pro starts.</h2>
-        <div className={styles.promptControls} role="group" aria-label="Choose an example">
-          {modes.map((mode, index) => <button key={mode} type="button" aria-pressed={selected === index} onClick={() => setSelected(index)}>{mode}</button>)}
-        </div>
-        <div className={styles.demoStage}>
-          <div className={styles.liveComposer}>
-            <div className={styles.demoBar}><strong>Kavora Pro</strong><span>Example prompt</span></div>
-            <div aria-live="polite"><p key={selected} className={styles.demoExchange}>{prompts[selected]}</p></div>
-            <Link className={styles.cta} href="/">Open Kavora ↗</Link>
-          </div>
+          <div className={styles.promptTabs} role="tablist" aria-label="Kavora examples">{prompts.map((item, index) => <button key={item.label} type="button" role="tab" aria-selected={selected === index} onClick={() => setSelected(index)}>{item.label}<span>0{index + 1}</span></button>)}</div>
         </div>
       </section>
     </>
