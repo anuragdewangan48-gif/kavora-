@@ -309,12 +309,15 @@ export function DataControlsSection() {
         body: JSON.stringify({ scope: 'chats' }),
       });
       if (!response.ok) throw new Error(`Delete failed (${response.status}).`);
-      await response.json().catch(() => null);
+      const result: unknown = await response.json();
+      if (!isRecord(result) || result.ok !== true || result.scope !== 'chats') {
+        throw new Error('Chat deletion was not confirmed.');
+      }
       purgeChatsLocal();
       setConfirmOpen(false);
-      toast.success('All chats deleted');
+      toast.success('All your chats were deleted.');
     } catch {
-      toast.error('Could not delete your chats. Your data was kept. Please try again.');
+      toast.error('Could not confirm chat deletion. Please try again.');
     } finally {
       deleteGuard.current = false;
       setDeleting(false);
@@ -343,13 +346,11 @@ export function DataControlsSection() {
         </SettingsCard>
         <p className="kv-settings-note">
           Export downloads a JSON archive of your chats, memories, and settings.
-          Delete all chats removes every chat from this device and the server.
         </p>
       </div>
       <BottomSheet open={confirmOpen} onClose={() => setConfirmOpen(false)} title="Delete all chats?">
         <p className="kv-settings-sheet-copy">
-          This permanently deletes every chat on this device and on the server. This cannot be
-          undone.
+          Permanently delete all chats? This can’t be undone.
         </p>
         <div className="kv-settings-sheet-actions">
           <button

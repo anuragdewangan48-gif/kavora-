@@ -857,6 +857,7 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
   useEffect(() => {
     let disposed = false;
     const initialNavigation = navigationRef.current;
+    let chatResetVersion = 0;
 
     const hydrateFromStorage = (initial = false) => {
       if (disposed) return;
@@ -961,11 +962,12 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
     };
 
     const hydrateRemote = () => {
+      const startedAtReset = chatResetVersion;
       let readSnapshot = stateRef.current;
       return apiRef
         .current!.hydrate(() => (readSnapshot = stateRef.current))
         .then((merged) => {
-          if (disposed) return;
+          if (disposed || startedAtReset !== chatResetVersion) return;
           const current = stateRef.current;
           if (current !== readSnapshot) {
             // Preserve changes made after the remote merge read local state.
@@ -1016,6 +1018,29 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
       }
     });
 
+    const onChatsDeleted = () => {
+      chatResetVersion += 1;
+      generationRef.current += 1;
+      job.current = null;
+      pendingJob.current = null;
+      speculativeJobRef.current = null;
+      flushStreamRef.current = null;
+      if (timer.current) clearInterval(timer.current);
+      timer.current = null;
+      abortRef.current?.abort();
+      attachmentPayloads.current.clear();
+      syncAgainRef.current = false;
+      syncKeepaliveRef.current = false;
+      const empty = { ...stateRef.current, activeId: null, threads: [], conversations: {} };
+      setState(empty);
+      storageHydratedRef.current = empty;
+      persistedNavigationRef.current = navigationRef.current;
+      dirtyRef.current = false;
+      setStreaming(false);
+      setPendingTool(null);
+      setLastError(null);
+    };
+
     const onStorage = (event: StorageEvent) => {
       if (job.current) return;
       if (event.key === STORAGE_KEY || event.key === null) {
@@ -1028,10 +1053,12 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
         void hydrateRemote().catch(() => {});
       } else queueSync();
     };
+    window.addEventListener('kavora:chats-deleted', onChatsDeleted);
     window.addEventListener('online', onOnline);
     window.addEventListener('storage', onStorage);
     return () => {
       disposed = true;
+      window.removeEventListener('kavora:chats-deleted', onChatsDeleted);
       window.removeEventListener('online', onOnline);
       window.removeEventListener('storage', onStorage);
       generationRef.current += 1;

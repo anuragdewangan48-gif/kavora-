@@ -98,3 +98,28 @@ it('opens a fresh empty chat on initial load while preserving saved threads', as
     vi.unstubAllGlobals();
   }
 });
+
+it('does not restore deleted chats on pagehide or remount', async () => {
+  const settings = { systemInstructions: 'Keep my preferences', defaultExtendedThinking: false };
+  const saved = {
+    version: 1,
+    threads: [{ id: 'deleted', title: 'Deleted chat', group: 'Today', modelId: 'kavora', updatedAt: '2026-01-01T00:00:00.000Z' }],
+    conversations: { deleted: [{ id: 'message', role: 'user', content: 'Delete this' }] },
+    activeId: 'deleted', modelId: 'kavora', settings,
+  };
+  localStorage.setItem(STORAGE_KEY, JSON.stringify(saved));
+  const workspace = renderHook(() => useWorkspace({ sync: false, transport: 'local' }));
+  await waitFor(() => expect(workspace.result.current.state.threads).toHaveLength(1));
+  act(() => {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify({ ...saved, activeId: null, threads: [], conversations: {} }));
+    window.dispatchEvent(new Event('kavora:chats-deleted'));
+    window.dispatchEvent(new Event('pagehide'));
+  });
+  expect(workspace.result.current.state.threads).toEqual([]);
+  expect(workspace.result.current.state.conversations).toEqual({});
+  workspace.unmount();
+  const remounted = renderHook(() => useWorkspace({ sync: false, transport: 'local' }));
+  await waitFor(() => expect(remounted.result.current.ready).toBe(true));
+  expect(remounted.result.current.state.threads).toEqual([]);
+  expect(remounted.result.current.state.settings.systemInstructions).toBe(settings.systemInstructions);
+});
