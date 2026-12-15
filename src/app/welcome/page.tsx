@@ -23,7 +23,6 @@ export default function WelcomePage() {
             <summary aria-label="Navigation menu"><span /><span /></summary>
             <nav aria-label="Mobile navigation">
               {links.map(([label, href]) => <a key={href} href={href}>{label}</a>)}
-              <Link href="/sign-in?next=%2F">Get started</Link>
             </nav>
           </details>
           <Link className={`${styles.primary} ${styles.navCta}`} href="/sign-in?next=%2F">Get started</Link>
@@ -34,10 +33,6 @@ export default function WelcomePage() {
         <p className={styles.eyebrow}>THE KAVORA WORKSPACE</p>
         <h1 id="welcome-title">From question to<br />working answer.</h1>
         <p className={styles.lead}>Research what you don’t know. Shape what you do. Work with answers, drafts, and code in the same conversation.</p>
-        <div className={styles.actions}>
-          <Link className={styles.primary} href="/sign-in?next=%2F">Get started</Link>
-          <a className={styles.secondary} href="#explore">Explore the workspace <span aria-hidden="true">↓</span></a>
-        </div>
         <div id="explore" className={styles.stage}><WelcomeShowcase /></div>
       </section>
 
@@ -70,14 +65,9 @@ export default function WelcomePage() {
         <p className={styles.eyebrow}>PRODUCT FILM</p><h2 id="film-title">Kavora in motion.</h2>
         <video controls playsInline preload="none" src="/kavora-showcase.mp4" aria-label="Kavora product film"><a href="/kavora-showcase.mp4">Open the product film</a></video>
       </section>
-      <section className={styles.closing} aria-labelledby="closing-title"><div className={styles.wrap}>
-        <p className={styles.eyebrow}>YOUR NEXT CONVERSATION</p><h2 id="closing-title">Bring the question you’re working on.</h2>
-        <p>Start with a prompt, a draft, or a problem you haven’t figured out yet.</p>
-        <Link className={styles.primary} href="/sign-in?next=%2F">Get started</Link>
-      </div></section>
       <footer className={`${styles.wrap} ${styles.footer}`}>
         <Link className={styles.brand} href="/welcome">Kavora</Link>
-        <nav aria-label="Footer"><Link href="/">Workspace</Link><Link href="/terms">Terms</Link><Link href="/privacy">Privacy &amp; data protection</Link></nav>
+        <nav aria-label="Footer"><Link href="/terms">Terms</Link><Link href="/privacy">Privacy &amp; data protection</Link></nav>
       </footer>
     </main>
   );

@@ -92,8 +92,8 @@
 @media (max-width: 1024px) { .page { --gutter: 36px; --section: 112px; } }
 @media (max-width: 767px) {
   .page { --gutter: 22px; --section: 80px; }
-  .nav { min-height: 64px; grid-template-columns: 1fr auto; }
-  .desktopNav, .page .navCta { display: none; }
+  .nav { min-height: 64px; grid-template-columns: 1fr auto auto; gap: 8px; }
+  .desktopNav { display: none; }
   .mobileNav { display: block; position: relative; }
   .mobileNav summary { display: grid; place-content: center; gap: 4px; width: 44px; height: 44px; cursor: pointer; list-style: none; }
   .mobileNav summary::-webkit-details-marker { display: none; }
@@ -118,3 +118,12 @@
   .page .primary, .page .secondary { transition: none; }
   .page .primary:hover, .workspace { transform: none; }
 }
+
+.composerVisual { position:relative; isolation:isolate; width:min(100%, 420px); margin:0 auto; padding:1px; border-radius:24px; background:linear-gradient(135deg,var(--white),var(--blue) 30%,var(--deep) 56%,var(--s5) 82%); box-shadow:0 0 24px rgba(0,85,255,.20); }
+.composerVisual::before { content:''; position:absolute; z-index:-1; inset:-24px; border-radius:inherit; background:radial-gradient(ellipse at 28% 32%,rgba(0,85,255,.20),transparent 74%); pointer-events:none; }
+.composerFace { display:flex; flex-direction:column; justify-content:space-between; min-height:200px; padding:20px; border-radius:23px; background:linear-gradient(135deg,rgba(0,85,255,.20),transparent 74%),var(--s2); }
+.composerFace p { margin:0; color:var(--muted); font-size:19px; }
+.composerBar { display:flex; justify-content:space-between; align-items:center; padding-top:12px; border-top:1px solid var(--s5); color:var(--secondary); }
+.composerBar strong { font-size:14px; font-weight:600; }
+.composerGlyph { display:grid; place-items:center; width:32px; height:32px; border-radius:8px; background:var(--s5); }
+.composerGlyph svg { width:18px; height:18px; }
