@@ -904,8 +904,15 @@ function compactPrompt(value: string, maxLength = 220): string {
 }
 
 function getLatestUserPrompt(messages: ChatMessage[]): string {
-  const latestUser = [...messages].reverse().find((message) => message.role === 'user');
-  return latestUser?.content ?? [...messages].reverse()[0]?.content ?? 'Help me solve a problem.';
+  let latestUser: ChatMessage | undefined;
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const message = messages[i];
+    if (message?.role === 'user') {
+      latestUser = message;
+      break;
+    }
+  }
+  return latestUser?.content ?? messages.at(-1)?.content ?? 'Help me solve a problem.';
 }
 
 function isFollowUp(prompt: string): boolean {
@@ -2078,11 +2085,12 @@ function mergeKirGrounding(reAct: ReActLoopResult, kir: KirTurnOutcome | null): 
     if (result.status !== 'succeeded' || result.output === undefined) continue;
     if (result.untrusted) continue;
     if (result.capabilityId === 'tool:web_search' || result.capabilityId === 'tool:page_read') continue;
-    const key = `${result.capabilityId}:${JSON.stringify(result.output).slice(0, 120)}`;
+    const serialized = JSON.stringify(result.output);
+    const key = `${result.capabilityId}:${serialized.slice(0, 120)}`;
     if (seen.has(key)) continue;
     seen.add(key);
     observations.push(
-      `Capability: ${result.capabilityId} (${result.durationMs}ms)\nStructured Output: ${JSON.stringify(result.output)}`,
+      `Capability: ${result.capabilityId} (${result.durationMs}ms)\nStructured Output: ${serialized}`,
     );
   }
   if (observations.length === 0) return reAct;
