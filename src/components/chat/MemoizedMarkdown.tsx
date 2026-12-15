@@ -17,40 +17,80 @@ export interface CitationSource {
   title?: string;
 }
 
+const PREVIEW_DOCUMENT_START = `<!doctype html><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; form-action 'none'; base-uri 'none'; object-src 'none'">
+<script>
+  (() => {
+    let reported = false;
+    const report = () => {
+      if (reported) return;
+      reported = true;
+      const show = () => {
+        const status = document.createElement('p');
+        status.setAttribute('role', 'status');
+        status.textContent = 'Some preview code could not run in the isolated preview.';
+        status.style.cssText = 'position:fixed;inset:0 0 auto;z-index:2147483647;margin:0;padding:0.5lh;background:Canvas;color:CanvasText;font-family:system-ui';
+        document.body.prepend(status);
+      };
+      if (document.body) show();
+      else document.addEventListener('DOMContentLoaded', show, { once: true });
+    };
+    window.addEventListener('error', report);
+    window.addEventListener('unhandledrejection', report);
+    window.addEventListener('securitypolicyviolation', report);
+  })();
+</script>`;
+
 function CopyablePre({ children, language }: { children?: React.ReactNode; language: string }) {
   const ref = useRef<HTMLPreElement>(null);
   const [status, setStatus] = useState('Copy code');
   const [preview, setPreview] = useState<string | null>(null);
+  const showPreview = language === 'html' && preview !== null;
   const readCode = () => ref.current?.querySelector('code')?.textContent ?? '';
+
   async function copy() {
     try {
-      await navigator.clipboard.writeText(readCode());
+      await navigator.clipboard.writeText(showPreview ? preview : readCode());
       setStatus('Copied');
     } catch {
       setStatus('Copy failed');
     }
   }
+
   return (
-    <div className="my-4 min-w-0 overflow-hidden rounded-xl border border-current/15">
+    <div className="kv-code-card my-4 min-w-0 overflow-hidden rounded-xl border border-current/15">
       <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-sm">
-        <span className="font-semibold">{language || 'Code'}</span>
-        <div className="flex items-center gap-3">
-          <button type="button" onClick={copy} className="inline-flex items-center gap-1 rounded px-2 py-1" aria-label={status}>
-            {status === 'Copied' ? <Check size={15} aria-hidden="true" /> : <Copy size={15} aria-hidden="true" />}
-            <span aria-live="polite">{status}</span>
-          </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="font-semibold">{language || 'Code'}</span>
           {language === 'html' && (
-            <button type="button" className="rounded border border-current/20 px-2 py-1" aria-expanded={preview !== null} onClick={() => setPreview(preview === null ? readCode() : null)}>
-              {preview === null ? 'Preview HTML' : 'Close preview'}
-            </button>
+            <div role="group" aria-label="HTML view" className="inline-flex rounded-lg border border-current/20 p-0.5">
+              <button type="button" aria-pressed={!showPreview} onClick={() => setPreview(null)} className="rounded-md px-3 py-2 aria-pressed:bg-current/10 aria-pressed:font-semibold">
+                Code
+              </button>
+              <button type="button" aria-pressed={showPreview} onClick={() => { if (!showPreview) setPreview(readCode()); }} className="rounded-md px-3 py-2 aria-pressed:bg-current/10 aria-pressed:font-semibold">
+                Preview
+              </button>
+            </div>
           )}
         </div>
+        <button type="button" onClick={copy} className="inline-flex items-center gap-1 rounded px-2 py-2" aria-label={status}>
+          {status === 'Copied' ? <Check size={15} aria-hidden="true" /> : <Copy size={15} aria-hidden="true" />}
+          <span aria-live="polite">{status}</span>
+        </button>
       </div>
-      <pre ref={ref} className="kv-code-body max-h-[32rem] overflow-auto">{children}</pre>
-      {preview !== null && (
-        <iframe className="block h-80 w-full border-0 bg-white" title="Static HTML preview (scripts disabled)" sandbox="" referrerPolicy="no-referrer"
-          srcDoc={`<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; form-action 'none'; base-uri 'none'">${preview}`}
-        />
+      {showPreview ? (
+        <div className="h-[70vh] min-h-80 w-full overflow-hidden">
+          <iframe
+            className="block h-full w-full border-0 bg-white"
+            title="HTML preview"
+            sandbox="allow-scripts"
+            referrerPolicy="no-referrer"
+            srcDoc={PREVIEW_DOCUMENT_START + preview}
+          />
+        </div>
+      ) : (
+        <pre ref={ref} className="kv-code-body max-h-128 overflow-auto">{children}</pre>
       )}
     </div>
   );

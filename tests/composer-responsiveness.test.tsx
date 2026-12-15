@@ -88,7 +88,7 @@ describe('Composer & streaming UI responsiveness contracts', () => {
 
     expect(container.querySelector('.editorial-prose > h1')).toHaveTextContent('Streaming Report');
     expect(container.querySelector('.editorial-prose > ul')).toBeTruthy();
-    expect(container.querySelector('.editorial-prose > pre')).toBeTruthy();
+    expect(container.querySelector('.editorial-prose > .kv-code-card > pre.kv-code-body')).toBeTruthy();
   });
 
   it('updates active streaming message inside MessageList while keeping historical DOM turns intact', () => {

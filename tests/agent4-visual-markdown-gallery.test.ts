@@ -63,7 +63,8 @@ describe('code block contracts', () => {
     expect(pre).not.toBeNull();
     expect(pre).toHaveClass('kv-code-body');
     expect(pre!.querySelector(':scope > code')).toHaveTextContent('const x = 1;');
-    expect(pre!.querySelector('button')).not.toBeNull();
+    expect(pre!.querySelector('button')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Copy code' })).toBeInTheDocument();
   });
 
   it('labels citation pills with domain and title when sources are known', () => {
