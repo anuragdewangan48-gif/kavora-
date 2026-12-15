@@ -91,6 +91,15 @@ export const Sidebar = memo(function Sidebar({
       ? userThreads.filter((thread) => thread.title.trim().toLowerCase() !== 'new thread')
       : userThreads;
 
+  const threadsByGroup = new Map<Thread['group'], Thread[]>();
+  if (!collapsed) {
+    for (const thread of visibleThreads) {
+      const group = threadsByGroup.get(thread.group);
+      if (group) group.push(thread);
+      else threadsByGroup.set(thread.group, [thread]);
+    }
+  }
+
   return (
     <nav
       className={`sidebar kv-sidebar flex h-full flex-col border-r border-[var(--hairline)] bg-[var(--surface)] text-[var(--text)] ${
@@ -162,8 +171,8 @@ export const Sidebar = memo(function Sidebar({
         )}
         {!collapsed &&
           (['Pinned', 'Today', 'Previous 7 Days'] as const).map((group) => {
-            const items = visibleThreads.filter((t) => t.group === group);
-            return items.length ? (
+            const items = threadsByGroup.get(group);
+            return items ? (
               <section key={group}>
                 <h2 className="group-label kv-caption">{group}</h2>
                 {items.map((t) => (
