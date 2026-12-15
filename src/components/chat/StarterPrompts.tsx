@@ -13,6 +13,8 @@ interface StarterCard {
 export interface StarterPrompt extends StarterCard {
   kind: 'text';
   prompt: string;
+  question: string;
+  example: string;
   icon: LucideIcon;
   extended: boolean;
 }
@@ -25,6 +27,8 @@ export const TEXT_STARTER_PROMPTS: readonly StarterPrompt[] = [
   {
     kind: 'text',
     title: 'Research',
+    question: 'What do you want to research?',
+    example: 'Compare the costs of heat pumps and gas furnaces.',
     summary: 'Answers, ideas, and comparisons',
     description: 'Explore topics, find answers and compare ideas.',
     prompt: 'Research the topic I provide, explain the key findings clearly, and compare perspectives where useful.',
@@ -34,6 +38,8 @@ export const TEXT_STARTER_PROMPTS: readonly StarterPrompt[] = [
   {
     kind: 'text',
     title: 'Write',
+    question: 'What do you want to write?',
+    example: 'Draft a friendly follow-up email after an interview.',
     summary: 'Emails, documents, and content',
     description: 'Create emails, documents and polished writing.',
     prompt: 'Help me write or improve the content I describe. Make it clear, polished and appropriate for its intended audience.',
@@ -43,9 +49,22 @@ export const TEXT_STARTER_PROMPTS: readonly StarterPrompt[] = [
   {
     kind: 'text',
     title: 'Analyze',
-    summary: 'Files, summaries, and insights',
-    description: 'Summarize files and uncover useful insights.',
-    prompt: 'Analyze the file or text I provide. Summarize the important information, extract key insights and explain the findings clearly.',
+    question: 'What do you want to analyze?',
+    example: 'Paste your data or text and describe what to look for.',
+    summary: 'Data, patterns, and insights',
+    description: 'Find useful patterns in pasted data or text.',
+    prompt: 'Analyze the text or data I provide. Highlight key findings and distinguish evidence from assumptions.',
+    icon: CalendarRange,
+    extended: true,
+  },
+  {
+    kind: 'text',
+    title: 'Summarize',
+    question: 'What do you want to summarize?',
+    example: 'Paste meeting notes, an article, or a transcript.',
+    summary: 'Key points and takeaways',
+    description: 'Turn longer text into a clear, useful summary.',
+    prompt: 'Summarize the material I provide. Preserve key facts and decisions, and list action items only when present.',
     icon: CalendarRange,
     extended: true,
   },
@@ -54,7 +73,7 @@ export const TEXT_STARTER_PROMPTS: readonly StarterPrompt[] = [
 // Intrinsic widths of the original labels at the mobile breakpoint, measured
 // before changing the copy. Desktop grid tracks remain untouched.
 const MOBILE_BREAKPOINT = 767;
-const MOBILE_CHIP_MIN_WIDTHS = [180.6875, 162.71875, 156.09375, 160.203125];
+const MOBILE_CHIP_MIN_WIDTHS = [180.6875, 162.71875, 156.09375, 170, 160.203125];
 
 export const STARTER_PROMPTS: readonly (StarterPrompt | GitHubStarter)[] = [
   ...TEXT_STARTER_PROMPTS,
@@ -67,17 +86,20 @@ export const STARTER_PROMPTS: readonly (StarterPrompt | GitHubStarter)[] = [
 ];
 
 export function StarterPrompts({
-  onSelect,
+  onTextSend,
   onGitHubSend,
   disabled = false,
 }: {
-  onSelect: (starter: StarterPrompt) => void;
+  onTextSend: (starter: StarterPrompt, prompt: string) => boolean;
   onGitHubSend: (prompt: string, repository: string) => boolean;
   disabled?: boolean;
 }) {
   const [active, setActive] = useState<StarterPrompt | GitHubStarter | null>(null);
   const [open, setOpen] = useState(false);
   const summaryId = useId();
+  const [input, setInput] = useState('');
+  const [sendFailed, setSendFailed] = useState(false);
+  const inputRef = useRef<HTMLTextAreaElement>(null);
   // The chip that opened the chooser — focus returns here on a plain dismiss.
   const chipRef = useRef<HTMLButtonElement | null>(null);
   const [mobile, setMobile] = useState(false);
@@ -96,10 +118,8 @@ export function StarterPrompts({
     event: MouseEvent<HTMLButtonElement>,
   ) => {
     if (disabled) return;
-    if (starter.kind === 'text') {
-      onSelect(starter);
-      return;
-    }
+    setInput('');
+    setSendFailed(false);
     chipRef.current = event.currentTarget;
     pickedRef.current = false;
     setActive(starter);
@@ -118,8 +138,7 @@ export function StarterPrompts({
     // no-op — own the outcome here and keep FocusScope from racing us.
     event.preventDefault();
     if (pickedRef.current) {
-      // A pick hands focus to the composer via draft injection; never bounce
-      // it back to the chip once FocusScope's restore window passes.
+      // An accepted send can remove the empty-state launcher.
       pickedRef.current = false;
       return;
     }
@@ -141,7 +160,7 @@ export function StarterPrompts({
               title={starter.description}
               aria-label={starter.title}
               aria-describedby={descriptionId}
-              aria-haspopup={starter.kind === 'github' ? 'dialog' : undefined}
+              aria-haspopup="dialog"
               disabled={disabled}
               onClick={(event) => handleOpen(starter, event)}
             >
@@ -177,13 +196,52 @@ export function StarterPrompts({
       <Dialog
         open={open}
         onOpenChange={setOpen}
-        title={active?.title ?? ''}
+        title={active?.kind === 'text' ? active.question : (active?.title ?? '')}
+        onOpenAutoFocus={(event) => {
+          if (!inputRef.current) return;
+          event.preventDefault();
+          inputRef.current.focus();
+        }}
         contentClassName="kv-starter-sheet"
         onCloseAutoFocus={handleCloseAutoFocus}
       >
         <p className="kv-starter-dialog-desc">{active?.description}</p>
         {active?.kind === 'github' ? (
           open && <GitHubStarterForm disabled={disabled} onSend={handleGitHubSend} />
+        ) : active?.kind === 'text' ? (
+          <form
+            className="kv-github-starter"
+            onSubmit={(event) => {
+              event.preventDefault();
+              const details = input.trim();
+              if (disabled || !details) return;
+              if (!onTextSend(active, active.prompt + '\n\nUser input:\n' + details)) {
+                setSendFailed(true);
+                return;
+              }
+              pickedRef.current = true;
+              setOpen(false);
+            }}
+          >
+            <label htmlFor={summaryId + '-input'}>Your input</label>
+            <textarea
+              ref={inputRef}
+              id={summaryId + '-input'}
+              className="input min-h-32 w-full resize-y"
+              rows={5}
+              placeholder={active.example}
+              value={input}
+              onChange={(event) => {
+                setInput(event.target.value);
+                setSendFailed(false);
+              }}
+              required
+            />
+            {sendFailed && <p role="status">Couldn’t send. Your input is still here — try again.</p>}
+            <button className="action primary kv-dialog-primary" disabled={disabled || !input.trim()}>
+              Send to Kavora
+            </button>
+          </form>
         ) : null}
       </Dialog>
     </section>

@@ -70,11 +70,6 @@ function WorkspaceShellContent() {
   const [extended, setExtended] = useState(settings.defaultExtendedThinking);
   const [webSearch, setWebSearch] = useState(false);
   const [deepResearch, setDeepResearch] = useState(false);
-  // A starter chip fills the composer by handing the shell's draft to the
-  // dock (the textarea only reads its initial value once).
-  const [draftInjection, setDraftInjection] = useState<{ text: string; nonce: number } | null>(
-    null,
-  );
   const [trackedDefault, setTrackedDefault] = useState(settings.defaultExtendedThinking);
   const [hasEverSent, setHasEverSent] = useState(() => messages.length > 0);
 
@@ -162,13 +157,22 @@ function WorkspaceShellContent() {
     if (value) setWebSearch(false);
   }, []);
 
-  const handleStarterSelect = useCallback((starter: StarterPrompt) => {
-    if (starter.extended) {
-      setExtended(true);
-      setDeepResearch(false);
-    }
-    setDraftInjection((prev) => ({ text: starter.prompt, nonce: (prev?.nonce ?? 0) + 1 }));
-  }, []);
+  const handleTextStarterSend = useCallback(
+    (starter: StarterPrompt, prompt: string) => {
+      const sent = sendWithSpeculation(
+        prompt,
+        starter.extended || extended,
+        webSearch,
+        starter.extended ? false : deepResearch,
+      );
+      if (sent && starter.extended) {
+        setExtended(true);
+        setDeepResearch(false);
+      }
+      return sent;
+    },
+    [deepResearch, extended, sendWithSpeculation, webSearch],
+  );
 
   const handleGitHubStarterSend = useCallback(
     (prompt: string, githubReview: string) => {
@@ -347,7 +351,6 @@ function WorkspaceShellContent() {
       onDeepResearchChange={handleDeepResearchChange}
       modelId={modelId}
       onSelectModel={selectModel}
-      draftInjection={draftInjection}
       showPromptSuggestions={messages.length === 0}
     />
   );
@@ -445,7 +448,7 @@ function WorkspaceShellContent() {
             </div>
             {messages.length === 0 && (
               <StarterPrompts
-                onSelect={handleStarterSelect}
+                onTextSend={handleTextStarterSend}
                 onGitHubSend={handleGitHubStarterSend}
                 disabled={streaming}
               />

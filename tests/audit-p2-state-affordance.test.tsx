@@ -110,15 +110,13 @@ describe('P2.2 — the empty state mounts chips and the subtitle', () => {
     expect(premiumCss).not.toMatch(/\.kv-shell \.kv-welcome-subtitle\s*\{[^}]*display:\s*none/);
   });
 
-  it('fills the composer with the chosen starter prompt', async () => {
+  it('opens a focused Research dialog before sending', async () => {
     render(<WorkspaceShell />);
     fireEvent.click(screen.getAllByRole('button', { name: /New thread/ })[0]);
     fireEvent.click(screen.getByRole('button', { name: 'Research' }));
-    await waitFor(() => {
-      const textarea = screen.getByLabelText('Message Kavora') as HTMLTextAreaElement;
-      expect(textarea.value).toBe('Research the topic I provide, explain the key findings clearly, and compare perspectives where useful.');
-      expect(textarea).toHaveFocus();
-    });
+    const dialog = screen.getByRole('dialog', { name: 'What do you want to research?' });
+    await waitFor(() => expect(within(dialog).getByLabelText('Your input')).toHaveFocus());
+    expect(within(dialog).getByRole('button', { name: 'Send to Kavora' })).toBeDisabled();
   });
 });
 

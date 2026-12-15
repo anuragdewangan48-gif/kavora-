@@ -692,3 +692,9 @@ html .kv-sidebar .sidebar-plugin-link.active svg {
     transform: none;
   }
 }
+
+@media (min-width: 768px) {
+  .kv-shell .kv-starter-chip-row > .kv-starter-chip:last-child {
+    grid-column: 1 / -1;
+  }
+}

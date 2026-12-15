@@ -19,35 +19,25 @@ vi.mock('@/features/plugins/ui/api', async (importOriginal) => ({
 }));
 
 describe('authored starter prompts', () => {
-  it('offers the exact content and immediately selects each draft', () => {
-    const onSelect = vi.fn();
-    render(<StarterPrompts onSelect={onSelect} onGitHubSend={() => false} />);
-    const expected = [
-      ['Research', 'Answers, ideas, and comparisons', 'Explore topics, find answers and compare ideas.', 'Research the topic I provide, explain the key findings clearly, and compare perspectives where useful.'],
-      ['Write', 'Emails, documents, and content', 'Create emails, documents and polished writing.', 'Help me write or improve the content I describe. Make it clear, polished and appropriate for its intended audience.'],
-      ['Analyze', 'Files, summaries, and insights', 'Summarize files and uncover useful insights.', 'Analyze the file or text I provide. Summarize the important information, extract key insights and explain the findings clearly.'],
-    ];
-    expect(STARTER_PROMPTS.map((starter) => starter.title)).toEqual([...expected.map((item) => item[0]), 'Review repo']);
-    for (const [index, [title, summary, description, prompt]] of expected.entries()) {
-      const chip = screen.getByRole('button', { name: title });
-      expect(chip).toHaveAccessibleDescription(summary);
-      expect(chip).toHaveAttribute('title', description);
-      expect(chip).not.toHaveAttribute('aria-haspopup');
-      fireEvent.click(chip);
-      expect(onSelect).toHaveBeenCalledTimes(index + 1);
-      expect(onSelect).toHaveBeenLastCalledWith(expect.objectContaining({ title, prompt }));
-      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
-    }
-    expect(TEXT_STARTER_PROMPTS).toHaveLength(3);
-    const github = screen.getByRole('button', { name: 'Review repo' });
-    expect(github).toHaveAccessibleDescription('Read-only GitHub review');
-    expect(github).toHaveAttribute('title', 'Inspect GitHub repositories, code and issues without modifying anything.');
-    expect(github).toHaveAttribute('aria-haspopup', 'dialog');
+  it.each(TEXT_STARTER_PROMPTS)('guides the $title starter before sending', (starter) => {
+    const onTextSend = vi.fn(() => true);
+    render(<StarterPrompts onTextSend={onTextSend} onGitHubSend={() => false} />);
+    fireEvent.click(screen.getByRole('button', { name: starter.title }));
+    const dialog = within(screen.getByRole('dialog', { name: starter.question }));
+    const input = dialog.getByRole('textbox', { name: 'Your input' });
+    const submit = dialog.getByRole('button', { name: 'Send to Kavora' });
+    fireEvent.change(input, { target: { value: '   ' } });
+    expect(submit).toBeDisabled();
+    expect(onTextSend).not.toHaveBeenCalled();
+    fireEvent.change(input, { target: { value: '  Example content  ' } });
+    fireEvent.click(submit);
+    expect(onTextSend).toHaveBeenCalledTimes(1);
+    expect(onTextSend).toHaveBeenCalledWith(starter, starter.prompt + '\n\nUser input:\nExample content');
   });
 
   it('returns focus to the GitHub chip on dismissal', async () => {
     load.mockResolvedValue(snapshot());
-    render(<StarterPrompts onSelect={vi.fn()} onGitHubSend={() => false} />);
+    render(<StarterPrompts onTextSend={vi.fn()} onGitHubSend={() => false} />);
     const chip = screen.getByRole('button', { name: 'Review repo' });
     chip.focus();
     fireEvent.click(chip);
@@ -58,8 +48,8 @@ describe('authored starter prompts', () => {
   });
 
   it('disables every chip and blocks the flow while busy', () => {
-    const onSelect = vi.fn();
-    render(<StarterPrompts onSelect={onSelect} onGitHubSend={() => false} disabled />);
+    const onTextSend = vi.fn();
+    render(<StarterPrompts onTextSend={onTextSend} onGitHubSend={() => false} disabled />);
     const chips = screen.getAllByRole('button');
     expect(chips).toHaveLength(STARTER_PROMPTS.length);
     for (const chip of chips) {
@@ -67,7 +57,7 @@ describe('authored starter prompts', () => {
       fireEvent.click(chip);
     }
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
-    expect(onSelect).not.toHaveBeenCalled();
+    expect(onTextSend).not.toHaveBeenCalled();
   });
 });
 
@@ -100,7 +90,7 @@ const snapshot = (...connections: PluginConnection[]): PluginConnectionsSnapshot
 const load = vi.mocked(loadPluginConnections);
 
 async function openGitHub(onGitHubSend = vi.fn<(prompt: string) => boolean>(() => true)) {
-  render(<StarterPrompts onSelect={vi.fn()} onGitHubSend={onGitHubSend} />);
+  render(<StarterPrompts onTextSend={vi.fn()} onGitHubSend={onGitHubSend} />);
   fireEvent.click(screen.getByRole('button', { name: githubTitle }));
   return { dialog: within(await screen.findByRole('dialog')), onGitHubSend };
 }
