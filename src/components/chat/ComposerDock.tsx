@@ -17,9 +17,9 @@ import {
 import { toast } from 'sonner';
 import { DropdownMenu, MenuItem } from '@/components/ui';
 import { AttachmentTray } from './AttachmentTray';
-import { AnimatedPromptPlaceholder } from './AnimatedPromptPlaceholder';
+import { AnimatedComposerTextarea } from './AnimatedPromptPlaceholder';
+import { usePrismMotion } from './usePrismMotion';
 import type { ProcessedAttachment } from '@/features/attachments/contracts';
-import { Textarea } from '@/components/ui/textarea';
 import { models } from '@/config/models';
 import { VoiceButton } from './VoiceButton';
 import { DictationButton } from './DictationButton';
@@ -250,7 +250,6 @@ export const ComposerDock = memo(function ComposerDock({
 }) {
   const [draft, setDraft] = useState(initialDraft);
   const [isComposing, setIsComposing] = useState(false);
-  const [submissionNonce, setSubmissionNonce] = useState(0);
   const [attachments, setAttachments] = useState<ProcessedAttachment[]>([]);
   const [attachmentsBusy, setAttachmentsBusy] = useState(false);
   /**
@@ -387,7 +386,6 @@ export const ComposerDock = memo(function ComposerDock({
       draftBufferRef.current = '';
       draftRef.current = '';
       setDraft('');
-      setSubmissionNonce((value) => value + 1);
       onDraftChangeRef.current?.('');
       setAttachments([]);
       setAttachmentReset((value) => value + 1);
@@ -482,7 +480,6 @@ export const ComposerDock = memo(function ComposerDock({
       )
     ) {
       updateDraft('');
-      setSubmissionNonce((value) => value + 1);
       setAttachments([]);
       setAttachmentReset((value) => value + 1);
       if (!isMobileInputContext()) {
@@ -523,10 +520,18 @@ export const ComposerDock = memo(function ComposerDock({
     onVoiceTranscriptRef.current?.(text);
   }, []);
 
+  usePrismMotion(wrapRef, streaming);
+
   const activeModelName = models.find((m) => m.id === modelId)?.name ?? 'Kavora';
 
   return (
-    <div ref={wrapRef} className="kv-composer-root">
+    <div ref={wrapRef} className="kv-composer-root" data-prism-active={streaming ? 'true' : 'false'}>
+      <div className="kv-prism-halo" aria-hidden="true" />
+      <div className="kv-prism-plasma" aria-hidden="true">
+        <span className="kv-prism-orb kv-prism-orb-a" />
+        <span className="kv-prism-orb kv-prism-orb-b" />
+      </div>
+      <div className="kv-prism-rim" aria-hidden="true" />
       {(dictation.status === 'listening' || dictation.status === 'transcribing') && (
         <DictationBar
           interim={dictation.interim}
@@ -593,7 +598,9 @@ export const ComposerDock = memo(function ComposerDock({
           </div>
         )}
         <div className="kv-composer-input-wrap">
-          <Textarea
+          <AnimatedComposerTextarea
+            animatePlaceholder={showPromptSuggestions && !isComposing && dictation.status !== 'listening' && dictation.status !== 'transcribing'}
+            isPrivateMode={privateMode}
             ref={textarea}
             id="composer-message"
             className="kv-composer-input border-0 bg-transparent p-0 min-h-12 resize-none rounded-none outline-none text-base leading-6 placeholder:text-[var(--text-faint)] focus-visible:border-transparent md:text-base"
@@ -625,13 +632,7 @@ export const ComposerDock = memo(function ComposerDock({
               }
             }}
           />
-          {showPromptSuggestions && (
-            <AnimatedPromptPlaceholder
-              isEmpty={draft.length === 0 && !isComposing}
-              isDictating={dictation.status === 'listening' || dictation.status === 'transcribing'}
-              submissionNonce={submissionNonce}
-            />
-          )}
+
         </div>
         {!privateMode && <div className="kv-composer-attachments">
           <AttachmentTray

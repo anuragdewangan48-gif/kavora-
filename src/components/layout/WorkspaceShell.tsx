@@ -35,8 +35,10 @@ export function WorkspaceShell() {
 function WorkspaceMode() {
   const [privateMode, setPrivateMode] = useState(false);
   const normalDraft = useRef('');
+  const [savedNormalDraft, setSavedNormalDraft] = useState('');
   const rememberDraft = useCallback((draft: string) => { normalDraft.current = draft; }, []);
   const togglePrivate = useCallback(() => {
+    setSavedNormalDraft(normalDraft.current);
     setPrivateMode((value) => !value);
   }, []);
   useEffect(() => {
@@ -50,7 +52,7 @@ function WorkspaceMode() {
     </WorkspaceProvider>
   ) : (
     <WorkspaceShellContent key="normal" privateMode={false} onTogglePrivate={togglePrivate}
-      initialDraft={normalDraft.current} onDraftChange={rememberDraft} />
+      initialDraft={savedNormalDraft} onDraftChange={rememberDraft} />
   );
 }
 
@@ -357,7 +359,7 @@ function WorkspaceShellContent({ privateMode, onTogglePrivate, initialDraft = ''
       onDeepResearchChange={handleDeepResearchChange}
       modelId={modelId}
       onSelectModel={selectModel}
-      showPromptSuggestions={messages.length === 0}
+      showPromptSuggestions={!privateMode}
     />
   );
 

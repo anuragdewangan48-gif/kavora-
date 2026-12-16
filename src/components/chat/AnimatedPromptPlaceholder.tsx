@@ -1,267 +1,99 @@
 'use client';
 
-import { memo, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { memo, useEffect, useState, type ComponentProps } from 'react';
+import { Textarea } from '@/components/ui/textarea';
 
 export const ROTATING_PLACEHOLDER_PROMPTS = [
-  'Explain something complicated in simple terms',
-  'Help me write a professional email',
-  'Research a topic and compare the findings',
-  'Summarize this document',
-  'Find and fix an error in my code',
   'Turn my idea into a clear action plan',
-  'Analyze this information and find insights',
-  'Help me understand a difficult concept',
+  'Explain something complicated simply',
+  'Help me write a thoughtful email',
+  'Find and fix an error in my code',
+  'Compare these ideas and their trade-offs',
+  'Help me explore a new perspective',
 ] as const;
+export const TYPE_CHARACTER_MS = 50;
+export const DELETE_CHARACTER_MS = 25;
+export const PROMPT_PAUSE_MS = 2000;
 
-export const ROTATION_INTERVAL_MS = 2800;
-export const CLEAR_RESUME_DELAY_MS = 700;
-
-const useIsomorphicLayoutEffect = typeof window !== 'undefined' ? useLayoutEffect : useEffect;
-
-export interface AnimatedPromptPlaceholderProps {
-  /** True when the textarea has no user text and no active IME composition. */
-  isEmpty: boolean;
-  /** True when voice dictation is actively listening or transcribing. */
-  isDictating?: boolean;
-  /** Increments on message submission so empty composer resumes without clear delay. */
-  submissionNonce?: number;
-}
-
-/**
- * Decorative rotating placeholder overlay for an empty composer.
- * Never modifies textarea value, layout geometry, focus, or user input.
- */
-export const AnimatedPromptPlaceholder = memo(function AnimatedPromptPlaceholder({
-  isEmpty,
-  isDictating = false,
-  submissionNonce = 0,
-}: AnimatedPromptPlaceholderProps) {
+/** Only this leaf re-renders for character/cursor ticks; value stays user-owned. */
+export const AnimatedComposerTextarea = memo(function AnimatedComposerTextarea({
+  animatePlaceholder = true,
+  isPrivateMode = false,
+  placeholder = 'Message Kavora…',
+  value,
+  ...props
+}: ComponentProps<typeof Textarea> & {
+  animatePlaceholder?: boolean;
+  isPrivateMode?: boolean;
+}) {
+  const [placeholderText, setPlaceholderText] = useState('');
+  const [cursorVisible, setCursorVisible] = useState(true);
   const [reducedMotion, setReducedMotion] = useState(false);
-
-  const layerRef = useRef<HTMLSpanElement>(null);
-  const slotARef = useRef<HTMLSpanElement>(null);
-  const slotBRef = useRef<HTMLSpanElement>(null);
-
-  const controllerRef = useRef<{
-    index: number;
-    activeSlot: 'A' | 'B';
-    hadInput: boolean;
-    wasDictating: boolean;
-    lastSubmissionNonce: number;
-    mode: 'idle' | 'delay' | 'rotating';
-    remainingMs: number;
-    startedAt: number;
-    initialized: boolean;
-  }>({
-    index: 0,
-    activeSlot: 'A',
-    hadInput: !isEmpty,
-    wasDictating: isDictating,
-    lastSubmissionNonce: submissionNonce,
-    mode: 'idle',
-    remainingMs: ROTATION_INTERVAL_MS,
-    startedAt: 0,
-    initialized: false,
-  });
+  const [visible, setVisible] = useState(true);
+  const [preferencesReady, setPreferencesReady] = useState(false);
+  const empty = value === undefined || value === '';
+  const running = preferencesReady && animatePlaceholder && empty && !isPrivateMode && !reducedMotion && visible;
+  const [wasRunning, setWasRunning] = useState(running);
+  // Guarded state adjustment prevents a previous run flashing on resume.
+  if (wasRunning !== running) {
+    setWasRunning(running);
+    setPlaceholderText('');
+    setCursorVisible(true);
+  }
 
   useEffect(() => {
-    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
-    const preference = window.matchMedia('(prefers-reduced-motion: reduce)');
-    const update = () => setReducedMotion(preference.matches);
-    update();
-    preference.addEventListener('change', update);
-    return () => preference.removeEventListener('change', update);
+    const media = window.matchMedia?.('(prefers-reduced-motion: reduce)');
+    const updateMotion = () => {
+      setReducedMotion(media?.matches ?? false);
+      setPreferencesReady(true);
+    };
+    const updateVisibility = () => setVisible(!document.hidden);
+    updateMotion();
+    updateVisibility();
+    media?.addEventListener('change', updateMotion);
+    document.addEventListener('visibilitychange', updateVisibility);
+    return () => {
+      media?.removeEventListener('change', updateMotion);
+      document.removeEventListener('visibilitychange', updateVisibility);
+    };
   }, []);
 
-  const enabled = !reducedMotion && !isDictating;
-
-  useIsomorphicLayoutEffect(() => {
-    const layer = layerRef.current;
-    const slotA = slotARef.current;
-    const slotB = slotBRef.current;
-    const ctrl = controllerRef.current;
-
-    if (!enabled || !layer || !slotA || !slotB) {
-      ctrl.mode = 'idle';
-      ctrl.wasDictating = isDictating;
-      ctrl.lastSubmissionNonce = submissionNonce;
-      if (!isEmpty) ctrl.hadInput = true;
-      return;
-    }
-
-    let timer: ReturnType<typeof setTimeout> | undefined;
-
-    const getSlots = () =>
-      ctrl.activeSlot === 'A'
-        ? { current: slotA, next: slotB, nextName: 'B' as const }
-        : { current: slotB, next: slotA, nextName: 'A' as const };
-
-    const showPrompt = (promptIndex: number, transition: 'static' | 'enter' | 'rotate') => {
-      const prompt = ROTATING_PLACEHOLDER_PROMPTS[promptIndex];
-      const { current, next, nextName } = getSlots();
-
-      if (transition === 'static') {
-        current.textContent = prompt;
-        current.setAttribute('data-testid', 'animated-prompt-text');
-        current.className = 'kv-composer-prompt-item kv-composer-prompt-active';
-        next.textContent = '';
-        next.removeAttribute('data-testid');
-        next.className = 'kv-composer-prompt-item kv-composer-prompt-idle';
-        layer.dataset.state = 'visible';
-        return;
+  useEffect(() => {
+    if (!running) return;
+    let index = 0;
+    let length = 0;
+    let deleting = false;
+    let timer: ReturnType<typeof setTimeout>;
+    const tick = () => {
+      const prompt = ROTATING_PLACEHOLDER_PROMPTS[index];
+      length += deleting ? -1 : 1;
+      setPlaceholderText(prompt.slice(0, length));
+      let delay = deleting ? DELETE_CHARACTER_MS : TYPE_CHARACTER_MS;
+      if (!deleting && length === prompt.length) {
+        deleting = true;
+        delay = PROMPT_PAUSE_MS;
+      } else if (deleting && length === 0) {
+        deleting = false;
+        index = (index + 1) % ROTATING_PLACEHOLDER_PROMPTS.length;
+        delay = TYPE_CHARACTER_MS;
       }
-
-      if (transition === 'enter') {
-        next.textContent = prompt;
-        next.setAttribute('data-testid', 'animated-prompt-text');
-        next.className = 'kv-composer-prompt-item';
-        void next.offsetWidth;
-        next.className = 'kv-composer-prompt-item kv-composer-prompt-enter';
-        current.textContent = '';
-        current.removeAttribute('data-testid');
-        current.className = 'kv-composer-prompt-item kv-composer-prompt-idle';
-        ctrl.activeSlot = nextName;
-        layer.dataset.state = 'visible';
-        return;
-      }
-
-      // Vertical exit of current prompt + vertical entrance of next prompt.
-      current.removeAttribute('data-testid');
-      current.className = 'kv-composer-prompt-item kv-composer-prompt-exit';
-
-      next.textContent = prompt;
-      next.setAttribute('data-testid', 'animated-prompt-text');
-      next.className = 'kv-composer-prompt-item';
-      void next.offsetWidth;
-      next.className = 'kv-composer-prompt-item kv-composer-prompt-enter';
-
-      ctrl.activeSlot = nextName;
-      layer.dataset.state = 'visible';
+      timer = setTimeout(tick, delay);
     };
-
-    const scheduleTick = (delayMs: number) => {
-      clearTimeout(timer);
-      if (document.hidden) return;
-      ctrl.remainingMs = delayMs;
-      ctrl.startedAt = Date.now();
-      timer = setTimeout(() => {
-        if (ctrl.mode === 'delay') {
-          ctrl.index = (ctrl.index + 1) % ROTATING_PLACEHOLDER_PROMPTS.length;
-          ctrl.mode = 'rotating';
-          showPrompt(ctrl.index, 'enter');
-          scheduleTick(ROTATION_INTERVAL_MS);
-          return;
-        }
-        if (ctrl.mode === 'rotating') {
-          ctrl.index = (ctrl.index + 1) % ROTATING_PLACEHOLDER_PROMPTS.length;
-          showPrompt(ctrl.index, 'rotate');
-          scheduleTick(ROTATION_INTERVAL_MS);
-        }
-      }, delayMs);
-    };
-
-    const onVisibilityChange = () => {
-      if (document.hidden) {
-        clearTimeout(timer);
-        if (ctrl.startedAt > 0 && ctrl.mode !== 'idle') {
-          const elapsed = Date.now() - ctrl.startedAt;
-          ctrl.remainingMs = Math.max(50, ctrl.remainingMs - elapsed);
-          ctrl.startedAt = 0;
-        }
-        layer.classList.add('kv-composer-prompt-paused');
-      } else {
-        layer.classList.remove('kv-composer-prompt-paused');
-        if (ctrl.mode === 'delay' || ctrl.mode === 'rotating') {
-          scheduleTick(ctrl.remainingMs);
-        }
-      }
-    };
-
-    const submitted = submissionNonce !== ctrl.lastSubmissionNonce;
-    ctrl.lastSubmissionNonce = submissionNonce;
-    const resumedFromDictation = ctrl.wasDictating && !isDictating;
-    ctrl.wasDictating = isDictating;
-
-    if (!isEmpty) {
-      // User started typing or IME composition: immediately stop & hide.
-      clearTimeout(timer);
-      ctrl.initialized = true;
-      ctrl.hadInput = true;
-      ctrl.mode = 'idle';
-      ctrl.startedAt = 0;
-      layer.dataset.state = 'hidden';
-      const { current, next } = getSlots();
-      current.className = 'kv-composer-prompt-item kv-composer-prompt-active';
-      next.textContent = '';
-      next.removeAttribute('data-testid');
-      next.className = 'kv-composer-prompt-item kv-composer-prompt-idle';
-      return () => clearTimeout(timer);
-    }
-
-    // Composer is empty and enabled.
-    document.addEventListener('visibilitychange', onVisibilityChange);
-
-    if (!ctrl.initialized) {
-      ctrl.initialized = true;
-      ctrl.hadInput = false;
-      ctrl.mode = 'rotating';
-      showPrompt(ctrl.index, 'static');
-      if (document.hidden) {
-        layer.classList.add('kv-composer-prompt-paused');
-        ctrl.remainingMs = ROTATION_INTERVAL_MS;
-      } else {
-        scheduleTick(ROTATION_INTERVAL_MS);
-      }
-    } else if (submitted) {
-      // Message submitted and composer became empty again: resume immediately.
-      const wasRotating = ctrl.mode === 'rotating';
-      ctrl.hadInput = false;
-      ctrl.mode = 'rotating';
-      if (!wasRotating || layer.dataset.state === 'hidden') {
-        ctrl.index = (ctrl.index + 1) % ROTATING_PLACEHOLDER_PROMPTS.length;
-        showPrompt(ctrl.index, 'enter');
-        scheduleTick(ROTATION_INTERVAL_MS);
-      } else {
-        scheduleTick(ctrl.remainingMs);
-      }
-    } else if (ctrl.hadInput) {
-      // User cleared input manually: wait before resuming rotation (CLEAR_RESUME_DELAY_MS).
-      ctrl.hadInput = false;
-      ctrl.mode = 'delay';
-      layer.dataset.state = 'hidden';
-      scheduleTick(CLEAR_RESUME_DELAY_MS);
-    } else if (resumedFromDictation || layer.dataset.state === 'hidden') {
-      ctrl.mode = 'rotating';
-      showPrompt(ctrl.index, 'enter');
-      scheduleTick(ROTATION_INTERVAL_MS);
-    } else {
-      ctrl.mode = 'rotating';
-      scheduleTick(ROTATION_INTERVAL_MS);
-    }
-
-    return () => {
-      clearTimeout(timer);
-      document.removeEventListener('visibilitychange', onVisibilityChange);
-    };
-  }, [enabled, isEmpty, isDictating, submissionNonce]);
-
-  if (!enabled) return null;
+    // Reset on resume without writing state synchronously inside the effect.
+    timer = setTimeout(() => {
+      setPlaceholderText('');
+      setCursorVisible(true);
+      tick();
+    }, TYPE_CHARACTER_MS);
+    const cursor = setInterval(() => setCursorVisible((shown) => !shown), 500);
+    return () => { clearTimeout(timer); clearInterval(cursor); };
+  }, [running]);
 
   return (
-    <span
-      ref={layerRef}
-      className="kv-composer-prompt"
-      aria-hidden="true"
-      data-testid="animated-prompt"
-    >
-      <span
-        ref={slotARef}
-        className="kv-composer-prompt-item kv-composer-prompt-active"
-        data-testid="animated-prompt-text"
-      >
-        {ROTATING_PLACEHOLDER_PROMPTS[0]}
-      </span>
-      <span ref={slotBRef} className="kv-composer-prompt-item kv-composer-prompt-idle" />
-    </span>
+    <Textarea
+      {...props}
+      value={value}
+      placeholder={running ? `${placeholderText}${cursorVisible ? '|' : ''}` : placeholder}
+    />
   );
 });
