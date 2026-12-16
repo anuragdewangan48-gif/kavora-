@@ -246,6 +246,12 @@ export async function POST(request: Request): Promise<Response> {
     return jsonError('Request validation failed.', validation.errors);
   }
 
+  const privateChat = request.headers.get('x-kavora-private-chat') === '1';
+  if (privateChat && (validation.data.webSearch || validation.data.githubReview ||
+      validation.data.attachments?.length || validation.data.attachmentIds?.length || validation.data.imageAttachmentIds?.length)) {
+    return jsonError('Private chat supports text-only messages without connected tools.', []);
+  }
+
   const hasPdfAttachment =
     validation.data.attachments?.some((attachment) => attachment.kind === 'pdf') === true;
 
@@ -321,7 +327,7 @@ export async function POST(request: Request): Promise<Response> {
     attachments:
       (validation.data.attachments?.length ?? 0) +
       (validation.data.attachmentIds?.length ?? 0),
-    intelligenceRuntime: kirEnabled,
+    intelligenceRuntime: !privateChat && kirEnabled,
     tier: plan.tier,
     thinkingLevel: plan.thinkingLevel,
     maxOutputTokens: plan.maxOutputTokens,
@@ -407,6 +413,7 @@ export async function POST(request: Request): Promise<Response> {
   const repository = validation.data.githubReview;
   const visualIntent = latestUserText ? detectVisualIntent(latestUserText) : null;
   const visualEnabled =
+    !privateChat &&
     !repository &&
     isVisualEnhancementEnabled() &&
     !validation.data.webSearch &&
@@ -421,7 +428,7 @@ export async function POST(request: Request): Promise<Response> {
   const workSignal = AbortSignal.any([request.signal, workAbortController.signal]);
   // A non-empty bearer token is required: an empty `Bearer ` must not start
   // plugin discovery, and a guest turn stays on the original eager path.
-  const pluginMayRun = Boolean(latestUserText && hasBearerAuthorization(request));
+  const pluginMayRun = !privateChat && Boolean(latestUserText && hasBearerAuthorization(request));
   /**
    * Intermediate plugin states, queued until the SSE writer is live and then
    * forwarded as `tool_start` / `tool_result` frames. Plugin context is
@@ -509,7 +516,7 @@ export async function POST(request: Request): Promise<Response> {
               headers: request.headers,
               fetchImpl,
               allowServerProviders: isServerProvidersEnabled(),
-              intelligenceRuntime: kirEnabled,
+              intelligenceRuntime: !privateChat && kirEnabled,
             });
       const visualPromise: Promise<ResolvedVisual | null> = visualEnabled
         ? prepareVisualContext(latestUserText, {
@@ -648,7 +655,7 @@ export async function POST(request: Request): Promise<Response> {
               headers: request.headers,
               fetchImpl,
               allowServerProviders: isServerProvidersEnabled(),
-              intelligenceRuntime: kirEnabled,
+              intelligenceRuntime: !privateChat && kirEnabled,
               // Read-only plugin tools reach the model as real function
               // definitions; a model call is executed only through the
               // owner-verified runtime, which re-validates it before running.

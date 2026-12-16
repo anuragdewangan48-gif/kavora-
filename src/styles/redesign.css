@@ -704,3 +704,9 @@ html .kv-sidebar .sidebar-plugin-link.active svg {
 .kv-shell .chat-main.is-empty .kv-welcome-inner { flex:0 0 auto; padding-block:0; order:0; }
 .kv-shell .chat-main.is-empty > .kv-welcome > .kv-dock { flex:0 0 auto; margin-top:0; order:1; }
 .kv-shell .chat-main.has-messages > .kv-chat-column > .kv-dock { margin-top:auto; }
+
+/* Give the empty-chat greeting breathing room without moving the active dock. */
+.kv-shell .chat-main.is-empty > .kv-welcome { gap: 40px; }
+@media (max-width: 767px) {
+  .kv-shell .chat-main.is-empty > .kv-welcome { gap: 32px; }
+}

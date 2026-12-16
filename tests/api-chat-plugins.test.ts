@@ -121,6 +121,18 @@ afterEach(() => {
 });
 
 describe('chat plugin context integration', () => {
+  it('never discovers or executes connected plugins for a private turn', async () => {
+    const upstream = vi.fn(async () => sse(textFrames('Private response.')));
+    vi.stubGlobal('fetch', upstream);
+    const base = request(true);
+    const headers = new Headers(base.headers);
+    headers.set('x-kavora-private-chat', '1');
+    const response = await POST(new Request(base, { headers }));
+    expect(response.status).toBe(200);
+    await response.text();
+    expect(runChatPluginContext).not.toHaveBeenCalled();
+    expect(runChatPluginToolCall).not.toHaveBeenCalled();
+  });
   it('runs a connected fake adapter and sends its verified findings as untrusted chat context', async () => {
     const adapter = new FakeAdapter({
       tools: githubTools(),

@@ -72,6 +72,8 @@ export interface UseWorkspaceOptions {
   transport?: StreamTransport;
   /** Enable database synchronization in unit tests (normally only enabled in the browser). */
   sync?: boolean;
+  /** Isolated, text-only session: no history hydration or persistence. Fixed for this mount. */
+  temporary?: boolean;
   /** Called when a chat request is explicitly rejected (e.g. 429 rate limit or 400 validation). */
   onError?: (error: WorkspaceError) => void;
 }
@@ -726,10 +728,13 @@ async function readSseStream(
 }
 
 export function useWorkspace(options: UseWorkspaceOptions = {}) {
+  const temporary = options.temporary === true;
   const transportOption = options.transport ?? 'auto';
   const transportRef = useRef<StreamTransport>(transportOption);
 
-  const [state, setStateRaw] = useState<WorkspaceSnapshot>(initialState);
+  const [state, setStateRaw] = useState<WorkspaceSnapshot>(() => temporary
+    ? { ...initialState(), threads: [], conversations: {}, activeId: null }
+    : initialState());
   const stateRef = useRef<WorkspaceSnapshot>(state);
   const navigationRef = useRef(0);
   const persistedNavigationRef = useRef(0);
@@ -786,7 +791,7 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
   const attachmentPayloads = useRef(new Map<string, ProcessedAttachment[]>());
   const generationRef = useRef(0);
   const dirtyRef = useRef(false);
-  const syncEnabled = options.sync ?? !isUnitTestEnvironment();
+  const syncEnabled = !temporary && (options.sync ?? !isUnitTestEnvironment());
   const apiRef = useRef<ReturnType<typeof createWorkspaceApiSync> | null>(null);
   const syncedRef = useRef(false);
   const syncRunningRef = useRef(false);
@@ -855,6 +860,34 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
   const modeLabel: 'LIVE AI' | 'Kavora AI' = isLiveMode ? 'LIVE AI' : 'Kavora AI';
 
   useEffect(() => {
+    if (temporary) {
+      let disposed = false;
+      const discard = () => {
+        generationRef.current += 1;
+        if (timer.current) clearInterval(timer.current);
+        abortRef.current?.abort();
+        attachmentPayloads.current.clear();
+        job.current = null;
+        pendingJob.current = null;
+        speculativeJobRef.current = null;
+        flushStreamRef.current = null;
+        setState({ ...initialState(), threads: [], conversations: {}, activeId: null });
+        setStreaming(false);
+        setPendingTool(null);
+      };
+      queueMicrotask(() => {
+        if (!disposed) { setReady(true); setHistoryReady(true); }
+      });
+      window.addEventListener('pagehide', discard);
+      return () => {
+        disposed = true;
+        window.removeEventListener('pagehide', discard);
+        generationRef.current += 1;
+        if (timer.current) clearInterval(timer.current);
+        abortRef.current?.abort();
+        attachmentPayloads.current.clear();
+      };
+    }
     let disposed = false;
     const initialNavigation = navigationRef.current;
     let chatResetVersion = 0;
@@ -1067,11 +1100,11 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
       if (timer.current) clearInterval(timer.current);
       abortRef.current?.abort();
     };
-  }, [setState, syncEnabled, queueSync]);
+  }, [setState, syncEnabled, queueSync, temporary]);
 
   // Register pagehide/visibilitychange persistence listeners once on ready.
   useEffect(() => {
-    if (!ready) return;
+    if (!ready || temporary) return;
     const persistNow = () => {
       if (storageHydratedRef.current !== stateRef.current) {
         try {
@@ -1099,10 +1132,10 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
       // test-only/local transport's persistence lifecycle unchanged.
       if (syncEnabled) persistNow();
     };
-  }, [ready, queueSync, syncEnabled, clearPersistedJob]);
+  }, [ready, queueSync, syncEnabled, clearPersistedJob, temporary]);
 
   useEffect(() => {
-    if (!ready) return;
+    if (!ready || temporary) return;
     // Keep the identity until a real state change, so pagehide cannot echo it either.
     if (storageHydratedRef.current === state) return;
     storageHydratedRef.current = null;
@@ -1119,7 +1152,7 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
       }
     }, 250);
     return () => clearTimeout(save);
-  }, [state, ready, queueSync, clearPersistedJob]);
+  }, [state, ready, queueSync, clearPersistedJob, temporary]);
 
   const clearJob = useCallback(() => {
     job.current = null;
@@ -1775,6 +1808,7 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
       const requestHeaders: Record<string, string> = {
         'Content-Type': 'application/json',
         Accept: 'text/event-stream',
+        ...(temporary ? { 'x-kavora-private-chat': '1' } : {}),
       };
       if (speculativeHit) {
         Object.assign(requestHeaders, speculationHeaders(speculativeHit));
@@ -1792,7 +1826,7 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
       // a guest turn (which is what left connected plugins unusable from chat).
       // The guest check stays synchronous so an anonymous turn still reaches
       // fetch without yielding; only a stored session can need a refresh.
-      const auth = readStoredSession()
+      const auth = !temporary && readStoredSession()
         ? await sessionAuthorization()
         : { state: 'guest' as const, header: null };
       console.info('[chat] request auth', { state: auth.state });
@@ -1809,7 +1843,7 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
       } catch {
         /* Ignore a malformed local cache. */
       }
-      const combinedSystemInstructions = buildSystemInstructionsWithMemory(
+      const combinedSystemInstructions = temporary ? '' : buildSystemInstructionsWithMemory(
         [systemInstructions, preference.chat.systemInstructions].filter(Boolean).join('\n\n'),
       );
 
@@ -2472,7 +2506,7 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
         }
       }
     },
-    [clearJob, patchMessage, runLocalStream, setState],
+    [clearJob, patchMessage, runLocalStream, setState, temporary],
   );
   runSseStreamRef.current = runSseStream;
 
@@ -2499,6 +2533,7 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
       deepResearch = false,
       attachments: ProcessedAttachment[] = [],
     ) => {
+      if (temporary && (typeof input !== 'string' || webSearch || deepResearch || attachments.length || speculativeHit)) return false;
       const content = typeof input === 'string' ? input : input.prompt;
       // One turn at a time. `job.current` covers the SSE path; `streaming` is
       // the superset that also covers the local fallback, so a double Enter can
@@ -2604,7 +2639,7 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
       });
       return true;
     },
-    [setState, startGeneration, streaming],
+    [setState, startGeneration, streaming, temporary],
   );
 
   const revise = useCallback(

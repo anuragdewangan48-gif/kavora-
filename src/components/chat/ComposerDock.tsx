@@ -205,6 +205,7 @@ export const ComposerDock = memo(function ComposerDock({
   onVoiceTranscript,
   onDraftChange,
   showPromptSuggestions = true,
+  privateMode = false,
 }: {
   streaming: boolean;
   onSend: (
@@ -244,6 +245,8 @@ export const ComposerDock = memo(function ComposerDock({
   onDraftChange?: (draft: string) => void;
   /** Show rotating example prompts only on the welcome screen. */
   showPromptSuggestions?: boolean;
+  /** Private sessions are text-only: never mount upload/drop/paste handlers. */
+  privateMode?: boolean;
 }) {
   const [draft, setDraft] = useState(initialDraft);
   const [isComposing, setIsComposing] = useState(false);
@@ -630,7 +633,7 @@ export const ComposerDock = memo(function ComposerDock({
             />
           )}
         </div>
-        <div className="kv-composer-attachments">
+        {!privateMode && <div className="kv-composer-attachments">
           <AttachmentTray
             attachments={attachments}
             onChange={setAttachments}
@@ -640,7 +643,7 @@ export const ComposerDock = memo(function ComposerDock({
             openSignal={attachSignal}
             disabled={streaming}
           />
-        </div>
+        </div>}
         <div className="kv-composer-rail" data-testid="composer-rail">
           <div className="kv-composer-rail-group">
             <span ref={menuRef} className="kv-composer-more">
@@ -652,7 +655,7 @@ export const ComposerDock = memo(function ComposerDock({
                 aria-expanded={menuOpen || pluginPickerOpen}
                 aria-haspopup="menu"
                 data-testid="command-menu-trigger"
-                disabled={streaming}
+                disabled={streaming || privateMode}
                 onClick={() => {
                   setPluginPickerOpen(false);
                   setMenuOpen((open) => !open);
@@ -694,7 +697,7 @@ export const ComposerDock = memo(function ComposerDock({
               aria-pressed={webSearch}
               aria-describedby={WEB_SEARCH_HINT_ID}
               data-testid="web-search-toggle"
-              disabled={streaming}
+              disabled={streaming || privateMode}
               onClick={handleToggleWebSearch}
               className="kv-composer-pill kv-composer-pill-web kv-composer-secondary-tool"
               data-mode="search"
@@ -713,7 +716,7 @@ export const ComposerDock = memo(function ComposerDock({
               aria-pressed={deepResearch}
               aria-describedby={DEEP_RESEARCH_HINT_ID}
               data-testid="deep-research-toggle"
-              disabled={streaming}
+              disabled={streaming || privateMode}
               onClick={handleToggleDeepResearch}
               className="kv-composer-pill kv-composer-pill-deep kv-composer-secondary-tool"
               data-mode="research"
@@ -742,13 +745,13 @@ export const ComposerDock = memo(function ComposerDock({
           </div>
           <div className="kv-composer-rail-group">
             <DictationButton
-              disabled={streaming || dictation.status === 'transcribing'}
+              disabled={privateMode || streaming || dictation.status === 'transcribing'}
               listening={dictation.status === 'listening' || dictation.status === 'transcribing'}
               supported={dictation.supported}
               errorCode={dictation.errorCode}
               onToggle={dictation.toggle}
             />
-            {VOICE_ENABLED && (
+            {VOICE_ENABLED && !privateMode && (
               <VoiceButton onFinalTranscript={handleVoiceTranscript} disabled={streaming} />
             )}
             <span className="kv-composer-model-wrap">

@@ -2641,7 +2641,7 @@ export function createChatStream(
         let mode: EngineMode = 'synthesizer';
         let builtInLive = false;
         let liveReAct: ReActLoopResult | undefined;
-        const directPageUrls = request.webSearch
+        const directPageUrls = options.headers?.get('x-kavora-private-chat') === '1' || request.webSearch
           ? []
           : extractPageUrls(queryFromUserContent(getLatestUserPrompt(request.messages)));
         let pageReadAttempted = false;
@@ -2841,7 +2841,7 @@ export function createChatStream(
               liveReAct ??= await runReActLoop(request, {
                 signal: abortController.signal,
                 isLiveProvider: true,
-                allowLiveIntelligence: !requiredPlugin && builtInLive && plan.allowNetworkTools,
+                allowLiveIntelligence: options.headers?.get('x-kavora-private-chat') !== '1' && !requiredPlugin && builtInLive && plan.allowNetworkTools,
                 fetchImpl: options.fetchImpl,
                 onReasoningStep: (step) => emit({ type: 'reasoning', step }),
               });
@@ -3546,7 +3546,7 @@ export function createChatStream(
                 : await runReActLoop(request, {
                     signal: abortController.signal,
                     isLiveProvider: false,
-                    allowLiveIntelligence: !credentials,
+                    allowLiveIntelligence: options.headers?.get('x-kavora-private-chat') !== '1' && !credentials,
                     fetchImpl: options.fetchImpl,
                     onReasoningStep: (step) => emit({ type: 'reasoning', step }),
                   });

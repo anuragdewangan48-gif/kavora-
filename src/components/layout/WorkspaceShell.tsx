@@ -4,7 +4,7 @@ import { useRouter } from 'next/navigation';
 import { useThemePreference } from '@/features/settings/use-theme-preference';
 import { toast } from 'sonner';
 import { Button, Dialog, Input } from '@/components/ui';
-import { useWorkspaceContext, WorkspaceProviderBoundary } from './WorkspaceProvider';
+import { useWorkspaceContext, WorkspaceProvider, WorkspaceProviderBoundary } from './WorkspaceProvider';
 import { isTabletViewport } from '@/lib/utils';
 import { useSpeculativeInput } from '@/hooks/useSpeculativeInput';
 import { copyShareLink, downloadThreadMarkdown } from '@/lib/share-actions';
@@ -27,12 +27,39 @@ const EMPTY_MESSAGES: Message[] = [];
 export function WorkspaceShell() {
   return (
     <WorkspaceProviderBoundary>
-      <WorkspaceShellContent />
+      <WorkspaceMode />
     </WorkspaceProviderBoundary>
   );
 }
 
-function WorkspaceShellContent() {
+function WorkspaceMode() {
+  const [privateMode, setPrivateMode] = useState(false);
+  const normalDraft = useRef('');
+  const rememberDraft = useCallback((draft: string) => { normalDraft.current = draft; }, []);
+  const togglePrivate = useCallback(() => {
+    setPrivateMode((value) => !value);
+  }, []);
+  useEffect(() => {
+    const leavePrivate = () => setPrivateMode(false);
+    window.addEventListener('pagehide', leavePrivate);
+    return () => window.removeEventListener('pagehide', leavePrivate);
+  }, []);
+  return privateMode ? (
+    <WorkspaceProvider key="private" temporary sync={false}>
+      <WorkspaceShellContent privateMode onTogglePrivate={togglePrivate} />
+    </WorkspaceProvider>
+  ) : (
+    <WorkspaceShellContent key="normal" privateMode={false} onTogglePrivate={togglePrivate}
+      initialDraft={normalDraft.current} onDraftChange={rememberDraft} />
+  );
+}
+
+function WorkspaceShellContent({ privateMode, onTogglePrivate, initialDraft = '', onDraftChange }: {
+  privateMode: boolean;
+  onTogglePrivate: () => void;
+  initialDraft?: string;
+  onDraftChange?: (draft: string) => void;
+}) {
   const { data: preferences, setThemePreference } = useThemePreference();
   const engine = useWorkspaceContext();
   const {
@@ -80,6 +107,7 @@ function WorkspaceShellContent() {
   }, [messages.length]);
 
   const speculation = useSpeculativeInput({
+    enabled: !privateMode,
     getContext: () => ({
       modelId,
       extendedThinking: extended,
@@ -93,6 +121,10 @@ function WorkspaceShellContent() {
   useEffect(() => {
     speculationRef.current = speculation;
   });
+  const handleDraftChange = useCallback((draft: string) => {
+    onDraftChange?.(draft);
+    speculationRef.current.updateDraft(draft);
+  }, [onDraftChange]);
   const sendWithSpeculation = useCallback(
     (
       content: string,
@@ -104,7 +136,7 @@ function WorkspaceShellContent() {
       // A turn with files is never speculated: the leading chunk would be
       // generated without the image or document the user is asking about.
       const hit =
-        sendDeepResearch || attachments.length ? null : speculationRef.current.consume(content);
+        privateMode || sendDeepResearch || attachments.length ? null : speculationRef.current.consume(content);
       const sent = send(
         content,
         sendExtended,
@@ -116,7 +148,7 @@ function WorkspaceShellContent() {
       if (sent) setHasEverSent(true);
       return sent;
     },
-    [send],
+    [send, privateMode],
   );
 
   const extendedRef = useRef(extended);
@@ -133,13 +165,14 @@ function WorkspaceShellContent() {
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect
     setExtended(preferences.chat.defaultExtendedThinking);
-    setWebSearch(preferences.chat.webSearchDefault);
-    if (!preferences.chat.deepResearchDefault) setDeepResearch(false);
+    setWebSearch(!privateMode && preferences.chat.webSearchDefault);
+    if (privateMode || !preferences.chat.deepResearchDefault) setDeepResearch(false);
     else setDeepResearch(true);
   }, [
     preferences.chat.defaultExtendedThinking,
     preferences.chat.webSearchDefault,
     preferences.chat.deepResearchDefault,
+    privateMode,
   ]);
 
   const toggle = useCallback(() => {
@@ -300,8 +333,8 @@ function WorkspaceShellContent() {
       pin={pinThread}
       rename={renameThread}
       remove={removeThread}
-      share={handleShareThread}
-      exportThread={handleExportThread}
+      share={privateMode ? undefined : handleShareThread}
+      exportThread={privateMode ? undefined : handleExportThread}
       reset={resetThreads}
       setTheme={setThemePreference}
       openSettings={openSettings}
@@ -310,9 +343,11 @@ function WorkspaceShellContent() {
 
   const composer = (
     <ComposerDock
+      privateMode={privateMode}
       streaming={streaming}
       onSend={sendWithSpeculation}
-      onDraftChange={speculation.updateDraft}
+      initialDraft={initialDraft}
+      onDraftChange={handleDraftChange}
       onStop={stop}
       extended={extended}
       onExtendedChange={setExtended}
@@ -379,8 +414,15 @@ function WorkspaceShellContent() {
           threadTitle={activeThreadTitle}
           messages={messages}
           showModelPicker={false}
-          openSearch={openSearchPalette}
+          privateMode={privateMode}
+          onTogglePrivate={onTogglePrivate}
         />
+        {privateMode && (
+          <p role="status" className="px-4 py-2 text-center text-sm text-[var(--text-muted)]">
+            Private chat · Not saved to history or synced. Cleared when you leave private mode or reload.
+            Text only; no saved memories or plugins. Messages are still processed by AI providers.
+          </p>
+        )}
         <main
           className={`chat-main relative flex flex-1 flex-col min-h-0 overflow-hidden overscroll-none ${messages.length ? 'has-messages' : 'is-empty'}`}
         >
@@ -431,8 +473,8 @@ function WorkspaceShellContent() {
             toggle={toggle}
             setTheme={setThemePreference}
             openSettings={openSettings}
-            exportActive={activeThread ? () => handleExportThread(activeThread) : undefined}
-            shareActive={activeThread ? () => void handleShareThread(activeThread) : undefined}
+            exportActive={!privateMode && activeThread ? () => handleExportThread(activeThread) : undefined}
+            shareActive={!privateMode && activeThread ? () => void handleShareThread(activeThread) : undefined}
             nextThread={() => navigateThread(1)}
             previousThread={() => navigateThread(-1)}
           />

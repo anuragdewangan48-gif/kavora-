@@ -84,15 +84,15 @@ export const Sidebar = memo(function Sidebar({
   // Real browsers never list seeded demo threads, and the single empty
   // placeholder a fresh session starts with stays hidden until the user has
   // more than one thread. The list is therefore 100% empty before any message.
-  const isRealBrowser = isBrowserRuntime();
-  const userThreads = isRealBrowser ? threads.filter((thread) => !isDemoThread(thread)) : threads;
-  const visibleThreads =
-    isRealBrowser && userThreads.length <= 1
-      ? userThreads.filter((thread) => thread.title.trim().toLowerCase() !== 'new thread')
-      : userThreads;
-
+  let visibleThreads: Thread[] = [];
   const threadsByGroup = new Map<Thread['group'], Thread[]>();
   if (!collapsed) {
+    const isRealBrowser = isBrowserRuntime();
+    const userThreads = isRealBrowser ? threads.filter((thread) => !isDemoThread(thread)) : threads;
+    visibleThreads =
+      isRealBrowser && userThreads.length <= 1
+        ? userThreads.filter((thread) => thread.title.trim().toLowerCase() !== 'new thread')
+        : userThreads;
     for (const thread of visibleThreads) {
       const group = threadsByGroup.get(thread.group);
       if (group) group.push(thread);

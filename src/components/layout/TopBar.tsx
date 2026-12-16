@@ -1,5 +1,5 @@
 import { memo } from 'react';
-import { Check, ChevronDown, PanelLeftOpen, Search } from 'lucide-react';
+import { Check, ChevronDown, PanelLeftOpen, Shield } from 'lucide-react';
 import { Button, DropdownMenu, MenuItem, Tooltip } from '@/components/ui';
 import { models } from '@/config/models';
 import type { Message } from '@/types/workspace';
@@ -18,6 +18,8 @@ type TopBarProps = {
   messages?: Message[];
   showModelPicker?: boolean;
   openSearch?: () => void;
+  privateMode?: boolean;
+  onTogglePrivate?: () => void;
 };
 
 function areTopBarPropsEqual(prev: TopBarProps, next: TopBarProps): boolean {
@@ -27,6 +29,8 @@ function areTopBarPropsEqual(prev: TopBarProps, next: TopBarProps): boolean {
     prev.threadTitle === next.threadTitle &&
     prev.showModelPicker === next.showModelPicker &&
     prev.openSearch === next.openSearch &&
+    prev.privateMode === next.privateMode &&
+    prev.onTogglePrivate === next.onTogglePrivate &&
     prev.toggle === next.toggle &&
     prev.selectModel === next.selectModel
   );
@@ -39,7 +43,8 @@ export const TopBar = memo(function TopBar({
   selectModel,
   threadTitle,
   showModelPicker = true,
-  openSearch,
+  privateMode = false,
+  onTogglePrivate,
 }: TopBarProps) {
   return (
     <header
@@ -90,9 +95,15 @@ export const TopBar = memo(function TopBar({
           {threadTitle}
         </span>
       )}
-      {openSearch && (
-        <Button className="icon kv-icon-button" aria-label="Open quick search" onClick={openSearch}>
-          <Search className="h-4 w-4 shrink-0" aria-hidden="true" />
+      {onTogglePrivate && (
+        <Button
+          className="action kv-private-toggle flex items-center gap-2 px-3"
+          aria-label={privateMode ? 'Exit private chat' : 'Start private chat'}
+          aria-pressed={privateMode}
+          onClick={onTogglePrivate}
+        >
+          <Shield className="h-4 w-4 shrink-0" aria-hidden="true" />
+          <span>{privateMode ? 'Exit private' : 'Private'}</span>
         </Button>
       )}
     </header>

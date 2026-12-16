@@ -16,15 +16,17 @@ const WorkspaceContext = createContext<WorkspaceEngine | null>(null);
 export function WorkspaceProvider({
   children,
   sync,
+  temporary = false,
 }: {
   children: ReactNode;
   /** Allows isolated tests to exercise the same database hydration as the browser. */
   sync?: boolean;
+  temporary?: boolean;
 }) {
   const handleError = useCallback((error: WorkspaceError) => {
     toast.error(error.message);
   }, []);
-  const workspace = useWorkspace({ onError: handleError, ...(sync === undefined ? {} : { sync }) });
+  const workspace = useWorkspace({ temporary, onError: handleError, ...(sync === undefined ? {} : { sync }) });
 
   return <WorkspaceContext.Provider value={workspace}>{children}</WorkspaceContext.Provider>;
 }
