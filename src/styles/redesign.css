@@ -38,7 +38,7 @@ html {
 
 [data-theme='light'],
 .light {
-  --composer-shadow: 0 1px 2px rgb(14 14 16 / 0.04), 0 10px 32px -12px rgb(14 14 16 / 0.12);
+  --composer-shadow: none;
 }
 
 .kv-shell * {
@@ -417,15 +417,36 @@ html .kv-sidebar .sidebar-plugin-link.active svg {
 }
 
 .kv-shell .kv-composer-box:hover {
-  border-color: color-mix(in srgb, var(--text) 20%, var(--border));
+  border-color: var(--border);
 }
 
 /* Elegant focus state, never remove keyboard focus visibility. */
 
 .kv-shell .kv-composer-box:focus-within {
-  border-color: color-mix(in srgb, var(--kv-brand-accent) 60%, var(--border));
+  border-color: var(--border);
+  box-shadow: none;
+}
 
-  box-shadow: 0 0 0 1px var(--kv-brand-accent-soft);
+.kv-shell .kv-composer-root {
+  padding: 0;
+  border-radius: 18px;
+  transform: none;
+}
+
+.kv-shell .kv-composer-root .kv-composer-box {
+  background: transparent;
+  border: 1px solid var(--border) !important;
+  border-radius: 18px;
+  box-shadow: none;
+}
+
+.kv-shell .kv-composer-root:is(:hover, :focus-within) {
+  transform: none;
+}
+
+.kv-shell .kv-composer-root:focus-within {
+  outline: none !important;
+  box-shadow: none;
 }
 
 /* ---------------- Composer toolbar ---------------- */
@@ -459,12 +480,12 @@ html .kv-sidebar .sidebar-plugin-link.active svg {
 
 .kv-shell .kv-composer-pill[aria-pressed='true'],
 .kv-shell .kv-composer-pill[aria-pressed='true']:hover {
-  background: var(--kv-brand-accent-soft);
+  background: var(--active);
   border-color: transparent;
 
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--kv-brand-accent) 30%, transparent);
+  box-shadow: none;
 
-  color: var(--kv-brand-accent);
+  color: var(--text);
   font-weight: 600;
 }
 
@@ -474,16 +495,16 @@ html .kv-sidebar .sidebar-plugin-link.active svg {
 .kv-shell .kv-composer-model-btn:focus-visible,
 .kv-shell .kv-composer-icon-btn:focus-visible,
 .kv-shell .kv-composer-send:focus-visible {
-  outline: 2px solid var(--kv-brand-accent);
+  outline: 2px solid var(--control-border);
   outline-offset: 2px;
 }
 
 /* Send button is Kavora's main visual accent. */
 
 .kv-shell .kv-composer-send {
-  background: var(--kv-brand-accent);
+  background: var(--active);
   background-clip: padding-box;
-  color: var(--kv-brand-on-accent);
+  color: var(--text-muted);
 
   transition:
     background-color 160ms ease,
@@ -491,10 +512,10 @@ html .kv-sidebar .sidebar-plugin-link.active svg {
 }
 
 .kv-shell .kv-composer-send:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--kv-brand-accent) 88%, var(--text));
+  background: var(--hover);
 
   background-clip: padding-box;
-  color: var(--kv-brand-on-accent);
+  color: var(--text);
 }
 
 .kv-shell .kv-composer-send:disabled {

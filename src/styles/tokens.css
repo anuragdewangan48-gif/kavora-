@@ -192,9 +192,9 @@
   [data-theme='light'],
   .light {
     color-scheme: light;
-    /* Clean white canvas, near-black ink, neutral control boundaries. */
-    --bg: #fcfcfc;
-    --surface: #f7f7f8;
+    /* Plain white canvas, near-black ink, neutral control boundaries. */
+    --bg: #ffffff;
+    --surface: #ffffff;
     --elevated: #ffffff;
     --border: #e3e3e7;
     --control-border: #8e8e96;

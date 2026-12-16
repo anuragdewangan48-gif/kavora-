@@ -18,7 +18,6 @@ import { toast } from 'sonner';
 import { DropdownMenu, MenuItem } from '@/components/ui';
 import { AttachmentTray } from './AttachmentTray';
 import { AnimatedComposerTextarea } from './AnimatedPromptPlaceholder';
-import { usePrismMotion } from './usePrismMotion';
 import type { ProcessedAttachment } from '@/features/attachments/contracts';
 import { models } from '@/config/models';
 import { VoiceButton } from './VoiceButton';
@@ -521,18 +520,10 @@ export const ComposerDock = memo(function ComposerDock({
     onVoiceTranscriptRef.current?.(text);
   }, []);
 
-  usePrismMotion(wrapRef, streaming);
-
   const activeModelName = models.find((m) => m.id === modelId)?.name ?? 'Kavora';
 
   return (
-    <div ref={wrapRef} className="kv-composer-root" data-prism-active={streaming ? 'true' : 'false'}>
-      <div className="kv-prism-halo" aria-hidden="true" />
-      <div className="kv-prism-plasma" aria-hidden="true">
-        <span className="kv-prism-orb kv-prism-orb-a" />
-        <span className="kv-prism-orb kv-prism-orb-b" />
-      </div>
-      <div className="kv-prism-rim" aria-hidden="true" />
+    <div ref={wrapRef} className="kv-composer-root">
       {(dictation.status === 'listening' || dictation.status === 'transcribing') && (
         <DictationBar
           interim={dictation.interim}
