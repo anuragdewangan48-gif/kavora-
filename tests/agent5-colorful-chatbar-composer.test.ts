@@ -279,6 +279,16 @@ describe('high-craft contract (curated prism palette, no emojis, scoped classes)
     }
   });
 
+  it('blends the composer into the canvas without a dark slab or elevation shadow', () => {
+    const css = readSource('src/styles/composer.css');
+    const optics = css.slice(css.indexOf('/* Flagship Prism.'));
+    expect(optics).toContain('--prism-glass: var(--bg)');
+    expect(optics).not.toContain('rgb(24 24 27 / .95)');
+    expect(optics).toContain('backdrop-filter: none');
+    expect(optics).toContain('box-shadow: none');
+    expect(optics).toContain('conic-gradient(from var(--angle), var(--prism-spectrum))');
+  });
+
   it('imports composer.css at the top of ComposerDock', () => {
     const source = readSource('src/components/chat/ComposerDock.tsx');
     expect(source).toContain("import '@/styles/composer.css';");
