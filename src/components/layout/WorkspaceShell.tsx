@@ -359,7 +359,7 @@ function WorkspaceShellContent({ privateMode, onTogglePrivate, initialDraft = ''
       onDeepResearchChange={handleDeepResearchChange}
       modelId={modelId}
       onSelectModel={selectModel}
-      showPromptSuggestions={!privateMode}
+      showPromptSuggestions={!privateMode && messages.length === 0}
     />
   );
 

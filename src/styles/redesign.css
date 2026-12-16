@@ -406,9 +406,10 @@ html .kv-sidebar .sidebar-plugin-link.active svg {
 /* ---------------- Composer surface ---------------- */
 
 .kv-shell .kv-composer-box {
-  background: var(--elevated);
+  background: transparent;
   border: 1px solid var(--border);
-  border-radius: 26px;
+  border-radius: 18px;
+  box-shadow: none;
 
   transition:
     border-color 160ms ease,
@@ -424,9 +425,7 @@ html .kv-sidebar .sidebar-plugin-link.active svg {
 .kv-shell .kv-composer-box:focus-within {
   border-color: color-mix(in srgb, var(--kv-brand-accent) 60%, var(--border));
 
-  box-shadow:
-    0 0 0 4px var(--kv-brand-accent-soft),
-    var(--composer-shadow);
+  box-shadow: 0 0 0 1px var(--kv-brand-accent-soft);
 }
 
 /* ---------------- Composer toolbar ---------------- */

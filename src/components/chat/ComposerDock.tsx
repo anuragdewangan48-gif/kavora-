@@ -261,6 +261,7 @@ export const ComposerDock = memo(function ComposerDock({
   const [attachSignal, setAttachSignal] = useState(0);
   const [menuOpen, setMenuOpen] = useState(false);
   const [pluginPickerOpen, setPluginPickerOpen] = useState(false);
+  const [inputFocused, setInputFocused] = useState(false);
   const textarea = useRef<HTMLTextAreaElement>(null);
   const wrapRef = useRef<HTMLDivElement>(null);
   const menuRef = useRef<HTMLSpanElement>(null);
@@ -599,7 +600,13 @@ export const ComposerDock = memo(function ComposerDock({
         )}
         <div className="kv-composer-input-wrap">
           <AnimatedComposerTextarea
-            animatePlaceholder={showPromptSuggestions && !isComposing && dictation.status !== 'listening' && dictation.status !== 'transcribing'}
+            animatePlaceholder={
+              showPromptSuggestions &&
+              !inputFocused &&
+              !isComposing &&
+              dictation.status !== 'listening' &&
+              dictation.status !== 'transcribing'
+            }
             isPrivateMode={privateMode}
             ref={textarea}
             id="composer-message"
@@ -607,6 +614,8 @@ export const ComposerDock = memo(function ComposerDock({
             placeholder="Message Kavora…"
             maxLength={MAX_DRAFT_LENGTH}
             value={draft}
+            onFocus={() => setInputFocused(true)}
+            onBlur={() => setInputFocused(false)}
             onChange={(e) => updateDraft(e.target.value)}
             onCompositionStart={() => {
               isComposingRef.current = true;
