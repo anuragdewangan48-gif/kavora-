@@ -116,14 +116,21 @@ describe('P2.3 — assistant identity and quiet action row', () => {
     { id: 'a1', role: 'assistant' as const, content: 'Hi there.', status: 'complete' as const },
   ];
 
-  it('labels assistant turns with a subtle avatar and model name', () => {
+  it('renders unboxed assistant text with actions below it and no identity header', () => {
     const { container } = render(
       createElement(MessageList, { messages, busy: false, onRevise: noop, onBranch: noop }),
     );
-    const identity = container.querySelector('.assistant-turn .kv-msg-identity');
-    expect(identity).not.toBeNull();
-    expect(identity?.querySelector('.kv-msg-avatar')).not.toBeNull();
-    expect(identity?.textContent).toContain('Kavora');
+    const turn = screen.getByRole('article', { name: 'Kavora response' });
+    expect(turn).toHaveClass('bg-transparent', 'border-0', 'text-left');
+    expect(container.querySelector('.kv-msg-identity')).toBeNull();
+    expect(container.querySelector('.kv-msg-avatar')).toBeNull();
+    const prose = turn.querySelector('.kv-msg-prose');
+    const actions = turn.querySelector('.kv-msg-actions');
+    expect(prose).toHaveTextContent('Hi there.');
+    expect(prose?.nextElementSibling).toBe(actions);
+    expect(within(turn).getByRole('button', { name: 'Copy response' })).toBeInTheDocument();
+    expect(within(turn).getByRole('button', { name: 'Regenerate response' })).toBeInTheDocument();
+    expect(within(turn).getByRole('button', { name: 'Branch conversation' })).toBeInTheDocument();
   });
 
   it('keeps completed-answer actions visible without hover, but omits them on an empty error', () => {

@@ -707,37 +707,11 @@
    Assistant identity — a quiet avatar + name so authored turns read as
    answers from Kavora, without competing with the prose (P2.3)
    -------------------------------------------------------------------------- */
-.kv-msg-identity {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin: 0 0 8px;
-}
 
-.kv-msg-avatar {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 22px;
-  height: 22px;
-  flex-shrink: 0;
-  border: 1px solid var(--hairline);
-  border-radius: 999px;
-  background: transparent;
-  color: var(--text-muted);
-  font-family: var(--font-ui);
-  font-size: 11px;
-  font-weight: 600;
-  line-height: 1;
-}
 
-.kv-msg-identity-name {
-  color: var(--text);
-  font-size: 13px;
-  line-height: 20px;
-  font-weight: 500;
-  letter-spacing: -0.01em;
-}
+
+
+
 
 /* --------------------------------------------------------------------------
    Response actions — persistent, quiet, and reachable without hover
