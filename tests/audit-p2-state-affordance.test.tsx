@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { createElement } from 'react';
-import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
+import { render, screen, fireEvent, within } from '@testing-library/react';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { ComposerDock } from '@/components/chat/ComposerDock';
 import { WelcomeGreeting } from '@/components/chat/WelcomeGreeting';
@@ -103,18 +103,11 @@ describe('P2.2 — the empty state mounts chips and the subtitle', () => {
     // Fresh sessions start on a seeded thread; New chat reveals the welcome.
     fireEvent.click(screen.getAllByRole('button', { name: /New thread/ })[0]);
     expect(screen.getByRole('heading', { name: 'What are you working on?' })).toBeInTheDocument();
-    expect(screen.getByRole('region', { name: 'Starter prompts' })).toBeInTheDocument();
+    expect(screen.queryByRole('region', { name: 'Starter prompts' })).not.toBeInTheDocument();
     expect(screen.queryByText('Draft, plan, or research with sources.')).not.toBeInTheDocument();
   });
 
-  it('opens a focused Research dialog before sending', async () => {
-    render(<WorkspaceShell />);
-    fireEvent.click(screen.getAllByRole('button', { name: /New thread/ })[0]);
-    fireEvent.click(screen.getByRole('button', { name: 'Research' }));
-    const dialog = screen.getByRole('dialog', { name: 'What do you want to research?' });
-    await waitFor(() => expect(within(dialog).getByLabelText('Your input')).toHaveFocus());
-    expect(within(dialog).getByRole('button', { name: 'Send to Kavora' })).toBeDisabled();
-  });
+
 });
 
 describe('P2.3 — assistant identity and quiet action row', () => {

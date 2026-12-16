@@ -57,21 +57,28 @@ describe('editorial conversation workspace', () => {
     ).not.toBeInTheDocument();
     expect(screen.queryByRole('complementary', { name: 'Artifact Panel' })).not.toBeInTheDocument();
   });
-  it('shows the focused composer with starter prompts in an empty thread', () => {
+  it('shows a clean composer without starter cards in an empty thread', () => {
     render(<WorkspaceShell />);
     startThread();
     expect(screen.getByRole('textbox', { name: 'Message Kavora' })).toHaveAttribute(
       'placeholder',
       'Message Kavora…',
     );
-    const composer = screen.getByRole('textbox', { name: 'Message Kavora' });
-    const starters = screen.getByRole('region', { name: 'Starter prompts' });
-    expect(composer.compareDocumentPosition(starters) & Node.DOCUMENT_POSITION_FOLLOWING).toBe(
-      Node.DOCUMENT_POSITION_FOLLOWING,
-    );
-    expect(screen.getByRole('button', { name: 'Review repo' })).toBeInTheDocument();
+    expect(screen.queryByRole('region', { name: 'Starter prompts' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Review repo' })).not.toBeInTheDocument();
     expect(screen.queryByText(/Responses stream from Kavora/)).not.toBeInTheDocument();
     expect(screen.queryByText(/tokens$/)).not.toBeInTheDocument();
+  });
+  it('keeps the same composer when the first message starts a conversation', () => {
+    render(<WorkspaceShell />);
+    startThread();
+    const input = screen.getByRole('textbox', { name: 'Message Kavora' });
+    expect(input.closest('main')).toHaveClass('is-empty');
+    fireEvent.change(input, { target: { value: 'Hello Kavora' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Send message' }));
+    expect(screen.getByRole('textbox', { name: 'Message Kavora' })).toBe(input);
+    expect(input.closest('main')).toHaveClass('has-messages');
+    fireEvent.click(screen.getByRole('button', { name: 'Stop response' }));
   });
   it('persists conversations across remounts; fresh empty chat on initial load', async () => {
     const first = render(<WorkspaceShell />);

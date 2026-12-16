@@ -10,7 +10,6 @@ import { useSpeculativeInput } from '@/hooks/useSpeculativeInput';
 import { copyShareLink, downloadThreadMarkdown } from '@/lib/share-actions';
 import { ComposerDock } from '@/components/chat/ComposerDock';
 import { WelcomeGreeting } from '@/components/chat/WelcomeGreeting';
-import { StarterPrompts, type StarterPrompt } from '@/components/chat/StarterPrompts';
 import { MessageList } from '@/components/chat/MessageList';
 import type { Message, Thread } from '@/types/workspace';
 import type { ProcessedAttachment } from '@/features/attachments/contracts';
@@ -156,31 +155,6 @@ function WorkspaceShellContent() {
     setDeepResearch(value);
     if (value) setWebSearch(false);
   }, []);
-
-  const handleTextStarterSend = useCallback(
-    (starter: StarterPrompt, prompt: string) => {
-      const research = starter.title === 'Research';
-      const sent = sendWithSpeculation(prompt, !research, false, research);
-      if (sent) {
-        setExtended(!research);
-        setWebSearch(false);
-        setDeepResearch(research);
-      }
-      return sent;
-    },
-    [sendWithSpeculation],
-  );
-
-  const handleGitHubStarterSend = useCallback(
-    (prompt: string, githubReview: string) => {
-      // Keep the exact repository separate from the display text. No speculative
-      // prefix or web research should precede the owner-verified GitHub reads.
-      if (!send({ prompt, githubReview }, extended)) return false;
-      setHasEverSent(true);
-      return true;
-    },
-    [extended, send],
-  );
 
   const newThread = useCallback(() => {
     createThread();
@@ -442,13 +416,7 @@ function WorkspaceShellContent() {
             <div className="dock-anchor kv-dock mt-auto w-full shrink-0 bg-[var(--bg)]">
               {composer}
             </div>
-            {messages.length === 0 && (
-              <StarterPrompts
-                onTextSend={handleTextStarterSend}
-                onGitHubSend={handleGitHubStarterSend}
-                disabled={streaming}
-              />
-            )}
+            
           </div>
         </main>
       </div>

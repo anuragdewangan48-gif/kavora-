@@ -698,3 +698,9 @@ html .kv-sidebar .sidebar-plugin-link.active svg {
     grid-column: 1 / -1;
   }
 }
+
+/* Center the empty composer; preserve the same dock after the first turn. */
+.kv-shell .chat-main.is-empty > .kv-welcome { justify-content:center; gap:24px; padding-block:24px; }
+.kv-shell .chat-main.is-empty .kv-welcome-inner { flex:0 0 auto; padding-block:0; order:0; }
+.kv-shell .chat-main.is-empty > .kv-welcome > .kv-dock { flex:0 0 auto; margin-top:0; order:1; }
+.kv-shell .chat-main.has-messages > .kv-chat-column > .kv-dock { margin-top:auto; }
