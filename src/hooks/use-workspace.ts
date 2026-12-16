@@ -1036,6 +1036,8 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
       storageHydratedRef.current = empty;
       persistedNavigationRef.current = navigationRef.current;
       dirtyRef.current = false;
+      // Reconcile remote IDs recorded by an already-running save after deletion.
+      if (syncRunningRef.current) queueSync();
       setStreaming(false);
       setPendingTool(null);
       setLastError(null);
