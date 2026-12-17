@@ -260,7 +260,7 @@ export const ComposerDock = memo(function ComposerDock({
   const [attachSignal, setAttachSignal] = useState(0);
   const [menuOpen, setMenuOpen] = useState(false);
   const [pluginPickerOpen, setPluginPickerOpen] = useState(false);
-  const [composerFocused, setComposerFocused] = useState(false);
+  const [inputFocused, setInputFocused] = useState(false);
   const textarea = useRef<HTMLTextAreaElement>(null);
   const wrapRef = useRef<HTMLDivElement>(null);
   const menuRef = useRef<HTMLSpanElement>(null);
@@ -522,7 +522,7 @@ export const ComposerDock = memo(function ComposerDock({
 
   // Decoration exists only before a conversation begins, never over user input.
   const welcomeEffects = showPromptSuggestions && !privateMode && !streaming &&
-    !composerFocused && !menuOpen && !pluginPickerOpen && draft.length === 0 && !isComposing && attachments.length === 0 &&
+    !inputFocused && !menuOpen && !pluginPickerOpen && draft.length === 0 && !isComposing && attachments.length === 0 &&
     dictation.status !== 'listening' && dictation.status !== 'transcribing';
 
   const activeModelName = models.find((m) => m.id === modelId)?.name ?? 'Kavora';
@@ -541,10 +541,6 @@ export const ComposerDock = memo(function ComposerDock({
       )}
       <form
         className="kv-composer-box"
-        onFocusCapture={() => setComposerFocused(true)}
-        onBlurCapture={(event) => {
-          if (!event.currentTarget.contains(event.relatedTarget)) setComposerFocused(false);
-        }}
         data-composer-mode={mode}
         data-streaming={streaming ? 'true' : 'false'}
         onSubmit={(e) => {
@@ -613,6 +609,8 @@ export const ComposerDock = memo(function ComposerDock({
             placeholder="Message Kavora…"
             maxLength={MAX_DRAFT_LENGTH}
             value={draft}
+            onFocus={() => setInputFocused(true)}
+            onBlur={() => setInputFocused(false)}
             onChange={(e) => updateDraft(e.target.value)}
             onCompositionStart={() => {
               isComposingRef.current = true;
@@ -711,6 +709,7 @@ export const ComposerDock = memo(function ComposerDock({
             >
               <Globe strokeWidth={1.75} aria-hidden="true" focusable="false" />
               <span className="kv-composer-pill-label">Search</span>
+              {webSearch && <Check className="kv-composer-selected-check" aria-hidden="true" />}
             </button>
             <span id={WEB_SEARCH_HINT_ID} className="sr-only">
               {webSearch
@@ -730,6 +729,7 @@ export const ComposerDock = memo(function ComposerDock({
             >
               <Microscope strokeWidth={1.75} aria-hidden="true" focusable="false" />
               <span className="kv-composer-pill-label">Deep Research</span>
+              {deepResearch && <Check className="kv-composer-selected-check" aria-hidden="true" />}
             </button>
             <span id={DEEP_RESEARCH_HINT_ID} className="sr-only">
               {deepResearch
@@ -748,6 +748,7 @@ export const ComposerDock = memo(function ComposerDock({
             >
               <Lightbulb strokeWidth={1.75} aria-hidden="true" focusable="false" />
               <span className="kv-composer-pill-label">Think</span>
+              {extended && <Check className="kv-composer-selected-check" aria-hidden="true" />}
             </button>
           </div>
           <div className="kv-composer-rail-group">

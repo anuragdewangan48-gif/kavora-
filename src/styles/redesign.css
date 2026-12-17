@@ -444,18 +444,17 @@ html .kv-sidebar .sidebar-plugin-link.active svg {
   }
 }
 
-/* Selected modes use the same restrained signature color. */
-
-.kv-shell .kv-composer-pill[aria-pressed='true'],
-.kv-shell .kv-composer-pill[aria-pressed='true']:hover {
-  background: var(--active);
-  border-color: transparent;
-
+/* A selected mode must read as selected even after hover and focus move away. */
+.kv-shell .kv-composer-pill[data-mode][aria-pressed='true'],
+.kv-shell .kv-composer-pill[data-mode][aria-pressed='true']:hover {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-contrast);
   box-shadow: none;
-
-  color: var(--text);
   font-weight: 600;
 }
+.kv-shell .kv-composer-pill[data-mode][aria-pressed='true'] svg { color: currentColor; }
+.kv-shell .kv-composer-selected-check { width: 14px; height: 14px; flex-shrink: 0; }
 
 /* Distinctive but accessible focus state. */
 
