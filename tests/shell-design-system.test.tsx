@@ -53,16 +53,16 @@ describe('shell palette tokens', () => {
   const lightBlock = tokens.slice(tokens.indexOf('.light {'));
 
   it.each([
-    ['bg', '#0e0d12', '#fcfcfc'],
-    ['surface', '#16151b', '#f7f7f8'],
-    ['elevated', '#1e1d24', '#ffffff'],
-    ['border', '#2c2b34', '#e3e3e7'],
-    ['hairline', '#211f27', '#ececef'],
-    ['text', '#ededf1', '#0e0e10'],
-    ['text-muted', '#a4a3ad', '#52525a'],
-    ['text-faint', '#8d8c97', '#62626a'],
-    ['accent', '#f2f2f3', '#18181b'],
-    ['accent-contrast', '#0e0d12', '#ffffff'],
+    ['bg', '#171717', '#ffffff'],
+    ['surface', '#1f1f1f', '#f9f9f9'],
+    ['elevated', '#242424', '#ffffff'],
+    ['border', '#363636', '#dedede'],
+    ['hairline', '#2b2b2b', '#ededed'],
+    ['text', '#ececec', '#171717'],
+    ['text-muted', '#a6a6a6', '#565656'],
+    ['text-faint', '#999999', '#686868'],
+    ['accent', '#f2f2f2', '#181818'],
+    ['accent-contrast', '#171717', '#ffffff'],
     ['kv-web', '#5ec4b6', '#0b7a6c'],
     ['kv-think', '#c9a7ff', '#6d3fd1'],
   ])('defines --%s for dark and light themes', (name, dark, light) => {
@@ -71,10 +71,10 @@ describe('shell palette tokens', () => {
   });
 
   it('defines exact hover and active overlays per theme', () => {
-    expect(darkBlock).toContain('--hover: rgb(236 233 255 / 0.05);');
-    expect(darkBlock).toContain('--active: rgb(236 233 255 / 0.09);');
-    expect(lightBlock).toContain('--hover: rgb(26 25 23 / 0.05);');
-    expect(lightBlock).toContain('--active: rgb(26 25 23 / 0.08);');
+    expect(darkBlock).toContain('--hover: rgb(255 255 255 / 0.05);');
+    expect(darkBlock).toContain('--active: rgb(255 255 255 / 0.09);');
+    expect(lightBlock).toContain('--hover: rgb(0 0 0 / 0.05);');
+    expect(lightBlock).toContain('--active: rgb(0 0 0 / 0.08);');
     expect(shell).not.toContain('--hover: rgb(');
     expect(shell).not.toContain('--active: rgb(');
   });
@@ -97,8 +97,8 @@ describe('shell palette tokens', () => {
 
   it('updates the browser theme colors to the real body backgrounds', () => {
     expect(viewport.themeColor).toEqual([
-      { media: '(prefers-color-scheme: dark)', color: '#0E0E10' },
-      { media: '(prefers-color-scheme: light)', color: '#FCFCFC' },
+      { media: '(prefers-color-scheme: dark)', color: '#171717' },
+      { media: '(prefers-color-scheme: light)', color: '#FFFFFF' },
     ]);
   });
 });
@@ -157,7 +157,7 @@ describe('shell stylesheet contract', () => {
     expect(tokens).toContain('--kv-touch-target: 44px;');
   });
 
-  it('defines the type scale and the editorial serif greeting', () => {
+  it('defines the type scale and the sans-serif greeting', () => {
     for (const [cls, size, leading, weight] of [
       ['kv-caption', '12px', '16px', '500'],
       ['kv-control', '13px', '20px', '500'],
@@ -173,6 +173,7 @@ describe('shell stylesheet contract', () => {
       expect(rule).toContain(`line-height: ${leading};`);
       expect(rule).toContain(`font-weight: ${weight};`);
     }
+    expect(tokens).toContain('--font-display: var(--font-ui);');
     expect(tokens).toContain('--font-greeting: var(--font-display);');
     expect(tokens).toContain('--kv-greeting-size: 44px;');
     expect(tokens).toContain('--kv-greeting-leading: 50px;');

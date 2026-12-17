@@ -405,48 +405,16 @@ html .kv-sidebar .sidebar-plugin-link.active svg {
 
 /* ---------------- Composer surface ---------------- */
 
-.kv-shell .kv-composer-box {
+.kv-shell .kv-composer-root { padding: 0; transform: none; }
+
+.kv-shell .kv-composer-root .kv-composer-box,
+.kv-shell .kv-composer-root .kv-composer-box:hover,
+.kv-shell .kv-composer-root .kv-composer-box:focus-within {
   background: transparent;
-  border: 1px solid var(--border);
-  border-radius: 18px;
+  border: 0;
+  border-radius: var(--radius-composer);
   box-shadow: none;
-
-  transition:
-    border-color 160ms ease,
-    box-shadow 160ms ease;
-}
-
-.kv-shell .kv-composer-box:hover {
-  border-color: var(--border);
-}
-
-/* Elegant focus state, never remove keyboard focus visibility. */
-
-.kv-shell .kv-composer-box:focus-within {
-  border-color: var(--border);
-  box-shadow: none;
-}
-
-.kv-shell .kv-composer-root {
-  padding: 0;
-  border-radius: 18px;
-  transform: none;
-}
-
-.kv-shell .kv-composer-root .kv-composer-box {
-  background: transparent;
-  border: 1px solid var(--border) !important;
-  border-radius: 18px;
-  box-shadow: none;
-}
-
-.kv-shell .kv-composer-root:is(:hover, :focus-within) {
-  transform: none;
-}
-
-.kv-shell .kv-composer-root:focus-within {
-  outline: none !important;
-  box-shadow: none;
+  backdrop-filter: none;
 }
 
 /* ---------------- Composer toolbar ---------------- */

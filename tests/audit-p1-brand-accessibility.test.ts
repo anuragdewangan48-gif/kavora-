@@ -40,9 +40,9 @@ const ruleBlock = (source: string, pattern: RegExp) => {
 };
 
 describe('P1.1 — dedicated --brand token per theme', () => {
-  it('defines the calm blue brand color for dark and light', () => {
-    expect(tokenValue(darkBlock, 'brand')?.toUpperCase()).toBe('#B6A8FF');
-    expect(tokenValue(lightBlock, 'brand')?.toUpperCase()).toBe('#6754D6');
+  it('defines the neutral brand color for dark and light', () => {
+    expect(tokenValue(darkBlock, 'brand')?.toUpperCase()).toBe('#DEDEDE');
+    expect(tokenValue(lightBlock, 'brand')?.toUpperCase()).toBe('#303030');
   });
 
   it('uses --brand for focus rings, active nav, and links', () => {
@@ -85,11 +85,11 @@ describe('P1.2 — WCAG focus rings', () => {
 describe('P1.3 — theme-color matches the real body background', () => {
   it('declares the token-owned graphite and white backgrounds', () => {
     expect(viewport.themeColor).toEqual([
-      { media: '(prefers-color-scheme: dark)', color: '#0E0E10' },
-      { media: '(prefers-color-scheme: light)', color: '#FCFCFC' },
+      { media: '(prefers-color-scheme: dark)', color: '#171717' },
+      { media: '(prefers-color-scheme: light)', color: '#FFFFFF' },
     ]);
-    expect(tokenValue(darkBlock, 'bg')?.toUpperCase()).toBe('#0E0D12');
-    expect(tokenValue(lightBlock, 'bg')?.toUpperCase()).toBe('#FCFCFC');
+    expect(tokenValue(darkBlock, 'bg')?.toUpperCase()).toBe('#171717');
+    expect(tokenValue(lightBlock, 'bg')?.toUpperCase()).toBe('#FFFFFF');
     expect(read('src/styles/premium.css')).not.toMatch(/--bg\s*:/);
   });
 });

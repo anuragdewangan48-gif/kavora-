@@ -15,10 +15,10 @@
   display: flex;
   flex-direction: column;
   padding: 10px 10px 8px 14px;
-  background: var(--elevated);
-  border: 1px solid var(--control-border);
+  background: transparent;
+  border: 0;
   border-radius: var(--radius-composer);
-  box-shadow: var(--shadow-sm);
+  box-shadow: none;
   transition:
     border-color var(--duration-fast) var(--ease-standard),
     box-shadow var(--duration-fast) var(--ease-standard);
@@ -29,8 +29,8 @@
 }
 
 .kv-composer-box:focus-within {
-  border-color: var(--accent);
-  box-shadow: 0 0 0 1px var(--brand);
+  border-color: transparent;
+  box-shadow: none;
 }
 
 .kv-composer-input {
@@ -795,7 +795,71 @@
 
 .kv-composer-input-wrap { position: relative; min-width: 0; }
 
-/* The composer is intentionally plain: no decorative layer. */
+/* Welcome aura: diffuse color around the canvas, never a conic border or card. */
+.kv-composer-root {
+  position: relative;
+  isolation: isolate;
+}
+
+.kv-composer-root[data-welcome-effects='true']::before,
+.kv-composer-root[data-welcome-effects='true']::after {
+  content: '';
+  position: absolute;
+  z-index: -1;
+  inset: -10px -8px;
+  pointer-events: none;
+  border-radius: 32px;
+  filter: blur(22px);
+  opacity: .4;
+  background:
+    radial-gradient(ellipse at 8% 55%, #EC4899, transparent 48%),
+    radial-gradient(ellipse at 48% 8%, #F59E0B, transparent 48%),
+    radial-gradient(ellipse at 94% 70%, #06B6D4, transparent 48%);
+  animation: kv-composer-welcome-drift 12s ease-in-out infinite alternate;
+}
+
+.kv-composer-root[data-welcome-effects='true']::after {
+  inset: -4px -10px;
+  opacity: .24;
+  background:
+    radial-gradient(ellipse at 12% 90%, #4F46E5, transparent 50%),
+    radial-gradient(ellipse at 55% 95%, #8B5CF6, transparent 50%),
+    radial-gradient(ellipse at 88% 10%, #10B981, transparent 50%);
+  animation-direction: alternate-reverse;
+}
+
+.light .kv-composer-root[data-welcome-effects='true']::before,
+[data-theme='light'] .kv-composer-root[data-welcome-effects='true']::before { opacity: .26; }
+.light .kv-composer-root[data-welcome-effects='true']::after,
+[data-theme='light'] .kv-composer-root[data-welcome-effects='true']::after { opacity: .16; }
+
+@keyframes kv-composer-welcome-drift {
+  from { transform: translate3d(-4px, 2px, 0) scale(.98, 1); }
+  to { transform: translate3d(4px, -2px, 0) scale(1.02, 1.04); }
+}
+
+/* A local focus marker, not a rectangular outline around the dock. */
+.kv-composer-input-wrap:has(.kv-composer-input:focus-visible)::after {
+  content: '';
+  position: absolute;
+  top: 10px;
+  bottom: 10px;
+  left: -6px;
+  width: 2px;
+  border-radius: 2px;
+  background: var(--brand);
+  pointer-events: none;
+}
+
+@media (max-width: 767px) {
+  .kv-composer-root[data-welcome-effects='true']::before,
+  .kv-composer-root[data-welcome-effects='true']::after { inset: -6px; filter: blur(16px); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .kv-composer-root::before, .kv-composer-root::after { animation: none !important; }
+}
+
 
 /* Prevent native placeholder wrapping from resizing an otherwise empty field. */
 .kv-composer-input:placeholder-shown { field-sizing: fixed; height: 48px; min-height: 48px; }

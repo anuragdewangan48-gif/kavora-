@@ -177,10 +177,9 @@ describe('ComposerDock removed controls stay removed', () => {
     expect(textarea.value).toBe('');
     const box = getBox(container);
     expect(box.textContent).not.toContain('Message Kavora'.repeat(1) + 'Message Kavora');
-    // Nothing rendered below the box inside the wrapper.
-    expect(container.querySelector('.kv-composer-root')?.children).toHaveLength(4);
-    expect(container.querySelectorAll('.kv-prism-halo, .kv-prism-plasma, .kv-prism-rim')).toHaveLength(3);
-    expect(container.querySelectorAll('.kv-prism-orb')).toHaveLength(2);
+    // Glow is a decorative pseudo-element, never a card/rim DOM layer.
+    expect(container.querySelector('.kv-composer-root')?.children).toHaveLength(1);
+    expect(container.querySelectorAll('.kv-prism-halo, .kv-prism-plasma, .kv-prism-rim')).toHaveLength(0);
   });
 });
 
@@ -252,18 +251,16 @@ describe('high-craft contract (curated prism palette, no emojis, scoped classes)
     }
   });
 
-  it('limits the optical treatment to the six curated prism hues', () => {
+  it('limits welcome colors to the six curated rainbow hues', () => {
     const palette = ['#4F46E5', '#06B6D4', '#8B5CF6', '#EC4899', '#F59E0B', '#10B981'];
     for (const file of CHATBAR_SOURCES) {
       const source = readSource(file);
-      const marker = source.indexOf('/* Flagship Prism.');
+      const marker = source.indexOf('/* Welcome aura:');
       const legacy = marker < 0 ? source : source.slice(0, marker);
       expect(FORBIDDEN_COLOR_PATTERN.test(legacy.replace(/#56b8a8/gi, '').replace(/#d9ae62/gi, '')), file).toBe(false);
       if (marker >= 0) {
         const optics = source.slice(marker);
-        for (const color of optics.match(/#[0-9a-f]{6}/gi) ?? []) {
-          expect(palette, color).toContain(color.toUpperCase());
-        }
+        for (const color of optics.match(/#[0-9a-f]{6}/gi) ?? []) expect(palette).toContain(color.toUpperCase());
         for (const color of palette) expect(optics).toContain(color);
       }
     }
@@ -279,14 +276,13 @@ describe('high-craft contract (curated prism palette, no emojis, scoped classes)
     }
   });
 
-  it('blends the composer into the canvas without a dark slab or elevation shadow', () => {
+  it('uses a borderless canvas surface and a diffuse welcome aura, never a prism rim', () => {
     const css = readSource('src/styles/composer.css');
-    const optics = css.slice(css.indexOf('/* Flagship Prism.'));
-    expect(optics).toContain('--prism-glass: var(--bg)');
-    expect(optics).not.toContain('rgb(24 24 27 / .95)');
-    expect(optics).toContain('backdrop-filter: none');
-    expect(optics).toContain('box-shadow: none');
-    expect(optics).toContain('conic-gradient(from var(--angle), var(--prism-spectrum))');
+    expect(css).toContain("[data-welcome-effects='true']::before");
+    expect(css).toContain('background: transparent');
+    expect(css).toContain('box-shadow: none');
+    expect(css).not.toContain('conic-gradient');
+    expect(css).not.toContain('.kv-prism-rim');
   });
 
   it('imports composer.css at the top of ComposerDock', () => {

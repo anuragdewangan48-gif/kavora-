@@ -260,7 +260,7 @@ export const ComposerDock = memo(function ComposerDock({
   const [attachSignal, setAttachSignal] = useState(0);
   const [menuOpen, setMenuOpen] = useState(false);
   const [pluginPickerOpen, setPluginPickerOpen] = useState(false);
-  const [inputFocused, setInputFocused] = useState(false);
+  const [composerFocused, setComposerFocused] = useState(false);
   const textarea = useRef<HTMLTextAreaElement>(null);
   const wrapRef = useRef<HTMLDivElement>(null);
   const menuRef = useRef<HTMLSpanElement>(null);
@@ -520,10 +520,15 @@ export const ComposerDock = memo(function ComposerDock({
     onVoiceTranscriptRef.current?.(text);
   }, []);
 
+  // Decoration exists only before a conversation begins, never over user input.
+  const welcomeEffects = showPromptSuggestions && !privateMode && !streaming &&
+    !composerFocused && !menuOpen && !pluginPickerOpen && draft.length === 0 && !isComposing && attachments.length === 0 &&
+    dictation.status !== 'listening' && dictation.status !== 'transcribing';
+
   const activeModelName = models.find((m) => m.id === modelId)?.name ?? 'Kavora';
 
   return (
-    <div ref={wrapRef} className="kv-composer-root">
+    <div ref={wrapRef} className="kv-composer-root" data-welcome-effects={welcomeEffects ? 'true' : 'false'}>
       {(dictation.status === 'listening' || dictation.status === 'transcribing') && (
         <DictationBar
           interim={dictation.interim}
@@ -536,6 +541,10 @@ export const ComposerDock = memo(function ComposerDock({
       )}
       <form
         className="kv-composer-box"
+        onFocusCapture={() => setComposerFocused(true)}
+        onBlurCapture={(event) => {
+          if (!event.currentTarget.contains(event.relatedTarget)) setComposerFocused(false);
+        }}
         data-composer-mode={mode}
         data-streaming={streaming ? 'true' : 'false'}
         onSubmit={(e) => {
@@ -592,8 +601,7 @@ export const ComposerDock = memo(function ComposerDock({
         <div className="kv-composer-input-wrap">
           <AnimatedComposerTextarea
             animatePlaceholder={
-              showPromptSuggestions &&
-              !inputFocused &&
+              welcomeEffects &&
               !isComposing &&
               dictation.status !== 'listening' &&
               dictation.status !== 'transcribing'
@@ -605,8 +613,6 @@ export const ComposerDock = memo(function ComposerDock({
             placeholder="Message Kavora…"
             maxLength={MAX_DRAFT_LENGTH}
             value={draft}
-            onFocus={() => setInputFocused(true)}
-            onBlur={() => setInputFocused(false)}
             onChange={(e) => updateDraft(e.target.value)}
             onCompositionStart={() => {
               isComposingRef.current = true;

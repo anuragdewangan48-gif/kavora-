@@ -53,19 +53,42 @@ describe('native typewriter composer placeholder', () => {
     expect(input().placeholder.endsWith('|')).toBe(true);
   });
 
-  it('stops immediately for real input and restarts after clearing, without obstructing focus', () => {
+  it('dismisses suggestions and aura immediately on focus and never overlays user text', () => {
     render(<ComposerDock {...baseProps} />);
-    fireEvent.focus(input());
     advance(100);
-    expect(visibleText()).toBe(ROTATING_PLACEHOLDER_PROMPTS[0].slice(0, 2));
-    fireEvent.change(input(), { target: { value: 'My own words' } });
+    expect(visibleText()).toBe('Tu');
+    expect(document.querySelector('.kv-composer-root')).toHaveAttribute('data-welcome-effects', 'true');
+    fireEvent.focus(input());
     expect(input().placeholder).toBe('Message Kavora…');
+    expect(document.querySelector('.kv-composer-root')).toHaveAttribute('data-welcome-effects', 'false');
     advance(10000);
+    expect(input().placeholder).toBe('Message Kavora…');
+    fireEvent.change(input(), { target: { value: 'My own words' } });
     expect(input().value).toBe('My own words');
     fireEvent.change(input(), { target: { value: '' } });
+    advance(1000);
+    expect(input().placeholder).toBe('Message Kavora…');
+    fireEvent.blur(input());
     advance(TYPE_CHARACTER_MS);
     expect(visibleText()).toBe('T');
-    expect(input().value).toBe('');
+    expect(document.querySelector('.kv-composer-root')).toHaveAttribute('data-welcome-effects', 'true');
+  });
+
+  it('keeps the aura off for a nonempty draft even when the composer is not focused', () => {
+    render(<ComposerDock {...baseProps} initialDraft="Existing draft" />);
+    expect(document.querySelector('.kv-composer-root')).toHaveAttribute('data-welcome-effects', 'false');
+    advance(1000);
+    expect(input().value).toBe('Existing draft');
+    expect(input().placeholder).toBe('Message Kavora…');
+  });
+
+  it('dismisses effects when a menu opens even without browser focus movement', () => {
+    render(<ComposerDock {...baseProps} />);
+    expect(document.querySelector('.kv-composer-root')).toHaveAttribute('data-welcome-effects', 'true');
+    fireEvent.click(screen.getByRole('button', { name: 'More options' }));
+    expect(document.querySelector('.kv-composer-root')).toHaveAttribute('data-welcome-effects', 'false');
+    advance(5000);
+    expect(input().placeholder).toBe('Message Kavora…');
   });
 
   it('never animates private mode and cleans up when the mode changes', () => {
@@ -73,6 +96,7 @@ describe('native typewriter composer placeholder', () => {
     advance(200);
     rerender(<ComposerDock {...baseProps} privateMode />);
     expect(input().placeholder).toBe('Message Kavora…');
+    expect(document.querySelector('.kv-composer-root')).toHaveAttribute('data-welcome-effects', 'false');
     advance(10000);
     expect(input().placeholder).toBe('Message Kavora…');
     rerender(<ComposerDock {...baseProps} />);
@@ -80,20 +104,30 @@ describe('native typewriter composer placeholder', () => {
     expect(visibleText()).toBe('T');
   });
 
-  it('pauses during IME composition and resumes after submission while streaming', () => {
+  it('pauses during IME and keeps both effects off during and after a conversation', () => {
     const { rerender } = render(<ComposerDock {...baseProps} />);
     fireEvent.compositionStart(input());
     advance(1000);
     expect(input().placeholder).toBe('Message Kavora…');
+    expect(document.querySelector('.kv-composer-root')).toHaveAttribute('data-welcome-effects', 'false');
     fireEvent.compositionEnd(input());
     fireEvent.change(input(), { target: { value: 'A real message' } });
     fireEvent.keyDown(input(), { key: 'Enter', code: 'Enter' });
     expect(baseProps.onSend).toHaveBeenCalledWith('A real message', false, false, false, []);
-    rerender(<ComposerDock {...baseProps} streaming />);
-    advance(TYPE_CHARACTER_MS);
+    rerender(<ComposerDock {...baseProps} streaming showPromptSuggestions={false} />);
+    advance(5000);
     expect(input().value).toBe('');
+    expect(input().placeholder).toBe('Message Kavora…');
+    expect(document.querySelector('.kv-composer-root')).toHaveAttribute('data-welcome-effects', 'false');
+    rerender(<ComposerDock {...baseProps} showPromptSuggestions={false} />);
+    fireEvent.blur(input());
+    advance(5000);
+    expect(input().placeholder).toBe('Message Kavora…');
+    expect(document.querySelector('.kv-composer-root')).toHaveAttribute('data-welcome-effects', 'false');
+    rerender(<ComposerDock {...baseProps} showPromptSuggestions />);
+    advance(TYPE_CHARACTER_MS);
     expect(visibleText()).toBe('T');
-    expect(document.querySelector('.kv-composer-root')).toHaveAttribute('data-prism-active', 'true');
+    expect(document.querySelector('.kv-composer-root')).toHaveAttribute('data-welcome-effects', 'true');
   });
 
   it('respects reduced motion and hidden tabs', () => {
