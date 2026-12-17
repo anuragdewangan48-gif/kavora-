@@ -38,19 +38,22 @@ describe('native typewriter composer placeholder', () => {
       advance(1);
       expect(visibleText()).toBe(prompt.slice(0, -1));
       advance((prompt.length - 1) * DELETE_CHARACTER_MS);
-      expect(visibleText()).toBe('');
+      expect(visibleText()).toBe('Message Kavora…');
     }
     advance(TYPE_CHARACTER_MS);
     expect(visibleText()).toBe(ROTATING_PLACEHOLDER_PROMPTS[0][0]);
   });
 
-  it('blinks the cursor while animating', () => {
+  it('keeps a visible hint without adding a decorative blinking cursor', () => {
     render(<ComposerDock {...baseProps} />);
-    expect(input().placeholder.endsWith('|')).toBe(true);
-    advance(500);
-    expect(input().placeholder.endsWith('|')).toBe(false);
-    advance(500);
-    expect(input().placeholder.endsWith('|')).toBe(true);
+    expect(input().placeholder).toBe('Message Kavora…');
+    for (let i = 0; i < 20; i += 1) {
+      advance(100);
+      expect(input().placeholder).not.toContain('|');
+      expect(input().value).toBe('');
+    }
+    fireEvent.focus(input());
+    expect(input().placeholder).toBe('Message Kavora…');
   });
 
   it('dismisses suggestions and aura immediately on focus and never overlays user text', () => {

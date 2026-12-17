@@ -27,7 +27,6 @@ export const AnimatedComposerTextarea = memo(function AnimatedComposerTextarea({
   isPrivateMode?: boolean;
 }) {
   const [placeholderText, setPlaceholderText] = useState('');
-  const [cursorVisible, setCursorVisible] = useState(true);
   const [reducedMotion, setReducedMotion] = useState(false);
   const [visible, setVisible] = useState(true);
   const [preferencesReady, setPreferencesReady] = useState(false);
@@ -38,7 +37,6 @@ export const AnimatedComposerTextarea = memo(function AnimatedComposerTextarea({
   if (wasRunning !== running) {
     setWasRunning(running);
     setPlaceholderText('');
-    setCursorVisible(true);
   }
 
   useEffect(() => {
@@ -82,18 +80,16 @@ export const AnimatedComposerTextarea = memo(function AnimatedComposerTextarea({
     // Reset on resume without writing state synchronously inside the effect.
     timer = setTimeout(() => {
       setPlaceholderText('');
-      setCursorVisible(true);
       tick();
     }, TYPE_CHARACTER_MS);
-    const cursor = setInterval(() => setCursorVisible((shown) => !shown), 500);
-    return () => { clearTimeout(timer); clearInterval(cursor); };
+    return () => clearTimeout(timer);
   }, [running]);
 
   return (
     <Textarea
       {...props}
       value={value}
-      placeholder={running ? `${placeholderText}${cursorVisible ? '|' : ''}` : placeholder}
+      placeholder={running && placeholderText ? placeholderText : placeholder}
     />
   );
 });

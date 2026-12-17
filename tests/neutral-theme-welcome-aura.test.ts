@@ -41,9 +41,20 @@ describe('welcome-only ambient color', () => {
     expect(surface).toContain('box-shadow: none');
     expect(surface).not.toContain('!important');
   });
+  it('makes only the typing area visible and keeps the rainbow subtle', () => {
+    expect(composer).toContain('background: color-mix(in srgb, var(--text) 5%, var(--bg))');
+    expect(composer).toContain('box-shadow: inset 0 0 0 1px var(--border)');
+    expect(composer).toContain('opacity: .18');
+    expect(composer).toContain('opacity: .09');
+    expect(composer).toContain('::before { opacity: .12; }');
+    expect(composer).toContain('::after { opacity: .06; }');
+    expect(composer).not.toContain('caret-color: transparent');
+  });
+
   it('provides static reduced-motion optics and bounded mobile blur', () => {
     expect(composer).toContain('.kv-composer-root::before, .kv-composer-root::after { animation: none !important; }');
     expect(composer).toContain('filter: blur(16px)');
-    expect(composer).toContain('outline: 2px solid var(--brand)');
+    expect(composer).toContain('box-shadow: inset 0 0 0 1px var(--brand)');
+    expect(composer).not.toContain('.kv-composer-input-wrap:has(.kv-composer-input:focus-visible)::after');
   });
 });
