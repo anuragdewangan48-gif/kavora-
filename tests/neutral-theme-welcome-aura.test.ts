@@ -50,9 +50,27 @@ describe('welcome-only ambient color', () => {
     expect(composer).toContain('mask-composite: exclude');
     expect(composer).toContain('-webkit-mask-composite: xor');
     expect(composer).toContain('@supports (mask-composite: exclude)');
-    expect(composer).toContain('perspective(800px) rotateX(8deg)');
+    expect(composer).not.toContain('perspective(');
+    expect(composer).not.toContain('rotateX(');
+    expect(composer).not.toContain('translate3d(0, 3px, 0)');
+    const ringStart = composer.indexOf(".kv-composer-root[data-welcome-effects='true']::after {");
+    const ring = composer.slice(ringStart, composer.indexOf('}', ringStart));
+    expect(ring).toContain('inset: 0;');
+    expect(composer).toContain('filter: blur(3px)');
     expect(composer).not.toContain('caret-color: transparent');
   });
+  it('reserves welcome-only clearance for the complete halo on every side', () => {
+    const marker = shell.indexOf('/* Keep the entire welcome border/halo');
+    const clearance = shell.slice(marker);
+    expect(clearance).toContain('max-width: calc(var(--content-width) + 32px)');
+    expect(clearance).toContain('padding-inline: 16px');
+    expect(clearance).toContain('padding-top: 14px');
+    expect(clearance).toContain('20px + env(safe-area-inset-bottom, 0px)');
+    expect(clearance).toContain('var(--kavora-keyboard-offset, 0px)');
+    expect(clearance).not.toContain('.has-messages');
+    expect(clearance).not.toContain('overflow: visible');
+  });
+
   it('keeps reduced-motion borders static and preserves keyboard focus', () => {
     expect(composer).toContain('animation: none !important; transform: none;');
     expect(composer).toContain('outline: 2px solid var(--brand)');

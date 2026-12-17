@@ -698,3 +698,15 @@ html .kv-sidebar .sidebar-plugin-link.active svg {
 @media (max-width: 767px) {
   .kv-shell .chat-main.is-empty > .kv-welcome { gap: 32px; }
 }
+
+/* Keep the entire welcome border/halo inside its scrolling clip at every width.
+   Grow the welcome envelope, not the composer, to retain the reading-column width. */
+.kv-shell .chat-main.is-empty > .kv-welcome {
+  max-width: calc(var(--content-width) + 32px);
+}
+.kv-shell main:has(> .kv-welcome) .kv-welcome > .kv-dock {
+  box-sizing: border-box;
+  padding-inline: 16px;
+  padding-top: 14px;
+  padding-bottom: calc(20px + env(safe-area-inset-bottom, 0px) + var(--kavora-keyboard-offset, 0px));
+}
