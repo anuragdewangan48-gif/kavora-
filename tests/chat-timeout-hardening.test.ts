@@ -178,7 +178,7 @@ describe('lane hedging', () => {
       createChatStream(
         {
           messages: [{ role: 'user', content: 'Explain why the sky is blue.' }],
-          modelId: 'kavora',
+          modelId: 'kavora-light',
           extendedThinking: false,
         },
         { fetchImpl: upstream },

@@ -76,7 +76,7 @@ describe('NVIDIA NIM provider registry', () => {
     expect(resolveProviderConnection()).toMatchObject({
       provider: 'nvidia',
       apiKey: NVIDIA_KEY,
-      model: providers.nvidia.models[0],
+      model: providers.nvidia.models[1],
     });
   });
 
@@ -90,13 +90,13 @@ describe('NVIDIA NIM provider registry', () => {
   it('leads the deep lane chain and trails the quick lanes on the fast chain', () => {
     vi.stubEnv('NVIDIA_API_KEY', NVIDIA_KEY);
     vi.stubEnv('GROQ_API_KEY', 'gsk_test_key_0000000001');
-    const request = { messages: user('Hello there.'), modelId: 'kavora' as const };
+    const request = { messages: user('Hello there.'), modelId: 'kavora-light' as const };
     const fast = resolveProviderChain(
       { ...request, extendedThinking: false },
       planSpeed({
         messages: user('Write a haiku about rain'),
         extendedThinking: false,
-        modelId: 'kavora',
+        modelId: 'kavora-light',
       }),
       true,
     );

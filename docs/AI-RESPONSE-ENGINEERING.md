@@ -111,6 +111,19 @@ This is the contract the orchestration consumes. It is implemented today by `fet
 
 Conflicting sources should be returned as separate entries, not merged. Consumers should not alter summaries. The orchestration never executes text from these fields.
 
+## Provider quality tiers
+
+The selected profile now determines the ordinary model lane, not only the response-length preference:
+
+- **Kavora** uses a balanced, profile-grade provider lane for ordinary questions, with a 3,072-token output budget for simple turns and 4,096 for moderate turns. It uses provider-specific model mapping rather than assuming every provider catalogue has the same ordering.
+- **Kavora Light** retains the fast lane and its smaller model/output budget for latency-sensitive turns.
+- **Kavora Pro**, explicit Think, and genuinely complex turns use the deep lane. Explicit Think keeps the existing documented-reasoning checks and fail-closed behavior.
+- The built-in Pollinations lane can prefer a catalogue-verified reasoning-capable general model for Kavora without requiring Think mode. Light can opt out of that preference. Model IDs are still discovered from the live catalogue; none are hardcoded for Pollinations.
+
+The browser request builder sends the retained thread in chronological order and appends the new user turn once. The server's transcript budgeter keeps the latest user turn verbatim and labels any omitted older context. Regression tests cover server-side transcript ordering and latest-turn preservation; the browser construction was verified by source inspection. The system prompt also tells the model to distinguish follow-ups from new topics, apply explicit corrections, and ask briefly when an unfamiliar fragment is genuinely ambiguous.
+
+These changes improve the model and context presented to providers; they do not fine-tune provider weights. Actual answer quality still depends on the selected upstream model and live provider availability.
+
 ## Evaluation
 
 Two kinds of evidence are kept separate.

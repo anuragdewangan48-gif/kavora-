@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { resolveProviderChain } from '@/lib/ai/engine';
+import { resolveProviderChain, resolveProviderConnection } from '@/lib/ai/engine';
+import { providers } from '@/lib/ai/provider-client';
 import {
   classifySpeed,
   instantKind,
@@ -59,6 +60,12 @@ describe('fast pleasantries', () => {
     });
   });
 
+  it('does not treat unknown short words as greetings', () => {
+    expect(instantKind(user('Hui'))).toBeNull();
+    expect(instantKind(user('Lala'))).toBeNull();
+    expect(plan('Hui')).toMatchObject({ tier: 'balanced', maxOutputTokens: 3_072 });
+  });
+
   it('does not treat a question that merely opens with a greeting as a pleasantry', () => {
     expect(instantKind(user('Hi, can you explain how HTTP/2 multiplexing works?'))).toBeNull();
   });
@@ -71,9 +78,9 @@ describe('fast pleasantries', () => {
 
   it('preserves the route for a greeting with an attachment', () => {
     expect(plan('Hii', { hasAttachments: true })).toMatchObject({
-      tier: 'fast',
-      firstTokenMs: 9_000,
-      maxOutputTokens: 1_536,
+      tier: 'balanced',
+      firstTokenMs: 12_000,
+      maxOutputTokens: 3_072,
     });
   });
 });
@@ -202,9 +209,9 @@ describe('follow-ups inherit the weight of the answer they build on', () => {
     const result = classification(messages);
     expect(result).toMatchObject({ isFollowUp: true, complexity: 'moderate' });
     expect(planSpeed({ messages, extendedThinking: false, modelId: 'kavora' })).toMatchObject({
-      tier: 'fast',
+      tier: 'balanced',
       thinkingLevel: 'low',
-      maxOutputTokens: 3_072,
+      maxOutputTokens: 4_096,
     });
   });
 
@@ -212,6 +219,19 @@ describe('follow-ups inherit the weight of the answer they build on', () => {
     expect(classification(user('and in Rust?'))).toMatchObject({ isFollowUp: false });
     expect(classification(user('why?'))).toMatchObject({ isFollowUp: false });
   });
+
+  it('does not carry an old topic into a clearly new question or correction', () => {
+    const history: ChatMessage[] = [
+      { role: 'user', content: 'How does momentum work?' },
+      { role: 'assistant', content: LONG_ANSWER },
+      { role: 'user', content: 'What is the capital of France?' },
+    ];
+    expect(classification(history).isFollowUp).toBe(false);
+    history[2] = { role: 'user', content: 'Correction: I meant kinetic energy, not momentum.' };
+    expect(classification(history).isFollowUp).toBe(false);
+  });
+
+
 
   it('reads the latest user turn, not trailing system or assistant messages', () => {
     expect(
@@ -226,24 +246,24 @@ describe('follow-ups inherit the weight of the answer they build on', () => {
 });
 
 describe('tier, thinking depth, and first-token budgets', () => {
-  it('keeps simple turns on the fast lane with a slim prompt and a tight first-token budget', () => {
+  it('keeps ordinary Kavora turns on the balanced quality lane', () => {
     expect(plan('Write a haiku about rain')).toEqual({
-      tier: 'fast',
-      firstTokenMs: 9_000,
-      firstTokenTargetMs: 1_500,
-      totalTargetMs: 12_000,
-      maxOutputTokens: 1_536,
-      thinkingLevel: 'minimal',
+      tier: 'balanced',
+      firstTokenMs: 12_000,
+      firstTokenTargetMs: 2_000,
+      totalTargetMs: 20_000,
+      maxOutputTokens: 3_072,
+      thinkingLevel: 'low',
       allowNetworkTools: false,
     });
   });
 
-  it('gives moderate turns a larger output budget and low thinking on the same fast lane', () => {
+  it('gives moderate Kavora turns more room on the balanced lane', () => {
     expect(plan('Explain how Raft consensus works')).toMatchObject({
-      tier: 'fast',
+      tier: 'balanced',
       thinkingLevel: 'low',
-      maxOutputTokens: 3_072,
-      firstTokenMs: 9_000,
+      maxOutputTokens: 4_096,
+      firstTokenMs: 12_000,
     });
   });
 
@@ -346,18 +366,65 @@ describe('model profiles', () => {
     expect(plan('Write a haiku about rain', { modelId: 'kavora-light' }).tier).toBe('fast');
   });
 
-  it('maps tiers onto the intended provider models', () => {
+  it('uses explicit profile-grade models across every configured provider', () => {
+    const expectedIndex = {
+      nvidia: 1,
+      openai: 1,
+      anthropic: 0,
+      gemini: 0,
+      groq: 0,
+      openrouter: 1,
+    } as const;
+    const request = {
+      messages: user('Write a haiku about rain'),
+      modelId: 'kavora' as const,
+      extendedThinking: false,
+    };
+
+    vi.stubEnv('KAVORA_PRIMARY_PROVIDER', '');
+    for (const provider of Object.keys(expectedIndex) as Array<keyof typeof expectedIndex>) {
+      for (const configured of Object.values(providers)) vi.stubEnv(configured.env, '');
+      vi.stubEnv(providers[provider].env, 'test-provider-key-1234');
+
+      const chain = resolveProviderChain(request, plan('Write a haiku about rain'), true);
+      expect(chain.find((lane) => lane.provider === provider)?.model).toBe(
+        providers[provider].models[expectedIndex[provider]],
+      );
+    }
+  });
+
+  it('maps each profile to the intended provider quality tier', () => {
     vi.stubEnv('OPENAI_API_KEY', 'sk-speed-router-test-0001');
     const request = {
       messages: user('Write a haiku about rain'),
       modelId: 'kavora' as const,
       extendedThinking: false,
     };
-    const fastLane = resolveProviderChain(request, plan('Write a haiku about rain'), true);
-    // gpt-4.1-nano reached its OpenAI shutdown date (2026-10-23); index 2 falls
-    // back to models[0] = gpt-4.1-mini via modelAt().
-    expect(fastLane.map((lane) => lane.model)).toContain('gpt-4.1-mini');
-    expect(fastLane.map((lane) => lane.model)).not.toContain('gpt-4.1-nano');
+    const balancedLane = resolveProviderChain(request, plan('Write a haiku about rain'), true);
+    expect(balancedLane.map((lane) => lane.model)).toContain('gpt-4.1');
+    expect(balancedLane.map((lane) => lane.model)).not.toContain('gpt-4.1-mini');
+    expect(
+      resolveProviderConnection(
+        'kavora',
+        { provider: 'openai', apiKey: 'sk-speed-router-test-0001' },
+        false,
+      )?.model,
+    ).toBe('gpt-4.1');
+    expect(
+      resolveProviderConnection(
+        'kavora-light',
+        { provider: 'openai', apiKey: 'sk-speed-router-test-0001' },
+        false,
+      )?.model,
+    ).toBe('gpt-4.1-mini');
+
+    const lightRequest = { ...request, modelId: 'kavora-light' as const };
+    const lightLane = resolveProviderChain(
+      lightRequest,
+      plan('Write a haiku about rain', { modelId: 'kavora-light' }),
+      true,
+    );
+    expect(lightLane.map((lane) => lane.model)).toContain('gpt-4.1-mini');
 
     const deepRequest = {
       ...request,
@@ -368,7 +435,7 @@ describe('model profiles', () => {
       plan('Design a rate limiter for a multi-tenant API'),
       true,
     );
-    expect(deepLane.map((lane) => lane.model)).toContain('gpt-4.1-mini');
+    expect(deepLane.map((lane) => lane.model)).toContain('gpt-4.1');
 
     const proLane = resolveProviderChain(
       { ...deepRequest, modelId: 'kavora-pro' },
@@ -376,7 +443,6 @@ describe('model profiles', () => {
       true,
     );
     expect(proLane.map((lane) => lane.model)).toContain('gpt-4.1');
-    expect(proLane.map((lane) => lane.model)).not.toContain('gpt-4.1-mini');
   });
 });
 
@@ -393,9 +459,9 @@ describe('pre-answer network lookups', () => {
     ).toMatchObject({ allowNetworkTools: false } as Partial<SpeedPlan>);
   });
 
-  it('allows a lookup on the fast lane only for facts that may have changed', () => {
+  it('allows a lookup on the selected profile lane only for facts that may have changed', () => {
     expect(plan("What's the latest stable version of Node.js?")).toMatchObject({
-      tier: 'fast',
+      tier: 'balanced',
       allowNetworkTools: true,
     });
     expect(plan("What's the capital of France?")).toMatchObject({ allowNetworkTools: false });

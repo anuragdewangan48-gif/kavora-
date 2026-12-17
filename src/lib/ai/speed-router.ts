@@ -4,8 +4,9 @@ import type { ChatMessage } from '@/lib/ai/types';
 // Speed router
 //
 // Decides how much machinery one chat turn deserves before any provider is
-// called: the lane tier (`fast` = cheapest model per provider, `deep` = the
-// user's profile model), the first-token budget a single lane gets before the
+// called: the lane tier (`fast` = cheapest model per provider, `balanced` =
+// default profile-grade model, `deep` = deep/Pro model), the first-token budget
+// a single lane gets before the
 // engine fails over, the output budget, the thinking depth, and whether the
 // built-in lane may run network lookups first.
 //
@@ -21,10 +22,10 @@ import type { ChatMessage } from '@/lib/ai/types';
 // the browser and trivial to test.
 // ============================================================================
 
-export type SpeedTier = 'fast' | 'deep';
+export type SpeedTier = 'fast' | 'balanced' | 'deep';
 export type ThinkingLevel = 'minimal' | 'low' | 'high';
 
-/** Coarse difficulty of the latest turn. `simple`/`moderate` stay on the fast lane; `complex` goes deep. */
+/** Coarse difficulty of the latest turn. `complex` goes deep; ordinary profile routing is selected separately. */
 export type ComplexityBand = 'simple' | 'moderate' | 'complex';
 
 export interface SpeedPlan {
@@ -176,6 +177,7 @@ const COMPLEXITY_VERY_COMPLEX_AT = 0.75;
 /** Per-lane first-chunk budgets (ms). A healthy lane answers well inside these. */
 const FIRST_TOKEN_BUDGET_MS = {
   fast: 9_000,
+  balanced: 12_000,
   deepStandardThinking: 18_000,
   // Explicit Deep Reasoning may spend time deliberating before its first token.
   deepHighThinking: 35_000,
@@ -185,6 +187,8 @@ const FIRST_TOKEN_BUDGET_MS = {
 /** Output caps (tokens). Caps guard against truncation/runaway; they never slow a healthy answer. */
 const OUTPUT_TOKENS = {
   fastSimple: 1_536,
+  balancedSimple: 3_072,
+  balancedModerate: 4_096,
   fastModerate: 3_072,
   webSearch: 3_072,
   deep: 8_192,
@@ -195,6 +199,8 @@ const OUTPUT_TOKENS = {
 /** Service objectives for telemetry and the generating UI state (ms). */
 const TARGETS = {
   fastSimple: { firstTokenMs: 1_500, totalMs: 12_000 },
+  balancedSimple: { firstTokenMs: 2_000, totalMs: 20_000 },
+  balancedModerate: { firstTokenMs: 2_500, totalMs: 25_000 },
   fastModerate: { firstTokenMs: 1_500, totalMs: 15_000 },
   deepStandardThinking: { firstTokenMs: 2_500, totalMs: 45_000 },
   deepHighThinking: { firstTokenMs: 6_000, totalMs: 60_000 },
@@ -417,8 +423,8 @@ export interface PlanSpeedInput {
  *
  * Precedence: web search > attachment-free pleasantries on the fast lane > explicit
  * extended thinking or the Pro profile (the user asked for the deep model) > prompt complexity.
- * Everything else stays on the fast lane, with the output budget and thinking
- * depth scaled to how hard the turn actually is.
+ * Default Kavora uses a balanced, profile-grade lane; Light uses fast, while
+ * Pro, Think, and genuinely complex turns use the deep lane.
  *
  * Web-search turns keep their plan unchanged: the engine runs them on the deep
  * lane ordering with search-grounded synthesis, and a lookup before the model
@@ -503,6 +509,27 @@ export function planSpeed(input: PlanSpeedInput): SpeedPlan {
       // Only the built-in keyless lane acts on this flag (BYOK/server lanes never
       // run pre-answer lookups), so gate it on the turn actually needing facts.
       allowNetworkTools: classification.needsLiveFacts,
+    };
+  }
+
+  // The default Kavora profile is quality-first. Only Light deliberately
+  // chooses the smallest/fastest model lane for ordinary turns.
+  if (!lightProfile) {
+    const moderate = classification.complexity === 'moderate';
+    return {
+      tier: 'balanced',
+      firstTokenMs: FIRST_TOKEN_BUDGET_MS.balanced,
+      firstTokenTargetMs: moderate
+        ? TARGETS.balancedModerate.firstTokenMs
+        : TARGETS.balancedSimple.firstTokenMs,
+      totalTargetMs: moderate
+        ? TARGETS.balancedModerate.totalMs
+        : TARGETS.balancedSimple.totalMs,
+      maxOutputTokens: moderate
+        ? OUTPUT_TOKENS.balancedModerate
+        : OUTPUT_TOKENS.balancedSimple,
+      thinkingLevel: 'low',
+      allowNetworkTools: classification.needsCurrentFacts,
     };
   }
 

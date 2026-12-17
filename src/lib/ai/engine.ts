@@ -335,14 +335,30 @@ interface PreparedLiveRequest {
 }
 
 const MARKDOWN_FENCE = '`'.repeat(3);
-const modelIndex: Record<ModelId, number> = { kavora: 0, 'kavora-pro': 1, 'kavora-light': 2 };
 
-/** Safely index into a provider's model catalogue, falling back to index 0
- *  when the tier index is out of bounds. Prevents undefined model access if
- *  a provider's catalogue shrinks below three entries. */
+/**
+ * Provider-specific profile mapping. A shared numeric index is not a quality
+ * contract: Gemini's first model is stronger than its second, while the
+ * Anthropic/OpenAI/Groq catalogues use different orderings. Keep the choices
+ * explicit and let modelAt() safely fall back if a provider catalogue shrinks.
+ */
+const MODEL_INDEX_BY_PROVIDER: Record<Provider, Record<ModelId, number>> = {
+  nvidia: { kavora: 1, 'kavora-pro': 1, 'kavora-light': 0 },
+  openai: { kavora: 1, 'kavora-pro': 1, 'kavora-light': 0 },
+  anthropic: { kavora: 0, 'kavora-pro': 1, 'kavora-light': 2 },
+  gemini: { kavora: 0, 'kavora-pro': 0, 'kavora-light': 2 },
+  groq: { kavora: 0, 'kavora-pro': 1, 'kavora-light': 2 },
+  openrouter: { kavora: 1, 'kavora-pro': 1, 'kavora-light': 2 },
+};
+
+/** Safely index into a provider's model catalogue, falling back to index 0. */
 function modelAt(provider: Provider, tierIndex: number): string {
   const models = providers[provider].models;
   return models[tierIndex] ?? models[0];
+}
+
+function modelAtProfile(provider: Provider, modelId: ModelId): string {
+  return modelAt(provider, MODEL_INDEX_BY_PROVIDER[provider][modelId]);
 }
 
 /**
@@ -356,7 +372,7 @@ function degradedReasoningModel(
   modelId: ModelId,
   reasoningModel?: string,
 ): string | undefined {
-  const preferred = modelAt(provider, modelIndex[modelId]);
+  const preferred = modelAtProfile(provider, modelId);
   if (preferred !== reasoningModel) return preferred;
   return providers[provider].models.find((model) => model !== reasoningModel);
 }
@@ -377,7 +393,7 @@ export function resolveProviderConnection(
     return {
       provider: config.provider,
       apiKey: config.apiKey,
-      model: config.upstreamModel ?? modelAt(config.provider, modelIndex[modelId]),
+      model: config.upstreamModel ?? modelAtProfile(config.provider, modelId),
     };
   }
 
@@ -406,7 +422,7 @@ export function resolveProviderConnection(
         model:
           config?.provider === provider && config.upstreamModel
             ? config.upstreamModel
-            : modelAt(provider, modelIndex[modelId]),
+            : modelAtProfile(provider, modelId),
       };
     }
   }
@@ -458,11 +474,12 @@ async function buildPdfTextFallbackRequest(
   return { ...request, attachments };
 }
 
-/** Lane order per speed tier: fastest providers first for `fast`, best first for `deep`. */
-const SPEED_LANE_ORDER: Record<'fast' | 'deep', Provider[]> = {
+/** Provider order: latency-first for Light, quality-first for Kavora and Pro. */
+const SPEED_LANE_ORDER: Record<'fast' | 'balanced' | 'deep', Provider[]> = {
   // Groq and Gemini lead the fast tier: a hung NVIDIA lane is the common stall,
   // so it must not sit in front of the quick lanes.
   fast: ['groq', 'gemini', 'nvidia', 'openai', 'openrouter', 'anthropic'],
+  balanced: ['nvidia', 'gemini', 'anthropic', 'openai', 'groq', 'openrouter'],
   deep: ['nvidia', 'gemini', 'anthropic', 'openai', 'groq', 'openrouter'],
 };
 
@@ -505,8 +522,8 @@ export function resolveProviderChain(
       config?.provider === 'gemini' && config.upstreamModel
         ? config.upstreamModel
         : request.extendedThinking
-          ? (documentedReasoningModel('gemini') ?? modelAt('gemini', modelIndex[request.modelId]))
-          : modelAt('gemini', modelIndex[request.modelId]);
+          ? (documentedReasoningModel('gemini') ?? modelAtProfile('gemini', request.modelId))
+          : modelAtProfile('gemini', request.modelId);
     if (request.extendedThinking && !supportsDocumentedReasoning('gemini', model)) return [];
     return [{ provider: 'gemini', apiKey, model }];
   }
@@ -537,9 +554,9 @@ export function resolveProviderChain(
   // the deep ordering (best-known models first). The cheap fast-tier models are
   // not callable with every provider key (restricted Groq keys reject
   // `llama-3.1-8b-instant`), which used to fail every grounded answer.
-  const tier = plan.tier === 'deep' || request.webSearch ? 'deep' : 'fast';
+  const tier = request.webSearch ? 'deep' : plan.tier;
   let order = [...SPEED_LANE_ORDER[tier]];
-  if (tier === 'deep') {
+  if (tier !== 'fast') {
     const configuredPrimary = process.env.KAVORA_PRIMARY_PROVIDER?.trim();
     if (
       configuredPrimary &&
@@ -575,7 +592,7 @@ export function resolveProviderChain(
         ? provider === 'nvidia'
           ? modelAt(provider, 0)
           : modelAt(provider, 2)
-        : modelAt(provider, modelIndex[request.modelId]);
+        : modelAtProfile(provider, request.modelId);
     // Never route a photo turn to a text-only model, even as a failover lane.
     if (needsVision && !supportsDocumentedVision(provider, model)) {
       const visionModel = documentedVisionModel(provider);
@@ -2058,6 +2075,7 @@ async function runCorrectionPass(input: {
               fetchImpl: input.fetchImpl,
               firstChunkMs: 12_000,
               noRetry: true,
+              preferReasoning: true,
             })
           : streamProvider(lane, messages, input.signal, {
               maxOutputTokens: Math.min(2048, 4096),
@@ -2331,6 +2349,7 @@ async function runWebSearchTurn(
             firstChunkMs: speedPlan.firstTokenMs,
             requireReasoning: request.extendedThinking,
             reasoningEffort: request.extendedThinking ? 'high' : undefined,
+            preferReasoning: request.modelId !== 'kavora-light',
             requireVision: request.attachments?.some(
               (item) => item.kind === 'image' && item.imageDataUrl,
             ),
@@ -2989,6 +3008,7 @@ export function createChatStream(
                   noRetry: plan.tier === 'fast',
                   reasoningEffort: plan.thinkingLevel === 'high' ? ('high' as const) : undefined,
                   requireReasoning: request.extendedThinking,
+                  preferReasoning: request.modelId !== 'kavora-light',
                   requireVision: Boolean(
                     request.attachments?.some((item) => item.kind === 'image' && item.imageDataUrl),
                   ),

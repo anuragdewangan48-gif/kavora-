@@ -141,7 +141,7 @@ describe('retries and duplicate generation', () => {
       createChatStream(
         {
           messages: [{ role: 'user', content: 'Explain why the sky appears blue.' }],
-          modelId: 'kavora',
+          modelId: 'kavora-light',
           extendedThinking: false,
         },
         { fetchImpl: upstream },
@@ -188,7 +188,7 @@ describe('retries and duplicate generation', () => {
       createChatStream(
         {
           messages: [{ role: 'user', content: 'Explain why leaves are green.' }],
-          modelId: 'kavora',
+          modelId: 'kavora-light',
           extendedThinking: false,
         },
         { fetchImpl: upstream },

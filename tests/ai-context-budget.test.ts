@@ -9,7 +9,7 @@ import {
 } from '@/lib/ai/context-budget';
 import { buildEvidenceBlock, EVIDENCE_TOTAL_CHARS } from '@/lib/ai/evidence';
 import { compactText, escapeUntrusted } from '@/lib/ai/untrusted-content';
-import { MODEL_PROFILES } from '@/config/persona';
+import { KAVORA_SYSTEM_PROMPT, MODEL_PROFILES } from '@/config/persona';
 import { estimateTokens } from '@/lib/token-estimator';
 import type { ChatMessage } from '@/lib/ai/types';
 
@@ -23,6 +23,21 @@ function longConversation(turns: number, chars: number): ChatMessage[] {
   }
   return messages;
 }
+
+describe('conversation and answer-formatting contract', () => {
+  it('anchors answers on the latest request and scopes prior context to relevant follow-ups', () => {
+    expect(KAVORA_SYSTEM_PROMPT).toContain('Treat the latest user message as the immediate task.');
+    expect(KAVORA_SYSTEM_PROMPT).toContain('do not let an old topic override a clear new request');
+    expect(KAVORA_SYSTEM_PROMPT).toContain('Apply explicit corrections');
+    expect(KAVORA_SYSTEM_PROMPT).toContain('Do not interpret an unfamiliar word or fragment as a greeting');
+  });
+
+  it('keeps formatting adaptive instead of forcing tables or automatic summaries', () => {
+    expect(KAVORA_SYSTEM_PROMPT).toContain('choose the structure that fits the user\'s intent, not a fixed template');
+    expect(KAVORA_SYSTEM_PROMPT).toContain('Use a compact table when comparing several items');
+    expect(KAVORA_SYSTEM_PROMPT).toContain('Do not append an automatic summary');
+  });
+});
 
 describe('resolveInputBudget', () => {
   it('derives the BYOK input budget from the declared profile with a safety factor', () => {
@@ -85,6 +100,30 @@ describe('buildProviderTranscript', () => {
     expect(result.messages).toEqual(messages);
     expect(result.contextNote).toBe('');
     expect(result.stats).toMatchObject({ omittedMessages: 0, truncated: false, includedMessages: 3 });
+  });
+
+  it('preserves chronological context, explicit corrections, and the latest topic exactly once', () => {
+    const messages: ChatMessage[] = [
+      { role: 'user', content: 'Explain momentum.' },
+      { role: 'assistant', content: 'Momentum is mass multiplied by velocity.' },
+      { role: 'user', content: 'Correction: I meant kinetic energy, not momentum.' },
+      { role: 'assistant', content: 'Kinetic energy is the energy of motion.' },
+      { role: 'user', content: 'Now explain photosynthesis.' },
+    ];
+    const result = buildProviderTranscript({
+      systemPrompt: SYSTEM,
+      messages,
+      inputBudgetTokens: 10_000,
+    });
+
+    expect(result.messages).toEqual(messages);
+    expect(result.messages.at(-1)).toEqual({
+      role: 'user',
+      content: 'Now explain photosynthesis.',
+    });
+    expect(result.messages.filter((message) => message.content === 'Now explain photosynthesis.'))
+      .toHaveLength(1);
+    expect(result.messages[2]?.content).toBe('Correction: I meant kinetic energy, not momentum.');
   });
 
   it('keeps a contiguous recent window, the latest turn verbatim, and an explicit omission note', () => {

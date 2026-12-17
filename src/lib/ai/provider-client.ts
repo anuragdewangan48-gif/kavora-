@@ -1128,6 +1128,8 @@ export async function* streamBuiltInFreeProvider(
     noRetry?: boolean;
     reasoningEffort?: 'low' | 'medium' | 'high';
     requireReasoning?: boolean;
+    /** Prefer a reasoning-capable general model without requiring Think mode. */
+    preferReasoning?: boolean;
     structuredOutput?: boolean;
     /** Select a catalogue model that advertises image input. */
     requireVision?: boolean;
@@ -1147,7 +1149,7 @@ export async function* streamBuiltInFreeProvider(
   const discovered = await resolveBuiltInLiveModelEntry({
     fetchImpl,
     requireReasoning,
-    preferReasoning: options.reasoningEffort === 'high',
+    preferReasoning: options.preferReasoning ?? options.reasoningEffort === 'high',
     requireVision: options.requireVision === true,
     requireTools: options.requireTools,
   });

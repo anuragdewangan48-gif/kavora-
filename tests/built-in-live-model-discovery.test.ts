@@ -132,6 +132,37 @@ describe('built-in live model discovery', () => {
     expect(selectBuiltInLiveModel('<html>not json</html>')).toBeNull();
   });
 
+  it('prefers a catalogue-verified reasoning-capable general model when requested', () => {
+    const payload = {
+      object: 'list',
+      data: [
+        entry({
+          id: 'ordinary/first',
+          reasoning: false,
+          capabilities: [],
+          supported_parameters: ['max_tokens', 'stream'],
+        }),
+        entry({
+          id: DOCUMENTED_REASONING_MODEL,
+          reasoning: true,
+          capabilities: ['reasoning'],
+          supported_parameters: ['max_tokens', 'reasoning_effort', 'stream'],
+        }),
+      ],
+    };
+
+    // The default policy preserves catalogue order; the quality preference
+    // promotes a verified reasoning-capable model without requiring Think mode.
+    expect(selectBuiltInLiveModel(payload)?.id).toBe('ordinary/first');
+    expect(selectBuiltInLiveModel(payload, { preferReasoning: true })?.id).toBe(
+      DOCUMENTED_REASONING_MODEL,
+    );
+    // Requiring reasoning remains stricter than preferring it.
+    expect(selectBuiltInLiveModel(payload, { requireReasoning: true })?.id).toBe(
+      DOCUMENTED_REASONING_MODEL,
+    );
+  });
+
   it('produces a safe error for an empty catalogue', async () => {
     const fetchImpl = vi.fn<typeof fetch>().mockResolvedValue(catalogue([]));
     await expect(resolveBuiltInLiveModelId({ fetchImpl })).rejects.toThrow(
@@ -310,6 +341,42 @@ describe('built-in live model discovery', () => {
         { requireReasoning: true },
       ),
     ).toBeNull();
+  });
+
+  it('uses the preferred reasoning-capable model for ordinary quality chat without enabling Think', async () => {
+    const fetchImpl = vi.fn<typeof fetch>().mockImplementation(async (input) => {
+      if (String(input) === BUILT_IN_LIVE_MODELS_ENDPOINT) {
+        return catalogue([
+          entry({
+            id: 'ordinary/first',
+            reasoning: false,
+            capabilities: [],
+            supported_parameters: ['max_tokens', 'stream'],
+          }),
+          entry({
+            id: DOCUMENTED_REASONING_MODEL,
+            reasoning: true,
+            capabilities: ['reasoning'],
+            supported_parameters: ['max_tokens', 'reasoning_effort', 'stream'],
+          }),
+        ]);
+      }
+      return new Response('data: {"choices":[{"delta":{"content":"ok"}}]}\n\ndata: [DONE]\n\n', {
+        status: 200,
+        headers: { 'content-type': 'text/event-stream' },
+      });
+    });
+
+    await collect(
+      streamBuiltInFreeProvider([{ role: 'user', content: 'What is momentum?' }], '', undefined, {
+        fetchImpl,
+        preferReasoning: true,
+      }),
+    );
+    const chat = fetchImpl.mock.calls.find(([url]) => String(url) === BUILT_IN_LIVE_ENDPOINT)!;
+    const body = JSON.parse(String(chat[1]?.body ?? '{}')) as Record<string, unknown>;
+    expect(body.model).toBe(DOCUMENTED_REASONING_MODEL);
+    expect(body).not.toHaveProperty('reasoning_effort');
   });
 
   it('refuses high effort for a model that only advertises the parameter', async () => {
