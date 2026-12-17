@@ -74,9 +74,7 @@ describe('welcome-only ambient color', () => {
   it('keeps reduced-motion borders static and preserves keyboard focus', () => {
     expect(composer).toContain('animation: none !important; transform: none;');
     expect(composer).not.toContain('.kv-composer-root:has(.kv-composer-input:focus-visible)');
-    expect(composer).toContain('.kv-composer-input-wrap:has(.kv-composer-input:focus-visible)::after');
-    expect(composer).toContain('width: 24px');
-    expect(composer).toContain('height: 2px');
+    expect(composer).not.toContain('.kv-composer-input-wrap:has(.kv-composer-input:focus-visible)::after');
     expect(composer).toContain('pointer-events: none');
   });
 });

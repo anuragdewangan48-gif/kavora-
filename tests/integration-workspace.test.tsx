@@ -179,7 +179,7 @@ describe('workspace integration', () => {
       expect(fireEvent.keyDown(window, event)).toBe(true);
     }
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Open quick search' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Search threads' }));
     const dialog = await screen.findByRole('dialog');
     expect(
       dialog.querySelector('kbd, [aria-keyshortcuts], [data-slot="command-shortcut"]'),

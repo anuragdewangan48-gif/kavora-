@@ -520,9 +520,11 @@ export const ComposerDock = memo(function ComposerDock({
     onVoiceTranscriptRef.current?.(text);
   }, []);
 
-  // Decoration exists only before a conversation begins, never over user input.
-  const welcomeEffects = showPromptSuggestions && !privateMode && !streaming &&
-    !inputFocused && !menuOpen && !pluginPickerOpen && draft.length === 0 && !isComposing && attachments.length === 0 &&
+  // The welcome ring stays while drafting and disappears when a turn is sent.
+  const welcomeEffects = showPromptSuggestions && !privateMode && !streaming;
+  // Suggestions are independent: never animate over focused or nonempty input.
+  const suggestionsAllowed = welcomeEffects && !inputFocused && !menuOpen && !pluginPickerOpen &&
+    draft.length === 0 && !isComposing && attachments.length === 0 &&
     dictation.status !== 'listening' && dictation.status !== 'transcribing';
 
   const activeModelName = models.find((m) => m.id === modelId)?.name ?? 'Kavora';
@@ -597,7 +599,7 @@ export const ComposerDock = memo(function ComposerDock({
         <div className="kv-composer-input-wrap">
           <AnimatedComposerTextarea
             animatePlaceholder={
-              welcomeEffects &&
+              suggestionsAllowed &&
               !isComposing &&
               dictation.status !== 'listening' &&
               dictation.status !== 'transcribing'

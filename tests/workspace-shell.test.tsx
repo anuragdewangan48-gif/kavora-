@@ -66,7 +66,7 @@ describe('workspace shell', () => {
   });
   it('searches threads and selects a result with the keyboard', async () => {
     render(<WorkspaceShell />);
-    fireEvent.click(screen.getByRole('button', { name: 'Search chats' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Search threads' }));
     const search = await screen.findByRole('combobox');
     fireEvent.change(search, { target: { value: 'mountains' } });
     expect(screen.getAllByRole('option')).toHaveLength(1);

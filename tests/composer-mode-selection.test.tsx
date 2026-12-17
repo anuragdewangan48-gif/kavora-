@@ -54,11 +54,12 @@ describe('visible composer mode selection', () => {
     fireEvent.click(mode('Think'));
     const input = screen.getByRole('textbox', { name: 'Message Kavora' });
     fireEvent.focus(input);
-    expect(glow()).toHaveAttribute('data-welcome-effects', 'false');
+    expect(glow()).toHaveAttribute('data-welcome-effects', 'true');
     expect(input).toHaveAttribute('placeholder', 'Message Kavora…');
     expect(mode('Web Search')).toHaveAttribute('aria-pressed', 'true');
     expect(mode('Think')).toHaveAttribute('aria-pressed', 'true');
     fireEvent.change(input, { target: { value: 'Research this question' } });
+    expect(glow()).toHaveAttribute('data-welcome-effects', 'true');
     fireEvent.click(mode('Send message'));
     fireEvent.blur(input);
     expect(glow()).toHaveAttribute('data-welcome-effects', 'false');
@@ -78,7 +79,6 @@ describe('visible composer mode selection', () => {
     expect(rule).not.toContain('background: var(--active)');
     const composerCss = readFileSync('src/styles/composer.css', 'utf8');
     expect(composerCss).not.toContain('.kv-composer-root:has(.kv-composer-input:focus-visible)');
-    expect(composerCss).toContain('width: 24px');
-    expect(composerCss).toContain('height: 2px');
+    expect(composerCss).not.toContain('.kv-composer-input-wrap:has(.kv-composer-input:focus-visible)::after');
   });
 });

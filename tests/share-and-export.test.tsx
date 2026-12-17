@@ -67,7 +67,7 @@ describe('thread share and export', () => {
 
   it('exports the active thread from the command palette', async () => {
     render(<WorkspaceShell />);
-    fireEvent.click(screen.getByRole('button', { name: 'Open quick search' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Search threads' }));
     const search = await screen.findByRole('combobox');
     fireEvent.change(search, { target: { value: 'Export thread' } });
     fireEvent.keyDown(search, { key: 'Enter' });

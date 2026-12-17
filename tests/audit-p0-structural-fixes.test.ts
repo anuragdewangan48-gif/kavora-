@@ -8,8 +8,8 @@ import { describe, expect, it } from 'vitest';
  * 1. The display family must be self-hosted through `next/font/local` so
  *    production builds and visitors do not depend on Google Fonts network access.
  *    Keep `display: swap` and a metric-adjusted fallback to avoid layout shift.
- * 2. Exactly one canonical `.kv-composer-box` rule owns the elevated surface
- *    and its accessible control boundary.
+ * 2. Exactly one canonical `.kv-composer-box` rule owns the transparent,
+ *    borderless form; individual controls retain their focus indicators.
  * 3. Three column widths (720 / 760 / 560) misaligned the message list, the
  *    welcome column and the composer — all three read `--content-width: 680px`.
  * 4. The welcome is static-first: no WebGL shader, glow anchor, or delayed
@@ -57,14 +57,14 @@ describe('P0.1 — Newsreader is self-hosted through next/font/local', () => {
     expect(layout).not.toMatch(/next\/font\/google/);
   });
 
-  it('wires --font-display to the local Newsreader variable', () => {
-    expect(tokens).toMatch(/--font-display:\s*var\(--font-newsreader\), Georgia, serif;/);
+  it('uses the shared UI family for neutral display text', () => {
+    expect(tokens).toMatch(/--font-display:\s*var\(--font-ui\);/);
     expect(premium).not.toContain('--font-display');
     expect(tokens).not.toContain('--font-instrument-serif');
   });
 });
 
-describe('P0.2 — one canonical .kv-composer-box rule with real surface contrast', () => {
+describe('P0.2 — one canonical borderless .kv-composer-box rule', () => {
   it('keeps exactly one base rule in composer.css and none in the other layers', () => {
     expect(baseRuleCount(composer)).toBe(1);
     expect(baseRuleCount(premium)).toBe(0);
@@ -79,17 +79,18 @@ describe('P0.2 — one canonical .kv-composer-box rule with real surface contras
     );
   });
 
-  it('separates the box from the page with an elevated surface and a solid border', () => {
+  it('keeps the composer transparent and borderless with its own stacking context', () => {
     const block = flagshipBoxRule();
-    expect(block).toMatch(/background:\s*var\(--elevated\)/);
-    expect(block).toMatch(/border:\s*1px solid var\(--control-border\)/);
+    expect(block).toMatch(/background:\s*transparent/);
+    expect(block).toMatch(/border:\s*0/);
+    expect(block).toMatch(/box-shadow:\s*none/);
     expect(block).toMatch(/border-radius:\s*var\(--radius-composer\)/);
     // Own stacking context so the pre-rendered elevation layers stay above the
     // dock background.
     expect(block).toMatch(/isolation:\s*isolate/);
-    // The surface must actually differ from the page background in both themes.
-    expect(tokenValue(darkBlock, 'elevated')).not.toBe(tokenValue(darkBlock, 'bg'));
-    expect(tokenValue(lightBlock, 'elevated')).not.toBe(tokenValue(lightBlock, 'bg'));
+    // A transparent composer inherits either canvas instead of adding a card fill.
+    expect(tokenValue(darkBlock, 'bg')).toBe('#171717');
+    expect(tokenValue(lightBlock, 'bg')).toBe('#ffffff');
   });
 });
 

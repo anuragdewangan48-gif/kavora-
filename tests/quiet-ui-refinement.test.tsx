@@ -81,11 +81,15 @@ describe('quiet workspace refinement', () => {
   it('owns one content-sized composer with 44px controls and one solid primary action', () => {
     const base = /^\.kv-composer-box\s*\{([^}]*)\}/m.exec(composer)?.[1] ?? '';
     expect(base).not.toMatch(/min-height/);
-    expect(base).toContain('border: 1px solid var(--control-border);');
+    expect(base).toContain('border: 0;');
+    expect(base).toContain('background: transparent;');
+    expect(base).toContain('box-shadow: none;');
     expect(composer).toMatch(
       /\.kv-composer-pill\[aria-pressed='true'\][\s\S]*?background:\s*var\(--accent-subtle\)/,
     );
-    expect(composer).not.toMatch(/gradient\(|kv-composer-aurora/);
+    expect(composer).not.toContain('kv-composer-aurora');
+    expect(composer).toContain("[data-welcome-effects='true']::before");
+    expect(composer).toContain('mask-composite: exclude');
     expect(existsSync('src/styles/composer-flagship.css')).toBe(false);
     expect(read('src/components/chat/ComposerDock.tsx')).not.toContain('kv-composer-aurora');
     expect(premium).not.toMatch(/\.kv-composer-(?:box|rail|pill|send|icon-btn)/);

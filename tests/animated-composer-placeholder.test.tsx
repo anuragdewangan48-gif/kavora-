@@ -56,18 +56,19 @@ describe('native typewriter composer placeholder', () => {
     expect(input().placeholder).toBe('Message Kavora…');
   });
 
-  it('dismisses suggestions and aura immediately on focus and never overlays user text', () => {
+  it('dismisses suggestions on focus but keeps the ring while typing', () => {
     render(<ComposerDock {...baseProps} />);
     advance(100);
     expect(visibleText()).toBe('Tu');
     expect(document.querySelector('.kv-composer-root')).toHaveAttribute('data-welcome-effects', 'true');
     fireEvent.focus(input());
     expect(input().placeholder).toBe('Message Kavora…');
-    expect(document.querySelector('.kv-composer-root')).toHaveAttribute('data-welcome-effects', 'false');
+    expect(document.querySelector('.kv-composer-root')).toHaveAttribute('data-welcome-effects', 'true');
     advance(10000);
     expect(input().placeholder).toBe('Message Kavora…');
     fireEvent.change(input(), { target: { value: 'My own words' } });
     expect(input().value).toBe('My own words');
+    expect(document.querySelector('.kv-composer-root')).toHaveAttribute('data-welcome-effects', 'true');
     fireEvent.change(input(), { target: { value: '' } });
     advance(1000);
     expect(input().placeholder).toBe('Message Kavora…');
@@ -77,19 +78,19 @@ describe('native typewriter composer placeholder', () => {
     expect(document.querySelector('.kv-composer-root')).toHaveAttribute('data-welcome-effects', 'true');
   });
 
-  it('keeps the aura off for a nonempty draft even when the composer is not focused', () => {
+  it('keeps the ring on for a nonempty draft even when the composer is not focused', () => {
     render(<ComposerDock {...baseProps} initialDraft="Existing draft" />);
-    expect(document.querySelector('.kv-composer-root')).toHaveAttribute('data-welcome-effects', 'false');
+    expect(document.querySelector('.kv-composer-root')).toHaveAttribute('data-welcome-effects', 'true');
     advance(1000);
     expect(input().value).toBe('Existing draft');
     expect(input().placeholder).toBe('Message Kavora…');
   });
 
-  it('dismisses effects when a menu opens even without browser focus movement', () => {
+  it('dismisses suggestions but preserves the ring when a menu opens', () => {
     render(<ComposerDock {...baseProps} />);
     expect(document.querySelector('.kv-composer-root')).toHaveAttribute('data-welcome-effects', 'true');
     fireEvent.click(screen.getByRole('button', { name: 'More options' }));
-    expect(document.querySelector('.kv-composer-root')).toHaveAttribute('data-welcome-effects', 'false');
+    expect(document.querySelector('.kv-composer-root')).toHaveAttribute('data-welcome-effects', 'true');
     advance(5000);
     expect(input().placeholder).toBe('Message Kavora…');
   });
@@ -107,12 +108,12 @@ describe('native typewriter composer placeholder', () => {
     expect(visibleText()).toBe('T');
   });
 
-  it('pauses during IME and keeps both effects off during and after a conversation', () => {
+  it('pauses suggestions during IME and removes the ring after sending', () => {
     const { rerender } = render(<ComposerDock {...baseProps} />);
     fireEvent.compositionStart(input());
     advance(1000);
     expect(input().placeholder).toBe('Message Kavora…');
-    expect(document.querySelector('.kv-composer-root')).toHaveAttribute('data-welcome-effects', 'false');
+    expect(document.querySelector('.kv-composer-root')).toHaveAttribute('data-welcome-effects', 'true');
     fireEvent.compositionEnd(input());
     fireEvent.change(input(), { target: { value: 'A real message' } });
     fireEvent.keyDown(input(), { key: 'Enter', code: 'Enter' });
