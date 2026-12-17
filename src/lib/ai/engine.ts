@@ -34,7 +34,7 @@ import {
   type ProviderToolDefinition,
   type ProviderUsage,
 } from '@/lib/ai/provider-client';
-import { planSpeed, type SpeedPlan } from '@/lib/ai/speed-router';
+import { instantKind, planSpeed, type SpeedPlan } from '@/lib/ai/speed-router';
 import type { ChatMessage, ChatStreamEvent, EngineMode, ModelId } from '@/lib/ai/types';
 import type { ValidatedChatRequest } from '@/lib/ai/validation';
 import type { LiveIntelligenceResult } from '@/server/tools/live-intelligence';
@@ -1253,6 +1253,7 @@ export function planReActToolCalls(
 
   // Fast exit for greetings and pure conversation recaps (no live lookups for pleasantries).
   if (
+    instantKind(request.messages) !== null ||
     GREETING_PATTERN.test(trimmed) ||
     /^(?:hi|hello|hey)(?: kavora)?[.!?]*$/i.test(trimmed) ||
     /^\s*(?:please\s+)?(?:summarize|summarise|recap)\b/i.test(trimmed)
@@ -1674,15 +1675,57 @@ function synthesizeLocally(request: ValidatedChatRequest): {
     ),
   ].slice(0, 4);
   const focus = entities.length ? entities.map((name) => `\`${name}\``).join(', ') : `“${subject}”`;
-  const steps = [
-    followUp
-      ? `Applying the follow-up to “${subject}”.`
-      : `Identifying the requested outcome for ${focus}.`,
-  ];
+  const socialKind =
+    instantKind(request.messages) ?? (GREETING_PATTERN.test(prompt.trim()) ? 'greeting' : null);
+  const steps = socialKind
+    ? []
+    : [
+        followUp
+          ? `Applying the follow-up to “${subject}”.`
+          : `Identifying the requested outcome for ${focus}.`,
+      ];
   const result = (response: string, ...notes: string[]) => ({
     response,
     reasoningSteps: [...steps, ...notes],
   });
+
+  if (socialKind === 'thanks') {
+    return result("You're welcome! 😊");
+  }
+
+  if (socialKind === 'greeting') {
+    if (/\b(?:who are you|what are you)\b/i.test(prompt)) {
+      return result(
+        "I'm Kavora, your AI assistant. I can help answer questions, explain ideas, research, write, and work through code. 🙂",
+      );
+    }
+    if (/\bwhat can you do\b/i.test(prompt)) {
+      return result(
+        'I can help with questions, explanations, research, writing, and code. If you share a file, I can help analyze it too. What would you like to work on? 🙂',
+      );
+    }
+    if (/\bhow are you\b/i.test(prompt)) {
+      return result("I'm here and ready to help—thanks for asking. How are you? 🙂");
+    }
+    if (/\bgood morning\b/i.test(prompt)) {
+      return result('Good morning! What can I help with today? ☀️');
+    }
+    if (/\bgood afternoon\b/i.test(prompt)) {
+      return result('Good afternoon! What can I help with today? 🙂');
+    }
+    if (/\bgood evening\b/i.test(prompt)) {
+      return result('Good evening! What can I help with today? 🌙');
+    }
+    if (/\bgood night\b/i.test(prompt)) {
+      return result('Good night—rest well! 🌙');
+    }
+    if (/^\s*help[.!?]*\s*$/i.test(prompt)) {
+      return result(
+        "Of course—what are you trying to do? Tell me the goal or paste what's stuck, and I'll help. 🙂",
+      );
+    }
+    return result('Hey! What can I help with today? 👋');
+  }
 
   if (/^\s*(?:please\s+)?(?:summarize|summarise|recap)\b/i.test(prompt)) {
     const source = prompt.match(/:\s*([\s\S]+)$/)?.[1];
@@ -1956,7 +1999,11 @@ interface WebSearchTurnOptions {
    * the answer contains claims the retrieved sources do not support, or null
    * when the answer is fully grounded. Absent when KIR is disabled.
    */
-  auditAnswer?: (input: { text: string; sources: WebSource[]; pageBatch?: PageReadBatch }) => string | null;
+  auditAnswer?: (input: {
+    text: string;
+    sources: WebSource[];
+    pageBatch?: PageReadBatch;
+  }) => string | null;
 }
 
 interface WebSearchTurnResult {
@@ -2034,7 +2081,6 @@ async function runCorrectionPass(input: {
   return null;
 }
 
-
 /**
  * KIR turn input for the engine.
  *
@@ -2042,7 +2088,10 @@ async function runCorrectionPass(input: {
  * search key are configured, never their values, and never copies message
  * content anywhere except the in-memory classification.
  */
-function buildKirTurnInput(request: ValidatedChatRequest, options: ChatEngineOptions): KirTurnInput {
+function buildKirTurnInput(
+  request: ValidatedChatRequest,
+  options: ChatEngineOptions,
+): KirTurnInput {
   const env = (key: string): string | undefined => process.env[key];
   const attachments = request.attachments ?? [];
   const hasImages = attachments.some((item) => item.kind === 'image' && Boolean(item.imageDataUrl));
@@ -2084,7 +2133,8 @@ function mergeKirGrounding(reAct: ReActLoopResult, kir: KirTurnOutcome | null): 
   for (const result of kir.execution.results) {
     if (result.status !== 'succeeded' || result.output === undefined) continue;
     if (result.untrusted) continue;
-    if (result.capabilityId === 'tool:web_search' || result.capabilityId === 'tool:page_read') continue;
+    if (result.capabilityId === 'tool:web_search' || result.capabilityId === 'tool:page_read')
+      continue;
     const serialized = JSON.stringify(result.output);
     const key = `${result.capabilityId}:${serialized.slice(0, 120)}`;
     if (seen.has(key)) continue;
@@ -2371,11 +2421,12 @@ async function runWebSearchTurn(
 
         const needsLlm =
           !report.deterministicOnly &&
-          report.issues.some((issue) =>
-            issue.code === 'unsupported_claim' ||
-            issue.code === 'contradicted_claim' ||
-            issue.code === 'missing_evidence' ||
-            issue.code === 'stale_risk_unqualified',
+          report.issues.some(
+            (issue) =>
+              issue.code === 'unsupported_claim' ||
+              issue.code === 'contradicted_claim' ||
+              issue.code === 'missing_evidence' ||
+              issue.code === 'stale_risk_unqualified',
           );
         if (needsLlm && !signal.aborted) {
           try {
@@ -2392,7 +2443,11 @@ async function runWebSearchTurn(
             });
             if (corrected && corrected.trim().length >= 40) {
               // Final deterministic safety pass (no second LLM call).
-              const correctedReport = verifyAnswer({ answer: corrected, snapshot, decision: reliability });
+              const correctedReport = verifyAnswer({
+                answer: corrected,
+                snapshot,
+                decision: reliability,
+              });
               const finalDeterministic = deterministicCorrect({
                 answer: corrected,
                 report: correctedReport,
@@ -2542,12 +2597,12 @@ export function createChatStream(
         // the user already has, instead of asking them to press Web Search.
         const kirPromotedSearch = Boolean(
           kirDecision &&
-            shouldAutoRetrieve(kirDecision.intent, {
-              webSearch: Boolean(request.webSearch),
-              searchConfigured: kirInput?.searchConfigured ?? false,
-              hasConnectedAppTurn: Boolean(options.pluginTools?.length || options.requiredPlugin),
-              hasAttachments: Boolean(request.attachments?.length),
-            }),
+          shouldAutoRetrieve(kirDecision.intent, {
+            webSearch: Boolean(request.webSearch),
+            searchConfigured: kirInput?.searchConfigured ?? false,
+            hasConnectedAppTurn: Boolean(options.pluginTools?.length || options.requiredPlugin),
+            hasAttachments: Boolean(request.attachments?.length),
+          }),
         );
         if (kirPromotedSearch) {
           // The turn announces its retrieval through the same `search` frame the
@@ -2591,7 +2646,10 @@ export function createChatStream(
               // provider call is made, so nothing can be invented, and the turn
               // still streams through the normal delta/done contract.
               if (outcome.directAnswer) {
-                emit({ type: 'reasoning', step: 'This request needs one detail before it can be answered.' });
+                emit({
+                  type: 'reasoning',
+                  step: 'This request needs one detail before it can be answered.',
+                });
                 emit({ type: 'delta', content: outcome.directAnswer });
                 emit({
                   type: 'meta',
@@ -2641,9 +2699,10 @@ export function createChatStream(
         let mode: EngineMode = 'synthesizer';
         let builtInLive = false;
         let liveReAct: ReActLoopResult | undefined;
-        const directPageUrls = options.headers?.get('x-kavora-private-chat') === '1' || request.webSearch
-          ? []
-          : extractPageUrls(queryFromUserContent(getLatestUserPrompt(request.messages)));
+        const directPageUrls =
+          options.headers?.get('x-kavora-private-chat') === '1' || request.webSearch
+            ? []
+            : extractPageUrls(queryFromUserContent(getLatestUserPrompt(request.messages)));
         let pageReadAttempted = false;
         let pageReadEvidence: string | undefined;
         let pageReadBatch: PageReadBatch | undefined;
@@ -2699,7 +2758,11 @@ export function createChatStream(
               // The turn is answerable, so now the runtime may spend its budget:
               // tools run exactly once, before the composer sees the prompt.
               try {
-                const outcome = await executeKirDecision(kirInput, kirPendingDecision, kirRunOptions);
+                const outcome = await executeKirDecision(
+                  kirInput,
+                  kirPendingDecision,
+                  kirRunOptions,
+                );
                 kirOutcome = outcome;
                 kirBrief = outcome.brief || undefined;
                 pendingKirProgress = outcome.progress;
@@ -2720,9 +2783,10 @@ export function createChatStream(
             if (request.webSearch || kirPromotedSearch) {
               // A turn KIR promoted is answered on the exact same verified,
               // citation-grounded path a user-selected Web Search turn uses.
-              const searchRequest = kirPromotedSearch && !request.webSearch
-                ? { ...activeRequest, webSearch: true }
-                : activeRequest;
+              const searchRequest =
+                kirPromotedSearch && !request.webSearch
+                  ? { ...activeRequest, webSearch: true }
+                  : activeRequest;
               // Search-grounded turns never fall back to ungrounded synthesis.
               const builtInSearchLive =
                 !passHasNativePdf &&
@@ -2744,7 +2808,11 @@ export function createChatStream(
                 ...(kirBrief ? { kirBrief } : {}),
                 ...(kirDecision
                   ? {
-                      auditAnswer: ({ text, sources, pageBatch: batch }: {
+                      auditAnswer: ({
+                        text,
+                        sources,
+                        pageBatch: batch,
+                      }: {
                         text: string;
                         sources: WebSource[];
                         pageBatch?: PageReadBatch;
@@ -2758,7 +2826,10 @@ export function createChatStream(
                           },
                         });
                         const audited = auditDraft({ evidence, draft: text });
-                        return disclosureSentence({ intent: kirDecision.intent, evidence: audited });
+                        return disclosureSentence({
+                          intent: kirDecision.intent,
+                          evidence: audited,
+                        });
                       },
                     }
                   : {}),
@@ -2841,7 +2912,11 @@ export function createChatStream(
               liveReAct ??= await runReActLoop(request, {
                 signal: abortController.signal,
                 isLiveProvider: true,
-                allowLiveIntelligence: options.headers?.get('x-kavora-private-chat') !== '1' && !requiredPlugin && builtInLive && plan.allowNetworkTools,
+                allowLiveIntelligence:
+                  options.headers?.get('x-kavora-private-chat') !== '1' &&
+                  !requiredPlugin &&
+                  builtInLive &&
+                  plan.allowNetworkTools,
                 fetchImpl: options.fetchImpl,
                 onReasoningStep: (step) => emit({ type: 'reasoning', step }),
               });
@@ -2897,7 +2972,7 @@ export function createChatStream(
                   Boolean(reliability.verifyBeforePresent) &&
                   !request.extendedThinking &&
                   !requiredPlugin &&
-                  !(options.pluginTools?.length);
+                  !options.pluginTools?.length;
                 const profile = MODEL_PROFILES[request.modelId];
                 // Speed options are spread in so this compiles before provider-client
                 // ships `thinkingLevel`, `firstChunkMs`, and `noRetry`.
@@ -3258,9 +3333,10 @@ export function createChatStream(
                  * extracted-text PDF retry (and every other fallback) must not
                  * silently strip the photos out of the request.
                  */
-                const passCarriesPhotos = activeRequest.attachments?.some(
-                  (item) => item.kind === 'image' && item.imageDataUrl,
-                ) === true;
+                const passCarriesPhotos =
+                  activeRequest.attachments?.some(
+                    (item) => item.kind === 'image' && item.imageDataUrl,
+                  ) === true;
                 const runLanes = async (
                   laneMessages: LaneMessage[],
                   toolDefinitions: readonly ProviderToolDefinition[] | undefined,
@@ -3405,7 +3481,12 @@ export function createChatStream(
                   if (!bufferLiveAnswer) emit({ type: 'delta', content: limitNote });
                 }
 
-                if (mode === 'live' && finalText.trim() && !requiredPlugin && !(options.pluginTools?.length)) {
+                if (
+                  mode === 'live' &&
+                  finalText.trim() &&
+                  !requiredPlugin &&
+                  !options.pluginTools?.length
+                ) {
                   // KIR's validated, non-untrusted observations (a verified
                   // calculator result, a code analysis) are first-class evidence:
                   // a deterministic computation is not a claim needing a search.
@@ -3463,11 +3544,12 @@ export function createChatStream(
                       }
                       const needsLlm =
                         !report.deterministicOnly &&
-                        report.issues.some((issue) =>
-                          issue.code === 'unsupported_claim' ||
-                          issue.code === 'contradicted_claim' ||
-                          issue.code === 'missing_evidence' ||
-                          issue.code === 'stale_risk_unqualified',
+                        report.issues.some(
+                          (issue) =>
+                            issue.code === 'unsupported_claim' ||
+                            issue.code === 'contradicted_claim' ||
+                            issue.code === 'missing_evidence' ||
+                            issue.code === 'stale_risk_unqualified',
                         );
                       if (needsLlm && !abortController.signal.aborted) {
                         try {
@@ -3506,7 +3588,11 @@ export function createChatStream(
                     await emitText(finalText, abortController.signal, emit);
                   } else if (reliability.tier !== 'fast') {
                     try {
-                      const report = verifyAnswer({ answer: finalText, snapshot, decision: reliability });
+                      const report = verifyAnswer({
+                        answer: finalText,
+                        snapshot,
+                        decision: reliability,
+                      });
                       recordVerificationReport(report, 0);
                     } catch {
                       // Never break a streamed answer.
@@ -3546,7 +3632,8 @@ export function createChatStream(
                 : await runReActLoop(request, {
                     signal: abortController.signal,
                     isLiveProvider: false,
-                    allowLiveIntelligence: options.headers?.get('x-kavora-private-chat') !== '1' && !credentials,
+                    allowLiveIntelligence:
+                      options.headers?.get('x-kavora-private-chat') !== '1' && !credentials,
                     fetchImpl: options.fetchImpl,
                     onReasoningStep: (step) => emit({ type: 'reasoning', step }),
                   });

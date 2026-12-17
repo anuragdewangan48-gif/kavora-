@@ -241,6 +241,15 @@ describe('engine injection (mock upstream)', () => {
     expect(prompt).toContain('Keep everyday replies brief');
   });
 
+  it('keeps friendly, contextual emoji guidance in the actual deep provider prompt', async () => {
+    const fake = upstream();
+    await runByok(fake, user('Write a comprehensive guide to celebrating a friend’s birthday.'));
+    const prompt = systemPromptOf(chatBody(fake));
+    expect(prompt).toContain('Use emojis sparingly in casual written chat');
+    expect(prompt).toContain('social or emotional turns');
+    expect(prompt).not.toContain('or emoji');
+  });
+
   it('withholds the contract for code requests', async () => {
     const fake = upstream();
     await runByok(fake, user('write a function to debounce an input handler'));

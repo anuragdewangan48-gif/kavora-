@@ -92,7 +92,9 @@ export interface SpeedClassification {
 // ----------------------------------------------------------------------------
 
 const INSTANT_PATTERN =
-  /^\s*(?:(?:hi+|hello+|hey+|yo+|hola|namaste)(?:\s+(?:kavora|there|bro|sir|bhai|buddy|dude|man|boss|dear|friend|yaar))*|good\s+(?:morning|afternoon|evening|night)(?:\s+kavora)?|thanks?(?:\s+(?:you|a\s+lot|so\s+much|very\s+much|again))*|thx|who\s+are\s+you|what\s+are\s+you|what\s+can\s+you\s+do)\s*[!?.]*\s*$/i;
+  /^\s*(?:(?:hi+|hello+|hey+|yo+|sup|hola|namaste)(?:\s+(?:kavora|there|bro|sir|bhai|buddy|dude|man|boss|dear|friend|yaar))*|good\s+(?:morning|afternoon|evening|night)(?:\s+kavora)?|how\s+are\s+you|what(?:'s|\s+is)\s+up|thanks?(?:\s+(?:you|a\s+lot|so\s+much|very\s+much|again))*|thx|who\s+are\s+you|what\s+are\s+you|what\s+can\s+you\s+do)\s*[!?.]*\s*$/i;
+const PLEASANTRY_EMOJI_PATTERN =
+  /[\p{Extended_Pictographic}\p{Regional_Indicator}\p{Emoji_Modifier}\p{Variation_Selector}\u200d\u20e3]/gu;
 const THANKS_PATTERN = /^\s*(?:thanks?|thx)/i;
 
 const FENCED_CODE_PATTERN = /(?:^|\n)\s*(?:```|~~~)/;
@@ -246,8 +248,12 @@ function countMatches(text: string, pattern: RegExp): number {
 
 export function instantKind(messages: ChatMessage[]): 'greeting' | 'thanks' | null {
   const text = latestUserText(messages);
-  if (text.length > 48 || !INSTANT_PATTERN.test(text)) return null;
-  return THANKS_PATTERN.test(text) ? 'thanks' : 'greeting';
+  if (text.length > 48) return null;
+  // Emojis are affective punctuation in a pleasantry, not evidence that it
+  // needs research. Strip full Unicode emoji sequences before exact matching.
+  const normalized = text.replace(PLEASANTRY_EMOJI_PATTERN, '').replace(/\s+/g, ' ').trim();
+  if (!normalized || !INSTANT_PATTERN.test(normalized)) return null;
+  return THANKS_PATTERN.test(normalized) ? 'thanks' : 'greeting';
 }
 
 /**

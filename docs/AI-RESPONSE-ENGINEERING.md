@@ -25,9 +25,13 @@ This document describes how Kavora assembles, budgets, streams, and grounds live
 
 The search prompt requests headings and lists rather than an evidence matrix or unsolicited source table. The legacy `<thought>` protocol is included for every Web Search turn, including fast turns: it requests a brief public approach summary (not private deliberation). When the model emits the tags, `/api/chat` streams the summary separately from the final answer. Heading and list markers are preserved in the search stream. Provider failures and empty result sets still end the turn with a typed `search` error rather than a silent, ungrounded fallback. Deep Research is a separate mode with its own verified-claim and citation contract.
 
+## Persona and knowledge posture
+
+`src/config/persona.ts` is server-owned system-prompt configuration, not model fine-tuning: it guides how a provider applies its existing knowledge, retrieval and tools, but it does not change model weights or add facts to them. The shared persona asks Kavora to answer all parts of a request, use relevant knowledge without treating brevity or the curated index as a ceiling, use available tools when they materially improve reliability, and state uncertainty rather than bluffing. It also sets a warm, respectful conversational tone and permits a restrained, context-matched emoji in informal written chat; formal, serious and technical answers stay emoji-free by default. Voice replies use the same warmth but remain spoken-only.
+
 ## Answer depth tiers (everyday vs deep)
 
-Most turns answer in the concise everyday style. When a turn genuinely needs a professional long-form answer, the engine appends `KAVORA_LONGFORM_WRITING_RULES` (a scoped "deep-answer writing contract") to the system prompt. Detection lives in `src/lib/ai/longform-intent.ts` (`detectAnswerDepth`) and is deliberately conservative — false positives would bloat simple answers, which is the failure mode the tier exists to prevent.
+Most turns answer in the concise everyday style without omitting requested details. When a turn genuinely needs a professional long-form answer, the engine appends `KAVORA_LONGFORM_WRITING_RULES` (a scoped "deep-answer writing contract") to the system prompt. Detection lives in `src/lib/ai/longform-intent.ts` (`detectAnswerDepth`) and is deliberately conservative — false positives would bloat simple answers, which is the failure mode the tier exists to prevent.
 
 The contract fires on, in priority order:
 
@@ -36,16 +40,17 @@ The contract fires on, in priority order:
 3. **The Detailed response style** in settings.
 4. **Multi-part questions** — 2+ question marks in a message of 120+ characters.
 
-The contract itself is distilled from published style guidance at the major labs (OpenAI's prompting guidance and slop-word blocklist, Anthropic's consistency/examples guidance, Google/enterprise writing standards):
+The deep-answer contract keeps the shared response rules and adds proportional development for the turn:
 
-- **Answer-first (BLUF):** the opening paragraph states the conclusion in 2–4 sentences; no preamble, no restating the question.
-- **Development order:** context → analysis → trade-offs with a clear recommendation → concrete next steps; skip any stage that adds nothing.
-- **Plain-text structure:** past ~350 words, short bare-line section labels (no markdown symbols — the plain-text contract still holds); one idea per paragraph; every paragraph must teach, clarify, decide, warn, or advance the argument.
-- **Precision:** specific numbers/names/dates over vague qualifiers; consistent terminology; active voice; concrete verbs.
-- **Anti-slop blocklist:** never "delve", "leverage" as a verb, "tapestry", "it's worth noting", "in today's rapidly evolving landscape", "not just X but Y", "in conclusion", emoji, rhetorical three-item rhythms, previews/recaps, or a summary paragraph after the takeaway.
-- **Honesty at length:** facts vs assumptions vs open questions separated; uncertainty stated once, specifically; nothing invented to fill length.
+- **Answer-first:** lead with the conclusion when appropriate; skip preambles and restating the question.
+- **Development:** cover relevant context, mechanisms, edge cases, trade-offs, examples, and next steps in the order the question needs; omit stages that add nothing.
+- **Adaptive Markdown:** the shared formatter still governs meaningful headings, readable paragraphs, numbered steps, concise tables, and code fences. Use structure to clarify, not as a fixed template.
+- **Precision:** prefer specific numbers, names, and dates when supported; keep terminology consistent; use active voice and concrete verbs.
+- **Anti-slop:** avoid canned phrases such as "delve", "leverage" as a verb, "tapestry", "it's worth noting", "in today's rapidly evolving landscape", "not just X but Y", and "in conclusion"; also avoid forced rhetorical rhythms, previews, recaps, and repeated conclusions.
+- **Emoji restraint:** formal or analytical long-form writing is emoji-free by default. Social or emotional turns follow the shared written-tone guidance; emojis are never decorative or forced.
+- **Honesty at length:** distinguish facts from assumptions and open questions; state material uncertainty specifically; do not invent details to fill space.
 
-The contract explicitly supersedes only the everyday brevity and no-section-label rules for the turn it is attached to; every other persona rule (including plain-text-only) still applies. The speculative pre-execution lane (`speculative-engine.ts`) applies the same detection so pre-computed first chunks and committed answers stay stylistically consistent. Pinned by `tests/ai-longform-writing.test.ts` (detector cases, contract content, and engine injection through a mocked upstream).
+The contract explicitly supersedes everyday brevity only; the shared Markdown formatting, persona, safety, and evidence rules remain active. The speculative pre-execution lane (`speculative-engine.ts`) applies the same depth detection so pre-computed first chunks and committed answers stay consistent. Prompt-composition tests in `tests/ai-longform-writing.test.ts` verify the contract through the mocked provider request.
 
 ## Context policy
 

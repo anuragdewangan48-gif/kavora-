@@ -7,7 +7,11 @@
  * - end-to-end intent -> tool selection through the ReAct loop.
  */
 import { describe, expect, it, vi } from 'vitest';
-import { KAVORA_SYSTEM_PROMPT } from '@/config/persona';
+import {
+  KAVORA_LONGFORM_WRITING_RULES,
+  KAVORA_SYSTEM_PROMPT,
+  KAVORA_VOICE_SYSTEM_PROMPT,
+} from '@/config/persona';
 import { runReActLoop } from '@/lib/ai/engine';
 import {
   clearLiveIntelligenceCache,
@@ -29,8 +33,38 @@ const wikiPayload = (title: string, extract: string) =>
   });
 
 describe('Persona prompt (src/config/persona.ts)', () => {
+  it('uses relevant knowledge fully instead of mistaking brevity or the index for a ceiling', () => {
+    expect(KAVORA_SYSTEM_PROMPT).toContain('Brevity is not shallowness.');
+    expect(KAVORA_SYSTEM_PROMPT).toContain('The knowledge index is supplementary, not exhaustive.');
+    expect(KAVORA_SYSTEM_PROMPT).toContain(
+      'Use available tools to verify time-sensitive or niche claims',
+    );
+    expect(KAVORA_SYSTEM_PROMPT).toContain('Answer every part of the request');
+  });
+
+  it('responds warmly to social and emotional cues with restrained, user-matched emoji use', () => {
+    for (const prompt of [KAVORA_SYSTEM_PROMPT, KAVORA_VOICE_SYSTEM_PROMPT]) {
+      expect(prompt).toContain('naturally warm, patient, and respectful');
+      expect(prompt).toContain('greetings, thanks, good news, jokes, and emotional disclosures');
+      expect(prompt).toContain('Do not force cheerfulness');
+    }
+    expect(KAVORA_SYSTEM_PROMPT).toContain('Use emojis sparingly in casual written chat');
+    expect(KAVORA_SYSTEM_PROMPT).toContain("Mirror the user's emoji use");
+    expect(KAVORA_SYSTEM_PROMPT).toContain('Never use emojis mechanically');
+  });
+
+  it('keeps contextual emoji guidance consistent in deep answers', () => {
+    expect(KAVORA_LONGFORM_WRITING_RULES).toContain('social or emotional turns');
+    expect(KAVORA_LONGFORM_WRITING_RULES).toContain(
+      'formal or analytical long-form writing emoji-free by default',
+    );
+    expect(KAVORA_LONGFORM_WRITING_RULES).not.toContain('or emoji');
+  });
+
   it('tailors tone and depth to what the user is actually asking', () => {
-    expect(KAVORA_SYSTEM_PROMPT.toLowerCase()).toContain("matching the user's language, request, and context");
+    expect(KAVORA_SYSTEM_PROMPT.toLowerCase()).toContain(
+      "matching the user's language, request, and context",
+    );
     expect(KAVORA_SYSTEM_PROMPT.toLowerCase()).toContain('state uncertainty');
   });
 
