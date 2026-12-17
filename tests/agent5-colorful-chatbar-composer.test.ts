@@ -276,12 +276,13 @@ describe('high-craft contract (curated prism palette, no emojis, scoped classes)
     }
   });
 
-  it('uses a borderless canvas surface and a diffuse welcome aura, never a prism rim', () => {
+  it('uses a transparent typing area with color confined to the welcome perimeter', () => {
     const css = readSource('src/styles/composer.css');
     expect(css).toContain("[data-welcome-effects='true']::before");
     expect(css).toContain('background: transparent');
     expect(css).toContain('box-shadow: none');
-    expect(css).not.toContain('conic-gradient');
+    expect(css).toContain('conic-gradient(from var(--kv-composer-angle)');
+    expect(css).toContain('mask-composite: exclude');
     expect(css).not.toContain('.kv-prism-rim');
   });
 

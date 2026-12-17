@@ -29,8 +29,8 @@ describe('welcome-only ambient color', () => {
     expect(composer).toContain("[data-welcome-effects='true']::before");
     expect(composer).toContain("[data-welcome-effects='true']::after");
     expect(composer).toContain('pointer-events: none');
-    expect(composer).not.toContain('conic-gradient');
-    expect(composer).not.toContain('@property --angle');
+    expect(composer).toContain('conic-gradient(from var(--kv-composer-angle)');
+    expect(composer).toContain('@property --kv-composer-angle');
   });
   it('keeps the actual form borderless and canvas-matched', () => {
     const start = shell.indexOf('/* ---------------- Composer surface');
@@ -41,20 +41,21 @@ describe('welcome-only ambient color', () => {
     expect(surface).toContain('box-shadow: none');
     expect(surface).not.toContain('!important');
   });
-  it('makes only the typing area visible and keeps the rainbow subtle', () => {
-    expect(composer).toContain('background: color-mix(in srgb, var(--text) 5%, var(--bg))');
-    expect(composer).toContain('box-shadow: inset 0 0 0 1px var(--border)');
-    expect(composer).toContain('opacity: .18');
-    expect(composer).toContain('opacity: .09');
-    expect(composer).toContain('::before { opacity: .12; }');
-    expect(composer).toContain('::after { opacity: .06; }');
+  it('removes the typing-area box and masks color out of the center', () => {
+    const start = composer.indexOf('.kv-composer-input-wrap {');
+    const inputSurface = composer.slice(start, composer.indexOf('}', start));
+    expect(inputSurface).toContain('background: transparent');
+    expect(inputSurface).toContain('box-shadow: none');
+    expect(inputSurface).not.toContain('inset 0 0');
+    expect(composer).toContain('mask-composite: exclude');
+    expect(composer).toContain('-webkit-mask-composite: xor');
+    expect(composer).toContain('@supports (mask-composite: exclude)');
+    expect(composer).toContain('perspective(800px) rotateX(8deg)');
     expect(composer).not.toContain('caret-color: transparent');
   });
-
-  it('provides static reduced-motion optics and bounded mobile blur', () => {
-    expect(composer).toContain('.kv-composer-root::before, .kv-composer-root::after { animation: none !important; }');
-    expect(composer).toContain('filter: blur(16px)');
-    expect(composer).toContain('box-shadow: inset 0 0 0 1px var(--brand)');
-    expect(composer).not.toContain('.kv-composer-input-wrap:has(.kv-composer-input:focus-visible)::after');
+  it('keeps reduced-motion borders static and preserves keyboard focus', () => {
+    expect(composer).toContain('animation: none !important; transform: none;');
+    expect(composer).toContain('outline: 2px solid var(--brand)');
+    expect(composer).toContain('pointer-events: none');
   });
 });
