@@ -246,10 +246,22 @@ export const MessageTurn = memo(function MessageTurn({
   // is cheaper than the memo bookkeeping. The status-area conflicts go along
   // so the optimistic thinking placeholder only appears when nothing else
   // (PDF, search, research, plugin) owns the slot.
+  // The route names a silent wait (`status` frames) and escalates it once the
+  // plan's first-token target and budget pass. It owns the status slot while it
+  // is live — before any answer text and before any other indicator — so the
+  // turn never shows a bare skeleton and a named wait at the same time.
+  const statusLine =
+    streaming && !hasContent && !pdfReading && !showSearchIndicator && !researchInFlight
+      ? message.statusLine
+      : undefined;
   const parts = buildElementsParts(message, {
     streaming,
     suppressOptimisticThinking:
-      pdfReading || showSearchIndicator || researchInFlight || showToolActivity,
+      Boolean(statusLine) ||
+      pdfReading ||
+      showSearchIndicator ||
+      researchInFlight ||
+      showToolActivity,
   });
   const reasoningPart = parts.find(
     (part): part is ElementsReasoningPart => part.type === 'reasoning',
@@ -312,6 +324,20 @@ export const MessageTurn = memo(function MessageTurn({
             focusable="false"
           />
           <span>Gemini is reading the PDF... this may take a minute.</span>
+        </div>
+      )}
+      {statusLine && (
+        <div
+          className="kv-status-line"
+          data-status-line={statusLine.phase}
+          data-streaming-indicator="true"
+        >
+          <Loader2
+            className="kv-status-line-spinner animate-spin"
+            aria-hidden="true"
+            focusable="false"
+          />
+          <span>{statusLine.message}</span>
         </div>
       )}
       {/* AI Elements presentation layer: reasoning → tools → text, in the

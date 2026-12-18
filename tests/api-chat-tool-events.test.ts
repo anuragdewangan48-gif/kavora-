@@ -367,9 +367,15 @@ describe('streamed tool states', () => {
 
       // No fake timer is advanced: the context task is deliberately gated, so
       // only an immediate flush can make this read resolve with the activity.
-      const activityRead = reader.read();
-      const { value } = await activityRead;
-      const activity = decoder.decode(value);
+      // The route may name the wait ("Waiting for …") before the first tool
+      // frame, so read frames until the activity arrives instead of assuming it
+      // is the very next chunk.
+      let activity = '';
+      for (let read = 0; read < 3 && !activity.includes('"type":"tool_start"'); read += 1) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        activity += decoder.decode(value);
+      }
       expect(activity).toContain('"type":"tool_start"');
       expect(activity).toContain('"name":"github.issues.list"');
     } finally {

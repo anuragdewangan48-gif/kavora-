@@ -56,6 +56,21 @@ export type ChatStreamEvent =
   | DeepResearchEvent
   | { type: 'reasoning'; step: string }
   | { type: 'thought_start' }
+  /**
+   * Pre-first-token progress from the route, so a silent wait is named instead
+   * of implied by a bare sweep: `waiting` is sent with the first frame,
+   * `still-waiting` when the plan's first-token target passes, and `slow` when
+   * the lane has burned its whole first-token budget. `message` is fixed,
+   * server-authored copy (model label only — never prompt or provider text) and
+   * the client drops the line the moment real output arrives.
+   */
+  | {
+      type: 'status';
+      phase: 'waiting' | 'still-waiting' | 'slow';
+      message: string;
+      /** Milliseconds since the route accepted the turn. */
+      elapsedMs: number;
+    }
   | {
       type: 'search';
       status: 'searching' | 'synthesizing' | 'complete' | 'error';

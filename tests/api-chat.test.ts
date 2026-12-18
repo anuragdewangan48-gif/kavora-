@@ -82,7 +82,10 @@ describe('POST /api/chat', () => {
     // Even while the upstream LLM provider promise has NOT resolved yet, the
     // initial SSE flush arrives immediately on the response stream.
     const first = await reader.read();
-    expect(new TextDecoder().decode(first.value)).toBe(': ready\n\n');
+    const firstChunk = new TextDecoder().decode(first.value);
+    // The ready comment is still the very first thing on the wire; the named
+    // wait frame shares that flush or follows it immediately.
+    expect(firstChunk.startsWith(': ready\n\n')).toBe(true);
     expect(upstreamCalled).toHaveBeenCalledTimes(1);
 
     releaseUpstream(
@@ -90,9 +93,17 @@ describe('POST /api/chat', () => {
         `data: ${JSON.stringify({ choices: [{ delta: { content: '<thought>Check.</thought>Done.' } }] })}\n\ndata: [DONE]\n\n`,
       ),
     );
-    const second = await reader.read();
-    expect(new TextDecoder().decode(second.value)).toContain('Done.');
-    expect(new TextDecoder().decode(second.value)).not.toContain('Check.');
+    // The answer may arrive after the named-wait frame, so collect frames until
+    // the text shows up instead of assuming it is the very next chunk.
+    let delivered = firstChunk;
+    for (let read = 0; read < 4 && !delivered.includes('Done.'); read += 1) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      delivered += new TextDecoder().decode(value);
+    }
+    expect(delivered).toContain('Done.');
+    expect(delivered).not.toContain('Check.');
+    expect(delivered).toContain('"phase":"waiting"');
     await reader.cancel();
   });
 
@@ -144,7 +155,12 @@ describe('POST /api/chat', () => {
         ),
       ),
     );
-    expect(events).toEqual([
+    // The turn names its wait before the engine rejects the lane; that progress
+    // frame is the only addition — the failure contract itself is unchanged.
+    expect(events.filter((event) => event.type === 'status')).toEqual([
+      expect.objectContaining({ phase: 'waiting', type: 'status' }),
+    ]);
+    expect(events.filter((event) => event.type !== 'status')).toEqual([
       {
         type: 'error',
         code: 'reasoning_unavailable',

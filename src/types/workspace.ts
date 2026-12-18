@@ -41,6 +41,17 @@ export type MessageError = {
 };
 
 /**
+ * The named pre-first-token wait: which phase of it the turn is in, the fixed
+ * copy the route authored for it, and how long the route had been waiting when
+ * that copy was written.
+ */
+export type MessageStatusLine = {
+  phase: 'waiting' | 'still-waiting' | 'slow';
+  message: string;
+  elapsedMs: number;
+};
+
+/**
  * One connected-plugin tool the turn actually ran. Streamed live as
  * `tool_start` / `tool_result` frames; the label and state are server-supplied,
  * so nothing here is derived from model output or provider payloads.
@@ -75,6 +86,13 @@ export type Message = {
   error?: MessageError;
   /** Transient assistant activity shown while Gemini ingests a native PDF. */
   pdfReading?: boolean;
+  /**
+   * Pre-first-token progress streamed by the route (`status` frame): the named
+   * wait, escalated once the plan's first-token target and budget pass. Only
+   * rendered while the turn is still streaming with no answer text, and cleared
+   * as soon as real output arrives, so it never describes a finished turn.
+   */
+  statusLine?: MessageStatusLine;
   /** User turns: the Web Search mode the turn was sent with (restored on edit/retry). */
   webSearch?: boolean;
   /** User turns: the Deep Research mode the turn was sent with (restored on edit/retry). */

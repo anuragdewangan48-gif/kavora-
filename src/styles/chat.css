@@ -644,6 +644,36 @@
   flex: 0 0 auto;
 }
 
+/* Named pre-first-token wait (`status` frames). Same geometry as the PDF line so
+   the status slot never shifts when another indicator takes it over; only the
+   escalation phase changes the tone, never the layout. */
+.kv-status-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 24px;
+  color: var(--text-muted);
+  font-size: 14px;
+  line-height: 20px;
+}
+
+.kv-status-line-spinner {
+  width: 16px;
+  height: 16px;
+  flex: 0 0 auto;
+}
+
+/* Past the plan's first-token target: quieter, not alarming. */
+.kv-status-line[data-status-line='still-waiting'] {
+  opacity: 0.85;
+}
+
+/* Past the lane's whole first-token budget: the line now offers the way out. */
+.kv-status-line[data-status-line='slow'] {
+  color: var(--text);
+  opacity: 0.9;
+}
+
 /* --------------------------------------------------------------------------
    Reasoning disclosure
    -------------------------------------------------------------------------- */

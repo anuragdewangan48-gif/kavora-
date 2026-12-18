@@ -1502,6 +1502,19 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
           ...m,
           research: fn({ ...initialResearchState(), ...(m.research ?? {}) }),
         }));
+      /**
+       * Drop the named pre-first-token wait once the turn produces anything of
+       * its own (answer text, a thought block, reasoning steps, a running tool).
+       * The patch returns the same object when there is nothing to clear, so a
+       * settled turn costs no re-render.
+       */
+      const clearStatusLine = () =>
+        patchMessage(threadId, replyId, (m) => {
+          if (!m.statusLine) return m;
+          const cleared: Message = { ...m };
+          delete cleared.statusLine;
+          return cleared;
+        });
 
       const canBatchRaf = !isUnitTestEnvironment() && typeof requestAnimationFrame === 'function';
 
@@ -2025,7 +2038,33 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
               return;
             }
             switch (event.type) {
+              case 'status': {
+                // The named pre-first-token wait, in fixed server copy. Later
+                // phases replace earlier ones, and nothing is shown once the
+                // turn has text of its own.
+                if (receivedText) break;
+                const { phase, message: statusMessage, elapsedMs } = event;
+                if (
+                  (phase !== 'waiting' && phase !== 'still-waiting' && phase !== 'slow') ||
+                  typeof statusMessage !== 'string' ||
+                  !statusMessage.trim()
+                ) {
+                  break;
+                }
+                const copy = statusMessage.trim();
+                const waitedMs =
+                  typeof elapsedMs === 'number' && Number.isFinite(elapsedMs)
+                    ? Math.max(0, elapsedMs)
+                    : 0;
+                flushPendingDelta();
+                patchMessage(threadId, replyId, (m) => {
+                  if (receivedText) return m;
+                  return { ...m, statusLine: { phase, message: copy, elapsedMs: waitedMs } };
+                });
+                break;
+              }
               case 'thought_start':
+                clearStatusLine();
                 if (!deepResearch && (extended || webSearch) && thoughtStartedAt === null) {
                   thoughtStartedAt = Date.now();
                 }
@@ -2042,6 +2081,7 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
                 sealThought();
                 break;
               case 'reasoning':
+                clearStatusLine();
                 flushPendingDelta();
                 patchMessage(threadId, replyId, (m) => ({
                   ...m,
@@ -2053,6 +2093,7 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
                 // "Checking GitHub…" instead of an unexplained wait.
                 const activity = readToolStart(event);
                 if (!activity) break;
+                clearStatusLine();
                 flushPendingDelta();
                 activeToolNames.add(activity.name);
                 resetIdleWatchdog();
@@ -2086,6 +2127,7 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
               case 'delta': {
                 const content = event.content;
                 if (!content) break;
+                clearStatusLine();
                 clearPdfReading();
                 providerText += content;
                 if (prefixFilter) {
@@ -2285,6 +2327,7 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
               case 'done':
                 flushPendingDelta();
                 sealThought();
+                clearStatusLine();
                 break;
             }
           },
@@ -2304,6 +2347,7 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
       } catch (error) {
         flushPendingDelta();
         sealThought();
+        clearStatusLine();
         if (generationRef.current !== gen) return;
         clearPdfReading();
         if (errored) {

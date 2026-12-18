@@ -24,6 +24,24 @@ records the mechanisms and the contracts that keep them intact.
 - **On-demand dialogs.** `CommandPalette` and `ShortcutsDialog` are `React.lazy`
   chunks loaded when first opened, keeping their code out of the initial load.
 
+## Perceived latency (the named wait)
+
+- **The wait is named, not implied.** `/api/chat` writes a `status` frame in the
+  same turn as the `: ready` comment, so a silent lane shows
+  `Waiting for <model>…` instead of an anonymous sweep. Escalations ride the
+  same plan the engine uses for failover: `still-waiting` at
+  `plan.firstTokenTargetMs`, `slow` (which offers Stop and retry) at
+  `plan.firstTokenMs`. The line clears on the first real chunk, thought block,
+  reasoning step or running tool — and PDF and Web Search turns keep their own
+  progress copy instead.
+- **One indicator per turn.** The wait line sets `data-streaming-indicator` and
+  suppresses the optimistic reasoning skeleton while it is live
+  (`suppressOptimisticThinking`), so the two can never stack.
+- **Latency is traced per turn.** The route logs one credential-free
+  `[chat] turn latency` line with `firstContentMs` (time to first content) and
+  `totalMs`, so a regression is attributable to the wait or the decode without
+  adding a tracing dependency.
+
 ## Scrolling (`src/components/chat/scroll-follow.ts`)
 
 - Auto-follow is a **frame-rate-independent exponential glide** (`glideStep`):
