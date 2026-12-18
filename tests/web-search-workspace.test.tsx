@@ -227,10 +227,13 @@ describe('search execution and sources', () => {
       SOURCES[0]!.url,
     );
     expect(answer).not.toHaveTextContent(summary);
-    // The thinking block is fully expanded by default; only a manual click hides it.
+    // The approach lives in the Reasoning card: it auto-collapses once the
+    // answer lands, and the live-timer trigger reopens it on demand.
+    const trigger = screen.getByRole('button', { name: /Thought for|Thinking/ });
+    if (trigger.getAttribute('aria-expanded') === 'false') {
+      fireEvent.click(trigger);
+    }
     expect(screen.getByText(summary)).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: /Thought Process/ }));
-    expect(screen.queryByText(summary)).toBeNull();
   });
 
   it('stops an in-flight search without leaving a spinning status behind', async () => {

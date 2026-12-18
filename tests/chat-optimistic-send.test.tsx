@@ -107,8 +107,8 @@ describe('optimistic send', () => {
     expect(messages[1]).toMatchObject({ role: 'assistant', content: '', status: 'streaming' });
     expect(result.current.streaming).toBe(true);
 
-    // Rendering MessageList in the same tick immediately shows the expanded
-    // ThinkingBlock with pulsing "Thinking...", then replaces it on thought_delta.
+    // Rendering MessageList in the same tick immediately shows the open
+    // reasoning card with "Thinking...", then replaces it on thought_delta.
     const noop = () => {};
     const view = render(
       createElement(MessageList, {
@@ -121,10 +121,11 @@ describe('optimistic send', () => {
     const userTurn = view.getByRole('article', { name: 'Your message' });
     expect(userTurn).toHaveTextContent('Summarize the repo');
     expect(userTurn.nextElementSibling).toHaveAttribute('data-status', 'streaming');
-    expect(view.container.querySelector('.kv-msg-thought')).toHaveAttribute('data-open', 'true');
-    expect(view.container.querySelector('[data-thinking-skeleton="true"]')?.textContent).toBe(
-      'Thinking...',
+    const thinking = view.container.querySelector(
+      '.message-turn > [data-slot="collapsible"]:not([data-tool])',
     );
+    expect(thinking).toHaveAttribute('data-state', 'open');
+    expect(thinking).toHaveTextContent('Thinking...');
     view.unmount();
 
     await act(async () => {

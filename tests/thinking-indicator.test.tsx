@@ -41,22 +41,22 @@ function renderList(messages: Message[]) {
 const countActiveIndicators = (container: HTMLElement) =>
   container.querySelectorAll('[data-streaming-indicator="true"]').length;
 
-const thinkingIndicator = (container: HTMLElement) => container.querySelector('.kv-msg-thought');
+// The MessageList pre-send placeholder: still Kavora's own ThinkingBlock.
+const pendingBlock = (container: HTMLElement) => container.querySelector('.kv-msg-thought');
+// The MessageTurn thinking state: now the AI Elements Reasoning card.
+const reasoningBlock = (container: HTMLElement) =>
+  container.querySelector('.message-turn > [data-slot="collapsible"]:not([data-tool])');
 
 describe('MessageTurn thinking indicator', () => {
-  it('renders an expanded ThinkingBlock with pulsing "Thinking..." before the first token', () => {
+  it('renders the open reasoning card with "Thinking..." before the first token', () => {
     const { container } = renderTurn(streamingMessage());
 
-    const indicator = thinkingIndicator(container);
+    const indicator = reasoningBlock(container);
     expect(indicator).not.toBeNull();
     expect(indicator).toHaveAttribute('data-streaming-indicator', 'true');
-    expect(indicator).toHaveAttribute('data-active', 'true');
-    expect(indicator).toHaveAttribute('data-open', 'true');
+    expect(indicator).toHaveAttribute('data-state', 'open');
     expect(indicator).not.toHaveTextContent('Thinking Process');
     expect(indicator).toHaveTextContent('Thinking...');
-    expect(container.querySelector('[data-thinking-skeleton="true"]')).toHaveTextContent(
-      'Thinking...',
-    );
 
     // Not a second live region (MessageList's sr-only status owns that), and
     // not hidden either, so the word stays reachable when navigating by content.
@@ -77,7 +77,7 @@ describe('MessageTurn thinking indicator', () => {
     expect(
       screen.getByText('Gemini is reading the PDF... this may take a minute.'),
     ).toBeInTheDocument();
-    expect(thinkingIndicator(container)).toBeNull();
+    expect(reasoningBlock(container)).toBeNull();
     expect(countActiveIndicators(container)).toBe(1);
   });
 
@@ -117,7 +117,7 @@ describe('MessageTurn thinking indicator', () => {
 
   it('removes the optimistic placeholder as soon as the first answer text arrives without thought', () => {
     const { container, rerender } = renderTurn(streamingMessage());
-    expect(thinkingIndicator(container)).not.toBeNull();
+    expect(reasoningBlock(container)).not.toBeNull();
     expect(countActiveIndicators(container)).toBe(1);
 
     rerender(
@@ -129,7 +129,7 @@ describe('MessageTurn thinking indicator', () => {
       }),
     );
 
-    expect(thinkingIndicator(container)).toBeNull();
+    expect(reasoningBlock(container)).toBeNull();
     // The streaming prose takes over the single active-indicator slot.
     expect(countActiveIndicators(container)).toBe(1);
   });
@@ -144,10 +144,10 @@ describe('MessageTurn thinking indicator', () => {
     const { container, rerender } = renderTurn(
       streamingMessage({ content: 'Checking now.', tools: [running] }),
     );
-    // The named activity line replaces the generic sweep: the turn never shows
+    // The named activity card replaces the generic sweep: the turn never shows
     // two competing "something is happening" markers for the same wait.
-    expect(container.querySelectorAll('[data-tool-activity="running"]')).toHaveLength(1);
-    expect(thinkingIndicator(container)).toBeNull();
+    expect(container.querySelectorAll('[data-tool="plugin_github_repos_list"]')).toHaveLength(1);
+    expect(reasoningBlock(container)).toBeNull();
     rerender(
       createElement(MessageTurn, {
         message: streamingMessage({
@@ -159,19 +159,21 @@ describe('MessageTurn thinking indicator', () => {
         onBranch: noop,
       }),
     );
-    expect(container.querySelector('[data-tool-activity="running"]')).toBeNull();
+    expect(container.querySelector('[data-tool="plugin_github_repos_list"]')).toHaveTextContent(
+      'Completed',
+    );
     // The streaming prose keeps the single active-indicator slot.
     expect(countActiveIndicators(container)).toBe(1);
   });
 
   it('stays hidden for a streaming message that is no longer the active stream', () => {
     const { container } = renderTurn(streamingMessage(), { isActiveStream: false });
-    expect(thinkingIndicator(container)).toBeNull();
+    expect(reasoningBlock(container)).toBeNull();
   });
 
   it('does not render for a completed turn', () => {
     const { container } = renderTurn(streamingMessage({ content: 'Done.', status: 'complete' }));
-    expect(thinkingIndicator(container)).toBeNull();
+    expect(reasoningBlock(container)).toBeNull();
   });
 
   it('never competes with the Web Search progress line', () => {
@@ -179,7 +181,7 @@ describe('MessageTurn thinking indicator', () => {
       streamingMessage({ search: { status: 'searching', sources: [] } }),
     );
 
-    expect(thinkingIndicator(container)).toBeNull();
+    expect(reasoningBlock(container)).toBeNull();
     expect(screen.getByRole('status')).toHaveTextContent(/Searching the web/);
     expect(countActiveIndicators(container)).toBe(1);
   });
@@ -187,7 +189,7 @@ describe('MessageTurn thinking indicator', () => {
   it('never competes with the Deep Research progress panel', () => {
     const { container } = renderTurn(streamingMessage({ research: { status: 'planning' } }));
 
-    expect(thinkingIndicator(container)).toBeNull();
+    expect(reasoningBlock(container)).toBeNull();
     expect(countActiveIndicators(container)).toBe(1);
   });
 });
@@ -212,14 +214,15 @@ describe('thinking indicator across a generation', () => {
 
     // Phase 1: request sent, no assistant message yet (pending placeholder).
     const { container, rerender } = renderList([user]);
-    expect(thinkingIndicator(container)).not.toBeNull();
-    expect(thinkingIndicator(container)).toHaveAttribute('data-open', 'true');
-    expect(thinkingIndicator(container)).toHaveTextContent('Thinking...');
+    expect(pendingBlock(container)).not.toBeNull();
+    expect(pendingBlock(container)).toHaveAttribute('data-open', 'true');
+    expect(pendingBlock(container)).toHaveTextContent('Thinking...');
     expect(countActiveIndicators(container)).toBe(1);
     expect(screen.getAllByRole('status')).toHaveLength(1);
     expect(screen.getByRole('status')).toHaveTextContent('Kavora is responding');
 
-    // Phase 2: assistant placeholder created, still no text (MessageTurn).
+    // Phase 2: assistant placeholder created, still no text (MessageTurn's
+    // optimistic reasoning card takes over the slot from the pending block).
     rerender(
       createElement(MessageList, {
         messages: [user, streamingMessage()],
@@ -228,9 +231,11 @@ describe('thinking indicator across a generation', () => {
         onBranch: noop,
       }),
     );
-    expect(thinkingIndicator(container)).not.toBeNull();
-    expect(thinkingIndicator(container)).toHaveAttribute('data-open', 'true');
-    expect(thinkingIndicator(container)).toHaveTextContent('Thinking...');
+    expect(pendingBlock(container)).toBeNull();
+    expect(reasoningBlock(container)).not.toBeNull();
+    expect(reasoningBlock(container)).toHaveAttribute('data-state', 'open');
+    expect(reasoningBlock(container)).toHaveAttribute('data-streaming-indicator', 'true');
+    expect(reasoningBlock(container)).toHaveTextContent('Thinking...');
     expect(countActiveIndicators(container)).toBe(1);
     expect(screen.getAllByRole('status')).toHaveLength(1);
 
@@ -243,7 +248,7 @@ describe('thinking indicator across a generation', () => {
         onBranch: noop,
       }),
     );
-    expect(thinkingIndicator(container)).toBeNull();
+    expect(reasoningBlock(container)).toBeNull();
     expect(countActiveIndicators(container)).toBe(1);
     expect(screen.queryByText('Thinking...')).not.toBeInTheDocument();
   });

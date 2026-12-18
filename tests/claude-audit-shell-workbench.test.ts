@@ -228,7 +228,13 @@ describe('Kavora UI Audit — Shell & conversation', () => {
         }),
       );
       expect(countActiveIndicators(thinking.container)).toBe(1);
-      expect(thinking.container.querySelectorAll('.kv-msg-thought')).toHaveLength(1);
+      // The pending ThinkingBlock is gone; MessageTurn's optimistic reasoning
+      // card carries the thinking state for the empty streaming reply.
+      expect(
+        thinking.container.querySelectorAll(
+          '.message-turn > [data-slot="collapsible"]:not([data-tool])',
+        ),
+      ).toHaveLength(1);
       expect(thinking.container.querySelectorAll('.is-streaming')).toHaveLength(0);
       thinking.unmount();
 
@@ -245,7 +251,11 @@ describe('Kavora UI Audit — Shell & conversation', () => {
         }),
       );
       expect(countActiveIndicators(streamingText.container)).toBe(1);
-      expect(streamingText.container.querySelectorAll('.kv-msg-thought')).toHaveLength(0);
+      expect(
+        streamingText.container.querySelectorAll(
+          '.message-turn > [data-slot="collapsible"]:not([data-tool])',
+        ),
+      ).toHaveLength(0);
       expect(streamingText.container.querySelectorAll('.is-streaming')).toHaveLength(0);
       streamingText.unmount();
 
@@ -265,7 +275,11 @@ describe('Kavora UI Audit — Shell & conversation', () => {
         }),
       );
       expect(countActiveIndicators(searching.container)).toBe(1);
-      expect(searching.container.querySelectorAll('.kv-msg-thought')).toHaveLength(0);
+      expect(
+        searching.container.querySelectorAll(
+          '.message-turn > [data-slot="collapsible"]:not([data-tool])',
+        ),
+      ).toHaveLength(0);
       expect(searching.container.querySelectorAll('.is-streaming')).toHaveLength(0);
     });
   });

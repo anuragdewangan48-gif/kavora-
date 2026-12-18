@@ -129,7 +129,7 @@ describe('chat spec', () => {
     expect(container.querySelector('.kv-msg-prose')!.className).not.toContain('is-streaming');
   });
 
-  it('shows the expanded ThinkingBlock with "Thinking..." and no dots before the first token', () => {
+  it('shows the open reasoning card with "Thinking..." and no dots before the first token', () => {
     const { container } = render(
       createElement(MessageList, {
         messages: [
@@ -142,9 +142,10 @@ describe('chat spec', () => {
       }),
     );
     expect(screen.getByText('Thinking...')).toBeInTheDocument();
-    const thinking = container.querySelector('.kv-msg-thought');
-    expect(thinking).toHaveAttribute('data-open', 'true');
-    expect(thinking).toHaveAttribute('data-active', 'true');
+    const thinking = container.querySelector(
+      '.message-turn > [data-slot="collapsible"]:not([data-tool])',
+    );
+    expect(thinking).toHaveAttribute('data-state', 'open');
     expect(thinking).toHaveAttribute('data-streaming-indicator', 'true');
     // Plain content, not a second live region: MessageList's sr-only status
     // ("Kavora is responding") owns the announcement for the whole response.

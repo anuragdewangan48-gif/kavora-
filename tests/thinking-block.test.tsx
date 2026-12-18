@@ -128,9 +128,11 @@ describe('MessageTurn thinking block', () => {
     );
     expect(container.textContent).toContain('Hi!');
     expect(container.textContent).not.toContain('Private deliberation');
-    expect(container.querySelector('.kv-msg-thought')).toBeNull();
+    expect(
+      container.querySelector('.message-turn > [data-slot="collapsible"]:not([data-tool])'),
+    ).toBeNull();
   });
-  it('keeps the thinking block fully expanded above the answer once the turn finished', () => {
+  it('collapses the reasoning above the finished answer; the summary opens on demand', () => {
     const { container } = render(
       turn({
         id: 'a1',
@@ -142,10 +144,16 @@ describe('MessageTurn thinking block', () => {
         status: 'complete',
       }),
     );
-    const root = container.querySelector('.kv-msg-thought')!;
-    expect(root).toHaveAttribute('data-open', 'true');
-    expect(root.textContent).toContain('Thought Process');
-    expect(container.querySelector('.kv-msg-thought-body')!.textContent).toBe(
+    const root = container.querySelector(
+      '.message-turn > [data-slot="collapsible"]:not([data-tool])',
+    )!;
+    // Auto-collapsed once the answer has landed; the live-timer trigger stays.
+    expect(root).toHaveAttribute('data-state', 'closed');
+    expect(root.textContent).toContain('Thought for');
+    expect(root).not.toHaveAttribute('data-streaming-indicator');
+    // A manual click reveals the summary; the prose never carries it.
+    fireEvent.click(root.querySelector('[data-slot="collapsible-trigger"]')!);
+    expect(container.querySelector('[data-slot="collapsible-content"]')!.textContent).toContain(
       'First check the edge cases.',
     );
     expect(container.querySelector('.kv-msg-prose')!.textContent).toContain('The answer is 42.');
@@ -153,7 +161,7 @@ describe('MessageTurn thinking block', () => {
     expect(container.querySelector('.kv-msg-prose')!.textContent).not.toContain('edge cases');
   });
 
-  it('never auto-collapses when the answer starts streaming', () => {
+  it('collapses the reasoning while the answer is already streaming past a sealed thought', () => {
     const { container } = render(
       turn({
         id: 'a1',
@@ -165,13 +173,16 @@ describe('MessageTurn thinking block', () => {
         status: 'streaming',
       }),
     );
-    expect(container.querySelector('.kv-msg-thought')!).toHaveAttribute('data-open', 'true');
-    expect(container.querySelector('.kv-msg-thought-body')!.textContent).toBe(
-      'First check the edge cases.',
-    );
+    const root = container.querySelector(
+      '.message-turn > [data-slot="collapsible"]:not([data-tool])',
+    )!;
+    // The thought is sealed (`thoughtMs`) and the answer is underway: the
+    // block mounts closed instead of covering the streaming prose.
+    expect(root).toHaveAttribute('data-state', 'closed');
+    expect(root.textContent).not.toContain('First check the edge cases');
   });
 
-  it('replaces the generic sweep with the live block while thinking', () => {
+  it('keeps a single live indicator on the reasoning while the thought streams', () => {
     const { container } = render(
       turn({
         id: 'a1',
@@ -182,25 +193,27 @@ describe('MessageTurn thinking block', () => {
         status: 'streaming',
       }),
     );
-    const root = container.querySelector('.kv-msg-thought')!;
-    expect(root).toHaveAttribute('data-active', 'true');
+    const root = container.querySelector(
+      '.message-turn > [data-slot="collapsible"]:not([data-tool])',
+    )!;
     expect(root).toHaveAttribute('data-streaming-indicator', 'true');
+    expect(root).toHaveAttribute('data-state', 'open');
+    expect(root).toHaveTextContent('Thinking...');
     expect(container.querySelector('.kv-msg-thinking')).toBeNull();
     expect(container.querySelectorAll('[data-streaming-indicator="true"]')).toHaveLength(1);
   });
 
-  it('immediately injects an expanded ThinkingBlock with "Thinking..." before the first thought_delta arrives, and replaces it on first thought_delta', () => {
+  it('injects the optimistic reasoning before the first thought_delta, then streams the summary', () => {
     const { container, rerender } = render(
       turn({ id: 'a1', role: 'assistant', content: '', status: 'streaming' }),
     );
-    const root = container.querySelector('.kv-msg-thought')!;
+    const root = container.querySelector(
+      '.message-turn > [data-slot="collapsible"]:not([data-tool])',
+    )!;
     expect(root).not.toBeNull();
-    expect(root).toHaveAttribute('data-open', 'true');
-    expect(root).toHaveAttribute('data-active', 'true');
+    expect(root).toHaveAttribute('data-state', 'open');
     expect(root).toHaveAttribute('data-streaming-indicator', 'true');
-    expect(container.querySelector('[data-thinking-skeleton="true"]')?.textContent).toBe(
-      'Thinking...',
-    );
+    expect(root).toHaveTextContent('Thinking...');
     expect(container.querySelector('.kv-msg-thinking')).toBeNull();
     expect(container.querySelectorAll('[data-streaming-indicator="true"]')).toHaveLength(1);
 
@@ -214,9 +227,9 @@ describe('MessageTurn thinking block', () => {
         status: 'streaming',
       }),
     );
-    expect(container.querySelector('[data-thinking-skeleton="true"]')).toBeNull();
-    expect(container.querySelector('.kv-msg-thought-body')!.textContent).toBe(
+    expect(container.querySelector('[data-slot="collapsible-content"]')).toHaveTextContent(
       'First token of reasoning',
     );
+    expect(container.querySelectorAll('[data-streaming-indicator="true"]')).toHaveLength(1);
   });
 });

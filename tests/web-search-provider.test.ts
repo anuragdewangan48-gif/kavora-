@@ -299,8 +299,8 @@ describe('Tavily adapter and runWebSearch', () => {
     const outcome = await runWebSearch('typescript generics', { useCache: false, fetchImpl });
 
     expect(outcome.ok).toBe(true);
-    expect(WEB_SEARCH_TIMEOUT_MS).toBe(15_000);
-    expect(DEFAULT_TAVILY_TIMEOUT_MS).toBe(15_000);
+    expect(WEB_SEARCH_TIMEOUT_MS).toBe(8_000);
+    expect(DEFAULT_TAVILY_TIMEOUT_MS).toBe(8_000);
     expect(WEB_SEARCH_FETCH_COUNT).toBe(6);
     expect(DEFAULT_TAVILY_MAX_RESULTS).toBe(6);
 
@@ -335,7 +335,9 @@ describe('Tavily adapter and runWebSearch', () => {
     ['election news in 2016', 'general', undefined],
   ])('respects the requested time scope for %j', async (query, topic, timeRange) => {
     const fetchImpl = vi.fn<typeof fetch>().mockResolvedValue(tavilyResponse([sampleResult()]));
-    expect(await runWebSearch(query, { apiKey: KEY, useCache: false, fetchImpl })).toMatchObject({ ok: true });
+    expect(await runWebSearch(query, { apiKey: KEY, useCache: false, fetchImpl })).toMatchObject({
+      ok: true,
+    });
     const body = JSON.parse(String(fetchImpl.mock.calls[0][1]?.body));
     expect(body.topic).toBe(topic);
     if (timeRange) expect(body.time_range).toBe(timeRange);
@@ -540,23 +542,72 @@ describe('long search prompts and transport recovery', () => {
 
 describe('precision reranking', () => {
   it('promotes matching entities over provider-first substring collisions', () => {
-    const sources = normalizeHits([
-      { rank: 0, title: 'Pineapple orchard', url: 'https://example.com/fruit', snippet: 'Orchard guide. '.repeat(10), pageDate: undefined },
-      { rank: 5, title: 'Apple M4 specifications', url: 'https://support.apple.com/m4', snippet: 'Apple M4 chip technical specifications.', pageDate: undefined },
-    ], 'Apple M4 specifications');
+    const sources = normalizeHits(
+      [
+        {
+          rank: 0,
+          title: 'Pineapple orchard',
+          url: 'https://example.com/fruit',
+          snippet: 'Orchard guide. '.repeat(10),
+          pageDate: undefined,
+        },
+        {
+          rank: 5,
+          title: 'Apple M4 specifications',
+          url: 'https://support.apple.com/m4',
+          snippet: 'Apple M4 chip technical specifications.',
+          pageDate: undefined,
+        },
+      ],
+      'Apple M4 specifications',
+    );
     expect(sources[0].url).toBe('https://support.apple.com/m4');
   });
   it('selects independent domains before equally relevant same-domain pages', () => {
-    const hits = Array.from({ length: 5 }, (_, rank) => ({ rank, title: 'Nimbus battery validation', url: `https://vendor.example.com/report-${rank}`, snippet: 'Nimbus battery validation measured energy density.', pageDate: undefined }));
-    const sources = normalizeHits([...hits, { rank: 5, title: 'Nimbus battery validation', url: 'https://lab.example.org/report', snippet: 'Nimbus battery validation measured energy density independently.', pageDate: undefined }], 'Nimbus battery validation');
-    expect(sources.slice(0, 3).some(source => source.domain === 'lab.example.org')).toBe(true);
+    const hits = Array.from({ length: 5 }, (_, rank) => ({
+      rank,
+      title: 'Nimbus battery validation',
+      url: `https://vendor.example.com/report-${rank}`,
+      snippet: 'Nimbus battery validation measured energy density.',
+      pageDate: undefined,
+    }));
+    const sources = normalizeHits(
+      [
+        ...hits,
+        {
+          rank: 5,
+          title: 'Nimbus battery validation',
+          url: 'https://lab.example.org/report',
+          snippet: 'Nimbus battery validation measured energy density independently.',
+          pageDate: undefined,
+        },
+      ],
+      'Nimbus battery validation',
+    );
+    expect(sources.slice(0, 3).some((source) => source.domain === 'lab.example.org')).toBe(true);
   });
   it('collapses exact syndicated snippets instead of counting them as corroboration', () => {
-    const snippet = 'Nimbus battery validation measured 412 watt-hours per kilogram during a controlled laboratory assessment with published test methods.';
-    const sources = normalizeHits([
-      { rank: 0, title: 'Nimbus validation report', url: 'https://example.com/report', snippet, pageDate: undefined },
-      { rank: 1, title: 'Nimbus validation copy', url: 'https://mirror.example.org/report', snippet, pageDate: undefined },
-    ], 'Nimbus validation');
+    const snippet =
+      'Nimbus battery validation measured 412 watt-hours per kilogram during a controlled laboratory assessment with published test methods.';
+    const sources = normalizeHits(
+      [
+        {
+          rank: 0,
+          title: 'Nimbus validation report',
+          url: 'https://example.com/report',
+          snippet,
+          pageDate: undefined,
+        },
+        {
+          rank: 1,
+          title: 'Nimbus validation copy',
+          url: 'https://mirror.example.org/report',
+          snippet,
+          pageDate: undefined,
+        },
+      ],
+      'Nimbus validation',
+    );
     expect(sources).toHaveLength(1);
   });
 });

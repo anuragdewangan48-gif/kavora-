@@ -1,6 +1,18 @@
 @import './../styles/tokens.css';
 @import 'tailwindcss';
 @import 'tw-animate-css';
+
+/* Streamdown (the AI Elements MessageResponse renderer) ships its utility
+   classes inside JS bundles in node_modules, which Tailwind v4 does not scan
+   automatically. One directory line per installed Streamdown package (a
+   `dist` directory keeps the glob free of a `/*` sequence, which the
+   globals.css balance audit's comment stripper would read as a comment
+   opener). */
+@source '../../node_modules/streamdown/dist';
+@source '../../node_modules/@streamdown/code/dist';
+@source '../../node_modules/@streamdown/cjk/dist';
+@source '../../node_modules/@streamdown/math/dist';
+@source '../../node_modules/@streamdown/mermaid/dist';
 @import '../styles/shell.css';
 @import '../styles/premium.css';
 @import '../styles/plugins.css';
