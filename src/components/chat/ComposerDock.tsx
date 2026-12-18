@@ -1,5 +1,6 @@
 'use client';
 import '@/styles/composer.css';
+import Image from 'next/image';
 import '@/lib/ai/model-picker.css';
 import { memo, useCallback, useEffect, useRef, useState } from 'react';
 import {
@@ -774,6 +775,8 @@ export const ComposerDock = memo(function ComposerDock({
             )}
             <span className="kv-composer-model-wrap">
               <DropdownMenu
+                align="end"
+                contentClassName="kv-model-menu"
                 trigger={
                   <button
                     type="button"
@@ -784,6 +787,15 @@ export const ComposerDock = memo(function ComposerDock({
                     disabled={streaming}
                     className="kv-composer-model-btn"
                   >
+                    <Image
+                      width={16}
+                      height={16}
+                      unoptimized
+                      className="kv-model-logo-trigger"
+                      src={`/model-logos/${MODELS.find((model) => model.id === modelId)?.logo ?? 'gemini'}.svg`}
+                      alt=""
+                      aria-hidden="true"
+                    />
                     <span id="kv-composer-active-model" className="kv-composer-model-name">
                       {activeModelName}
                     </span>
@@ -812,7 +824,21 @@ export const ComposerDock = memo(function ComposerDock({
                     <div key={category} className="kv-model-category">
                       <div className="kv-model-category-title">{category}</div>
                       {categoryModels.map((model) => (
-                        <MenuItem key={model.id} onSelect={() => handleSelectModel(model.id)}>
+                        <MenuItem
+                          key={model.id}
+                          className="kv-model-menu-item"
+                          selected={model.id === modelId}
+                          onSelect={() => handleSelectModel(model.id)}
+                        >
+                          <Image
+                            width={24}
+                            height={24}
+                            unoptimized
+                            className="kv-model-logo"
+                            src={`/model-logos/${model.logo}.svg`}
+                            alt=""
+                            aria-hidden="true"
+                          />
                           <span className="kv-model-option">
                             <span className="kv-model-name">{model.label}</span>
                             <small className="kv-model-badge">{model.badge}</small>

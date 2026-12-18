@@ -1,0 +1,1 @@
+Logo SVG assets in this directory were sourced from @lobehub/icons-static-svg v1.107.0 (MIT license), which packages third-party brand marks. Each logo remains the property of its respective owner and is used to identify the model maker/provider.

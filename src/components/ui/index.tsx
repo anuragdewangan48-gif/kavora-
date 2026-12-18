@@ -79,21 +79,21 @@ export function Dialog({
     </D.Root>
   );
 }
-export function DropdownMenu({ trigger, children }: { trigger: ReactNode; children: ReactNode }) {
+export function DropdownMenu({ trigger, children, align = 'start', contentClassName = '' }: { trigger: ReactNode; children: ReactNode; align?: 'start' | 'center' | 'end'; contentClassName?: string }) {
   return (
     <M.Root>
       <M.Trigger asChild>{trigger}</M.Trigger>
       <M.Portal>
-        <M.Content className="menu kv-menu" align="start" sideOffset={6}>
+        <M.Content className={`menu kv-menu ${contentClassName}`} align={align} sideOffset={6} collisionPadding={12}>
           {children}
         </M.Content>
       </M.Portal>
     </M.Root>
   );
 }
-export function MenuItem({ children, onSelect }: { children: ReactNode; onSelect: () => void }) {
+export function MenuItem({ children, onSelect, className = '', selected }: { children: ReactNode; onSelect: () => void; className?: string; selected?: boolean }) {
   return (
-    <M.Item className="menu-item kv-menu-item" onSelect={onSelect}>
+    <M.Item className={`menu-item kv-menu-item ${className}`} data-selected={selected ? 'true' : undefined} onSelect={onSelect}>
       {children}
     </M.Item>
   );
