@@ -39,6 +39,20 @@ export const PAGE_FETCH_MAX_BYTES = 1_000_000;
 export const PAGE_FETCH_MAX_REDIRECTS = 3;
 export const PAGE_FETCH_MAX_TEXT_CHARS = 24_000;
 
+/**
+ * Node can expose a missing/zero status for an incomplete upstream response.
+ * The Fetch Response constructor rejects status 0, so normalize invalid values
+ * to a gateway error instead of throwing out of the page-reading pipeline.
+ */
+export function normalizeFetchResponseStatus(statusCode: number | undefined): number {
+  return typeof statusCode === 'number' &&
+    Number.isInteger(statusCode) &&
+    statusCode >= 200 &&
+    statusCode <= 599
+    ? statusCode
+    : 502;
+}
+
 export type PageFetchError =
   | 'invalid_url'
   | 'forbidden_host'
@@ -441,7 +455,7 @@ async function fetchPinned(target: ValidatedTarget, signal: AbortSignal): Promis
         else if (value !== undefined) headers.set(name, value);
       }
       // Fetch Response disallows bodies on these statuses.
-      const status = res.statusCode ?? 502;
+      const status = normalizeFetchResponseStatus(res.statusCode);
       if (status === 204 || status === 205 || status === 304) {
         res.resume();
         resolve(new Response(null, { status, headers }));

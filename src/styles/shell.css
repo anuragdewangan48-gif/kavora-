@@ -1428,6 +1428,18 @@
   }
 }
 
+/* Touch-first devices may request desktop-site layout, widening the CSS viewport.
+   Keep navigation drawer-based even when the reported width exceeds 767px. */
+@media (pointer: coarse) {
+  .kv-shell .desktop-sidebar {
+    display: none !important;
+  }
+
+  .kv-shell .kv-mobile-only {
+    display: inline-flex !important;
+  }
+}
+
 /* Touch controls receive 44px targets without turning inline prose links or
    footnote citations into block-sized hit areas (WCAG's inline exception). */
 @media (pointer: coarse) {

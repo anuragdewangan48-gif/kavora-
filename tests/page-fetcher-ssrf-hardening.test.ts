@@ -20,6 +20,7 @@ import {
   PAGE_FETCH_ALLOWED_PORTS,
   fetchFullPage,
   isAllowedFetchPort,
+  normalizeFetchResponseStatus,
 } from '@/server/search/page-fetcher';
 
 const PUBLIC_LOOKUP = async () => ['93.184.216.34'];
@@ -34,6 +35,21 @@ function htmlResponse(body = ARTICLE_HTML) {
     headers: { 'content-type': 'text/html; charset=utf-8' },
   });
 }
+
+describe('upstream response status normalization', () => {
+  it.each([
+    [200, 200],
+    [404, 404],
+    [599, 599],
+    [undefined, 502],
+    [0, 502],
+    [100, 502],
+    [600, 502],
+    [200.5, 502],
+  ])('normalizes %s to a valid Fetch status', (input, expected) => {
+    expect(normalizeFetchResponseStatus(input)).toBe(expected);
+  });
+});
 
 describe('port policy', () => {
   it('only allows the documented web ports', () => {

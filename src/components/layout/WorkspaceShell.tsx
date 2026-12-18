@@ -86,7 +86,8 @@ function WorkspaceShellContent({ privateMode, onTogglePrivate, initialDraft = ''
   const [collapsed, setCollapsed] = useState(false);
 
   useEffect(() => {
-    if (isTabletViewport()) {
+    const touchPrimary = window.matchMedia?.('(pointer: coarse)').matches ?? false;
+    if (isTabletViewport() || touchPrimary) {
       // eslint-disable-next-line react-hooks/set-state-in-effect
       setCollapsed(true);
     }
@@ -178,7 +179,8 @@ function WorkspaceShellContent({ privateMode, onTogglePrivate, initialDraft = ''
   ]);
 
   const toggle = useCallback(() => {
-    if (window.innerWidth < 768) setDrawer((v) => !v);
+    const touchPrimary = window.matchMedia?.('(pointer: coarse)').matches ?? false;
+    if (window.innerWidth < 768 || touchPrimary) setDrawer((v) => !v);
     else setCollapsed((v) => !v);
   }, []);
 

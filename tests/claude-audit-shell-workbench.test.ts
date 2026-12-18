@@ -310,9 +310,11 @@ describe('Kavora UI Audit — Shell & conversation', () => {
         value: (query: string) => {
           const minWidth = /\(min-width:\s*(\d+)px\)/.exec(query)?.[1];
           const maxWidth = /\(max-width:\s*(\d+)px\)/.exec(query)?.[1];
+          const isCoarsePointer = query.includes('(pointer: coarse)');
           const matches =
             (!minWidth || window.innerWidth >= Number(minWidth)) &&
-            (!maxWidth || window.innerWidth <= Number(maxWidth));
+            (!maxWidth || window.innerWidth <= Number(maxWidth)) &&
+            (!isCoarsePointer || false);
           return {
             matches,
             media: query,

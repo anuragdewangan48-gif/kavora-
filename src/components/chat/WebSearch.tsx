@@ -11,6 +11,9 @@ const ERROR_HINTS: Partial<Record<WebSearchErrorCode, string>> = {
   rate_limited: 'Wait a moment before trying again.',
   quota_exhausted: 'Turn off Web Search to chat without live sources until the quota resets.',
   timeout: 'The provider was slow. Try again in a moment.',
+  network_error:
+    'The search service could not be reached. Retry in a moment; if it keeps failing, check the provider connection.',
+  provider_error: 'The search service returned an error. Try again shortly.',
   page_read_failed:
     'Try again, or open the page in a browser if it requires sign-in or JavaScript.',
 };
