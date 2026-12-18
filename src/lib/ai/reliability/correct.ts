@@ -103,10 +103,7 @@ function appendUncertaintyNote(text: string, decision: ReliabilityDecision, snap
     };
   }
   if (snapshot.sourceCount === 0 && decision.tier === 'strict') {
-    return {
-      text: text.trimEnd() + '\n\n*Note: I could not verify these claims against retrieved evidence in this turn.*',
-      changed: true,
-    };
+    return { text, changed: false };
   }
   return { text, changed: false };
 }

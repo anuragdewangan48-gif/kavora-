@@ -11,6 +11,7 @@ import { initialConversations, initialThreads } from '@/lib/mock-threads';
 import { sanitizeSearchState } from '@/lib/web-search-client';
 import { WEB_SEARCH_ERROR_MESSAGES, type SearchState } from '@/types/web-search';
 import { sanitizeResearchState, sanitizeVerifiedClaims } from '@/types/deep-research';
+import { DEFAULT_MODEL_ID } from '@/lib/models';
 export const STORAGE_KEY = 'kavora.workspace.v1';
 
 /** Upper bound for custom system instructions kept in local storage. */
@@ -31,7 +32,7 @@ export function createDefaultSnapshot(): WorkspaceSnapshot {
     threads: [],
     conversations: {},
     activeId: null,
-    modelId: 'kavora',
+    modelId: DEFAULT_MODEL_ID,
     settings: { ...DEFAULT_SETTINGS },
   };
 }

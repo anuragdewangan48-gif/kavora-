@@ -6,7 +6,9 @@ import {
 } from '@/features/attachments/contracts';
 import { githubStarterRepository, type GitHubRepository } from '@/features/plugins/github-starter';
 import { isApiKey, isModel, isProvider, type Provider } from '@/lib/ai/provider-client';
-import { DEFAULT_MODEL_ID, MODEL_ID_ALIASES, MODEL_PROFILES } from '@/config/persona';
+import { DEFAULT_MODEL_ID } from '@/lib/models';
+import { MODELS } from '@/lib/models';
+import { MODEL_ID_ALIASES } from '@/config/persona';
 import { MODEL_IDS } from '@/lib/ai/types';
 import type { ChatMessage, ChatRequest, ModelId, ValidationIssue } from '@/lib/ai/types';
 
@@ -36,9 +38,11 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-function normalizeModelId(value: string): ModelId | undefined {
+function normalizeModelId(value: string): ModelId {
+  if (MODELS.some((model) => model.id === value)) return value as ModelId;
+  if (Object.hasOwn(MODEL_ID_ALIASES, value)) return MODEL_ID_ALIASES[value];
   if (MODEL_IDS.includes(value as ModelId)) return value as ModelId;
-  return Object.hasOwn(MODEL_ID_ALIASES, value) ? MODEL_ID_ALIASES[value] : undefined;
+  return DEFAULT_MODEL_ID;
 }
 
 /** Validate and normalize an untrusted POST /api/chat JSON payload. */
@@ -144,16 +148,7 @@ export function validateChatRequest(
         message: 'Model ID must be a string.',
       });
     } else {
-      const normalizedModelId = normalizeModelId(payload.modelId);
-      if (!normalizedModelId || !MODEL_PROFILES[normalizedModelId]) {
-        errors.push({
-          path: 'modelId',
-          code: 'invalid_model',
-          message: `Model ID must be one of: ${MODEL_IDS.join(', ')}.`,
-        });
-      } else {
-        modelId = normalizedModelId;
-      }
+      modelId = normalizeModelId(payload.modelId);
     }
   }
 

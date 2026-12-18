@@ -8,6 +8,7 @@ import { loadMemories, type MemoryItem } from '@/features/memory/memory-store';
 import { createDemoReply, initialConversations, initialThreads } from '@/lib/mock-threads';
 import { sanitizeSearchState } from '@/lib/web-search-client';
 import { estimateMessagesTokens, estimateTokens } from '@/lib/token-estimator';
+import { DEFAULT_MODEL_ID } from '@/lib/models';
 import {
   DEFAULT_SETTINGS,
   isBrowserRuntime,
@@ -307,7 +308,7 @@ const emptyState = (): WorkspaceSnapshot => ({
   threads: [],
   conversations: {},
   activeId: null,
-  modelId: 'kavora',
+  modelId: DEFAULT_MODEL_ID,
   settings: { ...DEFAULT_SETTINGS },
 });
 
@@ -919,7 +920,6 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
           let keptLocal = false;
           if (initial) {
             const threads = next.threads;
-            const activeThreadId = next.activeId;
             let settings = next.settings;
             let modelId = next.modelId;
             let modelThreads = threads;
@@ -932,14 +932,16 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
               // Ignore storage access errors during one-time migration.
             }
             try {
-              if (localStorage.getItem('kavora.migrations.model-default-v1') === null) {
-                if (modelId === 'pro') modelId = 'kavora';
+              if (localStorage.getItem('kavora.migrations.model-registry-v1') === null) {
+                if (modelId === 'kavora' || modelId === 'kavora-pro' || modelId === 'kavora-light' || modelId === 'pro' || modelId === 'light') {
+                  modelId = DEFAULT_MODEL_ID;
+                }
                 modelThreads = threads.map((thread) =>
-                  thread.id === activeThreadId && thread.modelId === 'pro'
-                    ? { ...thread, modelId: 'kavora' }
+                  ['kavora', 'kavora-pro', 'kavora-light', 'pro', 'light'].includes(thread.modelId)
+                    ? { ...thread, modelId: DEFAULT_MODEL_ID }
                     : thread,
                 );
-                localStorage.setItem('kavora.migrations.model-default-v1', '1');
+                localStorage.setItem('kavora.migrations.model-registry-v1', '1');
               }
             } catch {
               // Ignore storage access errors during one-time migration.

@@ -2,6 +2,7 @@ import { MODEL_ID_ALIASES, MODEL_PROFILES } from '@/config/persona';
 import { MODEL_IDS, type ModelId } from '@/lib/ai/types';
 import { estimateMessageTokens, MAX_CONTEXT_TOKENS } from '@/lib/token-estimator';
 import type { Message, Thread } from '@/types/workspace';
+import { MODELS } from '@/lib/models';
 
 export type TimeRange = '24h' | '7d' | '30d' | 'live';
 const HOUR = 60 * 60 * 1000;
@@ -77,7 +78,8 @@ export const MODEL_REFERENCES = {
   kavora: { firstTokenMs: 320, tokensPerSecond: 72, accuracyPct: 89 },
   'kavora-pro': { firstTokenMs: 540, tokensPerSecond: 48, accuracyPct: 96 },
   'kavora-light': { firstTokenMs: 165, tokensPerSecond: 108, accuracyPct: 81 },
-} satisfies Record<ModelId, { firstTokenMs: number; tokensPerSecond: number; accuracyPct: number }>;
+  ...Object.fromEntries(MODELS.map((model) => [model.id, { firstTokenMs: 400, tokensPerSecond: 60, accuracyPct: 90 }])),
+} as Record<ModelId, { firstTokenMs: number; tokensPerSecond: number; accuracyPct: number }>;
 
 // Hours before the observation, workload, model. A single corpus backs every rolling window.
 const WORKLOADS = [

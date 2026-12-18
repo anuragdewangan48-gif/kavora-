@@ -8,7 +8,7 @@ import {
   type Provider,
   type ProviderUsage,
 } from '@/lib/ai/provider-client';
-import type { ChatMessage } from '@/lib/ai/types';
+import type { ChatMessage, ModelId } from '@/lib/ai/types';
 import type { ResponseStylePreference } from '@/lib/ai/validation';
 
 // ============================================================================
@@ -148,7 +148,7 @@ export interface FailoverStreamOptions {
   ttftBudgetMs?: number;
   maxOutputTokens?: number;
   temperature?: number | undefined;
-  modelId?: 'kavora' | 'kavora-pro' | 'kavora-light';
+  modelId?: ModelId;
   extendedThinking?: boolean;
   thinkingLevel?: 'minimal' | 'low' | 'high';
   fetchImpl?: typeof fetch;

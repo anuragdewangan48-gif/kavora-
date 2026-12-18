@@ -23,6 +23,7 @@
  * transport plumbing across the backend boundary.
  */
 import { randomUUID } from 'node:crypto';
+import { MODELS, DEFAULT_MODEL_ID } from '@/lib/models';
 import {
   existsSync,
   mkdirSync,
@@ -64,7 +65,7 @@ export const MAX_WAL_ENTRIES = 250;
 export const THREAD_GROUPS = ['Pinned', 'Today', 'Previous 7 Days'] as const;
 export type ThreadGroup = (typeof THREAD_GROUPS)[number];
 
-export const SERVER_MODEL_IDS = ['kavora', 'kavora-pro', 'kavora-light'] as const;
+export const SERVER_MODEL_IDS = [...MODELS.map((model) => model.id), 'kavora', 'kavora-pro', 'kavora-light'] as const;
 export type ServerModelId = (typeof SERVER_MODEL_IDS)[number];
 
 export const SERVER_MODEL_ALIASES: Record<string, ServerModelId> = {
@@ -73,6 +74,7 @@ export const SERVER_MODEL_ALIASES: Record<string, ServerModelId> = {
   'kavora-light': 'kavora-light',
   pro: 'kavora-pro',
   light: 'kavora-light',
+  ...Object.fromEntries(MODELS.map((model) => [model.id, model.id])),
 };
 
 export const MESSAGE_ROLES = ['user', 'assistant', 'system', 'tool'] as const;
@@ -117,6 +119,8 @@ export interface ServerMessage {
   id: string;
   ownerId: string;
   threadId: string;
+  /** Model selected for this thread when this message was written. */
+  modelId?: ServerModelId;
   role: ServerMessageRole;
   content: string;
   thoughts: string[];
@@ -1326,7 +1330,7 @@ export class ServerDatabase {
           ownerId,
           title: input.title,
           group: input.group ?? 'Today',
-          modelId: input.modelId ?? 'kavora',
+          modelId: input.modelId ?? DEFAULT_MODEL_ID,
           version: 1,
           createdAt: timestamp,
           updatedAt: timestamp,
@@ -1374,7 +1378,7 @@ export class ServerDatabase {
           ownerId,
           title,
           group: input.group ?? 'Today',
-          modelId: input.modelId ?? 'kavora',
+          modelId: input.modelId ?? DEFAULT_MODEL_ID,
           version: 1,
           createdAt: timestamp,
           updatedAt: timestamp,
@@ -1764,6 +1768,7 @@ export class ServerDatabase {
         id: messageId,
         ownerId,
         threadId: thread.id,
+        modelId: thread.modelId,
         role: input.role,
         content: input.content,
         thoughts: [...input.thoughts],

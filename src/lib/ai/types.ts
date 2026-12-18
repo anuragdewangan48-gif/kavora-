@@ -2,8 +2,9 @@ import type { WebSearchErrorCode, WebSource } from '@/types/web-search';
 import type { DeepResearchEvent } from '@/types/deep-research';
 import type { PreparedAttachment } from '@/features/attachments/contracts';
 
-export const MODEL_IDS = ['kavora', 'kavora-pro', 'kavora-light'] as const;
+import { MODELS } from '@/lib/models';
 
+export const MODEL_IDS = [...MODELS.map((model) => model.id), 'kavora', 'kavora-pro', 'kavora-light'] as const;
 export type ModelId = (typeof MODEL_IDS)[number];
 export type EngineMode = 'live' | 'synthesizer';
 export type MessageRole = 'system' | 'user' | 'assistant';
@@ -41,7 +42,7 @@ export interface ModelProfile {
   name: string;
   description: string;
   maxTokens: number;
-  contextWindow: 128000;
+  contextWindow: number;
   temperature: number;
 }
 

@@ -1,5 +1,6 @@
 import { KAVORA_ACCURACY_CONTRACT } from '@/config/accuracy-contract';
 import type { ModelId, ModelProfile } from '@/lib/ai/types';
+import { MODELS, DEFAULT_MODEL_ID } from '@/lib/models';
 
 /** Formatting for user-visible written answers, independent of model and provider. */
 export const KAVORA_RESPONSE_FORMATTING = `Written response formatting: choose the structure that fits the user's intent, not a fixed template. A greeting needs no sections; a definition can be a short explanation; a tutorial can use steps.
@@ -71,7 +72,7 @@ Evidence honesty inside long answers: separate verified facts from assumptions a
 
 export const KAVORA_LONGFORM_WRITING_RULES = `${KAVORA_LONGFORM_STYLE_RULES}\n\n${KAVORA_ACCURACY_CONTRACT}`;
 
-export const DEFAULT_MODEL_ID: ModelId = 'kavora';
+export { DEFAULT_MODEL_ID };
 
 export const MODEL_PROFILES: Record<ModelId, ModelProfile> = {
   kavora: {
@@ -98,7 +99,15 @@ export const MODEL_PROFILES: Record<ModelId, ModelProfile> = {
     contextWindow: 128000,
     temperature: 0.35,
   },
-};
+  ...Object.fromEntries(MODELS.map((model) => [model.id, {
+    id: model.id,
+    name: model.label,
+    description: `${model.provider} · ${model.category}`,
+    maxTokens: 8192,
+    contextWindow: model.contextWindow,
+    temperature: 0.4,
+  }])),
+} as Record<ModelId, ModelProfile>;
 
 /** Compatibility for the model IDs currently used by the existing workspace UI. */
 export const MODEL_ID_ALIASES: Record<string, ModelId> = {

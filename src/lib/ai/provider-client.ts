@@ -1648,7 +1648,7 @@ export interface ProviderStreamOptions {
   /** Receives `length` when the provider stopped because of the output cap. */
   onFinish?: (reason: 'length' | 'stop' | 'other') => void;
   fetchImpl?: typeof fetch;
-  modelId?: 'kavora' | 'kavora-pro' | 'kavora-light';
+  modelId?: import('@/lib/ai/types').ModelId;
   extendedThinking?: boolean;
   /** Enforce strict JSON `{"thought","answer"}` structured output on final synthesis. */
   structuredOutput?: boolean;
@@ -1935,9 +1935,13 @@ export async function* streamProvider(
     effectiveFirstChunkMs,
   );
   try {
-    const extraHeaders: Record<string, string> = anthropicPromptCaching
-      ? { 'anthropic-beta': 'prompt-caching-2024-07-31' }
-      : {};
+    const extraHeaders: Record<string, string> = {
+      ...(anthropicPromptCaching ? { 'anthropic-beta': 'prompt-caching-2024-07-31' } : {}),
+      ...(provider === 'openrouter' ? {
+        'HTTP-Referer': process.env.KAVORA_APP_BASE_URL?.trim() || process.env.NEXT_PUBLIC_SITE_URL?.trim() || (process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL}` : 'http://localhost:3000'),
+        'X-Title': 'Kavora',
+      } : {}),
+    };
     const makeRequest = (requestBody: object) => ({
       method: 'POST',
       headers: { ...auth(connection), ...extraHeaders, 'Content-Type': 'application/json' },

@@ -1,4 +1,4 @@
-import { MODEL_PROFILES } from '@/config/persona';
+import { MODELS } from '@/lib/models';
 import { getEngineMode, resolveProviderConnection } from '@/lib/ai/engine';
 import { isBuiltInLiveEnabled, providers, type Provider } from '@/lib/ai/provider-client';
 import {
@@ -138,7 +138,7 @@ function buildHealthResponse(rate: RateLimitResult): Response {
       issues: readiness.issues,
       warnings: readiness.warnings,
       mode: getEngineMode(),
-      models: Object.values(MODEL_PROFILES),
+      models: MODELS,
       ...(lanes ? { lanes } : {}),
     },
     { status: httpStatus, headers },

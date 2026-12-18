@@ -1,4 +1,5 @@
 import { canonicalUrlKey } from '@/server/search/url';
+import { MODELS } from '@/lib/models';
 import {
   KAVORA_LONGFORM_WRITING_RULES,
   KAVORA_SYSTEM_PROMPT,
@@ -344,7 +345,7 @@ const MARKDOWN_FENCE = '`'.repeat(3);
  * Anthropic/OpenAI/Groq catalogues use different orderings. Keep the choices
  * explicit and let modelAt() safely fall back if a provider catalogue shrinks.
  */
-const MODEL_INDEX_BY_PROVIDER: Record<Provider, Record<ModelId, number>> = {
+const LEGACY_MODEL_INDEX: Record<Provider, Record<'kavora' | 'kavora-pro' | 'kavora-light', number>> = {
   nvidia: { kavora: 1, 'kavora-pro': 1, 'kavora-light': 0 },
   openai: { kavora: 1, 'kavora-pro': 1, 'kavora-light': 0 },
   anthropic: { kavora: 0, 'kavora-pro': 1, 'kavora-light': 2 },
@@ -352,6 +353,12 @@ const MODEL_INDEX_BY_PROVIDER: Record<Provider, Record<ModelId, number>> = {
   groq: { kavora: 0, 'kavora-pro': 1, 'kavora-light': 2 },
   openrouter: { kavora: 1, 'kavora-pro': 1, 'kavora-light': 2 },
 };
+const MODEL_INDEX_BY_PROVIDER = Object.fromEntries(
+  (Object.keys(LEGACY_MODEL_INDEX) as Provider[]).map((provider) => [provider, {
+    ...LEGACY_MODEL_INDEX[provider],
+    ...Object.fromEntries(MODELS.map((model, index) => [model.id, index])),
+  }]),
+) as Record<Provider, Record<ModelId, number>>;
 
 /** Safely index into a provider's model catalogue, falling back to index 0. */
 function modelAt(provider: Provider, tierIndex: number): string {
@@ -391,6 +398,13 @@ export function resolveProviderConnection(
   allowServerProviders = true,
 ): Connection | undefined {
   const providerNames = Object.keys(providers) as Provider[];
+  const selected = MODELS.find((item) => item.id === modelId);
+  if (selected && !config?.apiKey?.trim() && allowServerProviders) {
+    const provider: Provider = selected.provider === 'google' ? 'gemini' : selected.provider;
+    const apiKey = process.env[providers[provider].env]?.trim();
+    if (apiKey) return { provider, apiKey, model: selected.apiModelId };
+    return undefined;
+  }
   if (config && config.apiKey?.trim()) {
     return {
       provider: config.provider,
@@ -514,6 +528,20 @@ export function resolveProviderChain(
   const needsNativePdf = Boolean(
     request.attachments?.some((item) => item.kind === 'pdf' && item.pdfBase64),
   );
+  const registryModel = MODELS.find((item) => item.id === request.modelId);
+  if (registryModel && !request.providerConfig?.apiKey?.trim() && allowServerProviders) {
+    const candidates = [registryModel, ...['gemini-3.8-flash', 'gpt-oss-120b', 'openrouter-auto-free']
+      .filter((id) => id !== registryModel.id)
+      .map((id) => MODELS.find((model) => model.id === id)!)];
+    const chain: ProviderLane[] = [];
+    for (const model of candidates) {
+      const provider: Provider = model.provider === 'google' ? 'gemini' : model.provider;
+      const apiKey = process.env[providers[provider].env]?.trim();
+      if (!apiKey || (needsVision && !supportsDocumentedVision(provider, model.apiModelId))) continue;
+      chain.push({ provider, apiKey, model: model.apiModelId });
+    }
+    return chain;
+  }
   if (needsNativePdf) {
     const config = request.providerConfig;
     const geminiByok = config?.provider === 'gemini' ? config.apiKey?.trim() : undefined;

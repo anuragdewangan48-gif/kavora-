@@ -1,5 +1,6 @@
 'use client';
 import '@/styles/composer.css';
+import '@/lib/ai/model-picker.css';
 import { memo, useCallback, useEffect, useRef, useState } from 'react';
 import {
   ArrowUp,
@@ -20,6 +21,7 @@ import { AttachmentTray } from './AttachmentTray';
 import { AnimatedComposerTextarea } from './AnimatedPromptPlaceholder';
 import type { ProcessedAttachment } from '@/features/attachments/contracts';
 import { models } from '@/config/models';
+import { MODELS, MODEL_CATEGORIES } from '@/lib/models';
 import { VoiceButton } from './VoiceButton';
 import { DictationButton } from './DictationButton';
 import { DictationBar } from './DictationBar';
@@ -510,6 +512,8 @@ export const ComposerDock = memo(function ComposerDock({
   }, []);
 
   const handleSelectModel = useCallback((id: string) => {
+    try { localStorage.setItem('kavora.selected-model.v1', id); } catch { /* workspace storage remains authoritative */ }
+    setModelSearch('');
     onSelectModelRef.current?.(id);
   }, []);
 
@@ -527,7 +531,11 @@ export const ComposerDock = memo(function ComposerDock({
     draft.length === 0 && !isComposing && attachments.length === 0 &&
     dictation.status !== 'listening' && dictation.status !== 'transcribing';
 
-  const activeModelName = models.find((m) => m.id === modelId)?.name ?? 'Kavora';
+  const [modelSearch, setModelSearch] = useState('');
+  const activeModelName = models.find((m) => m.id === modelId)?.name ?? 'Gemini 3.8 Flash';
+  const filteredModels = MODELS.filter((model) =>
+    `${model.label} ${model.badge}`.toLowerCase().includes(modelSearch.trim().toLowerCase()),
+  );
 
   return (
     <div ref={wrapRef} className="kv-composer-root" data-welcome-effects={welcomeEffects ? 'true' : 'false'}>
@@ -788,17 +796,36 @@ export const ComposerDock = memo(function ComposerDock({
                   </button>
                 }
               >
-                {models.map((m) => (
-                  <MenuItem key={m.id} onSelect={() => handleSelectModel(m.id)}>
-                    <span className="kv-model-option">
-                      <span className="kv-model-name">{m.name}</span>
-                      <small>{m.description}</small>
-                    </span>
-                    {m.id === modelId && (
-                      <Check className="kv-model-check h-4 w-4 shrink-0" aria-label="Selected" />
-                    )}
-                  </MenuItem>
-                ))}
+                <input
+                  type="search"
+                  aria-label="Search models"
+                  placeholder="Search 15 models…"
+                  value={modelSearch}
+                  onChange={(event) => setModelSearch(event.target.value)}
+                  onKeyDown={(event) => event.stopPropagation()}
+                  className="kv-model-search"
+                />
+                {MODEL_CATEGORIES.map((category) => {
+                  const categoryModels = filteredModels.filter((model) => model.category === category);
+                  if (!categoryModels.length) return null;
+                  return (
+                    <div key={category} className="kv-model-category">
+                      <div className="kv-model-category-title">{category}</div>
+                      {categoryModels.map((model) => (
+                        <MenuItem key={model.id} onSelect={() => handleSelectModel(model.id)}>
+                          <span className="kv-model-option">
+                            <span className="kv-model-name">{model.label}</span>
+                            <small className="kv-model-badge">{model.badge}</small>
+                          </span>
+                          {model.id === modelId && (
+                            <Check className="kv-model-check h-4 w-4 shrink-0" aria-label="Selected" />
+                          )}
+                        </MenuItem>
+                      ))}
+                    </div>
+                  );
+                })}
+                {!filteredModels.length && <div className="kv-model-empty">No models found</div>}
               </DropdownMenu>
             </span>
             {streaming ? (
