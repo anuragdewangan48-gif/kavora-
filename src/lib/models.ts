@@ -8,7 +8,10 @@ export interface ModelDefinition {
   provider: ModelProvider;
   category: ModelCategory;
   badge: string;
+  /** Documented reasoning support for this exact provider/upstream pair. */
   supportsThinking: boolean;
+  /** Documented image input support for this exact provider/upstream pair. */
+  supportsVision: boolean;
   contextWindow: number;
   logo: string;
 }
@@ -17,27 +20,81 @@ const FLAGSHIP: ModelCategory = 'Flagship & Reasoning';
 const DAILY: ModelCategory = 'Ultra-Fast Daily';
 const CODING: ModelCategory = 'Coding & Open-Weight';
 
+/**
+ * The picker catalog is a list of exact provider/upstream pairs. These flags
+ * describe documented capabilities, not a claim that a deployment credential
+ * can currently use the lane; availability is checked separately at request
+ * time. Unknown/BYOK models do not inherit these flags.
+ */
 export const MODELS = [
-  { id: 'glm-5.3', logo: 'zai', apiModelId: 'z-ai/glm-5.3:free', label: 'GLM 5.3', provider: 'openrouter', category: FLAGSHIP, badge: 'Reasoning', supportsThinking: true, contextWindow: 200_000 },
-  { id: 'nemotron-3-ultra', logo: 'nvidia', apiModelId: 'nvidia/nemotron-3-ultra-550b-a55b:free', label: 'Nemotron 3 Ultra 550B', provider: 'openrouter', category: FLAGSHIP, badge: '550B', supportsThinking: true, contextWindow: 1_000_000 },
-  { id: 'gpt-oss-120b', logo: 'openai', apiModelId: 'openai/gpt-oss-120b', label: 'GPT-OSS 120B', provider: 'groq', category: FLAGSHIP, badge: 'Reasoning', supportsThinking: true, contextWindow: 131_072 },
-  { id: 'gemini-3.8-flash', logo: 'gemini', apiModelId: 'gemini-3.8-flash', label: 'Gemini 3.8 Flash', provider: 'google', category: FLAGSHIP, badge: 'Default', supportsThinking: true, contextWindow: 1_000_000 },
-  { id: 'nemotron-3.5-super-vl', logo: 'nvidia', apiModelId: 'nvidia/nemotron-3.5-super-vl:free', label: 'Nemotron 3.5 Super VL', provider: 'openrouter', category: FLAGSHIP, badge: 'Vision', supportsThinking: false, contextWindow: 131_072 },
-  { id: 'gpt-oss-20b', logo: 'openai', apiModelId: 'openai/gpt-oss-20b', label: 'GPT-OSS 20B', provider: 'groq', category: DAILY, badge: '1000 t/s', supportsThinking: false, contextWindow: 131_072 },
-  { id: 'gemini-3.6-flash', logo: 'gemini', apiModelId: 'gemini-3.6-flash', label: 'Gemini 3.6 Flash', provider: 'google', category: DAILY, badge: 'Fast', supportsThinking: false, contextWindow: 1_000_000 },
-  { id: 'gemini-3.5-flash', logo: 'gemini', apiModelId: 'gemini-3.5-flash', label: 'Gemini 3.5 Flash', provider: 'google', category: DAILY, badge: 'Fast', supportsThinking: false, contextWindow: 1_000_000 },
-  { id: 'gemini-3.5-flash-lite', logo: 'gemini', apiModelId: 'gemini-3.5-flash-lite', label: 'Gemini 3.5 Flash-Lite', provider: 'google', category: DAILY, badge: 'Lite', supportsThinking: false, contextWindow: 1_000_000 },
-  { id: 'nemotron-3.5-lightning', logo: 'nvidia', apiModelId: 'nvidia/nemotron-3.5-lightning:free', label: 'Nemotron 3.5 Lightning', provider: 'openrouter', category: DAILY, badge: '1M Ctx', supportsThinking: false, contextWindow: 1_000_000 },
-  { id: 'qwen-3.8-27b', logo: 'qwen', apiModelId: 'qwen/qwen3.8-27b', label: 'Qwen 3.8 27B', provider: 'groq', category: CODING, badge: 'Coding', supportsThinking: true, contextWindow: 131_072 },
-  { id: 'flint-1.1', logo: 'openrouter', apiModelId: 'recursive/flint-v1.1:free', label: 'Flint 1.1', provider: 'openrouter', category: CODING, badge: 'Coding', supportsThinking: false, contextWindow: 131_072 },
-  { id: 'gemma-4-31b', logo: 'gemma', apiModelId: 'google/gemma-4-31b-it:free', label: 'Gemma 4 31B', provider: 'openrouter', category: CODING, badge: 'Open', supportsThinking: false, contextWindow: 131_072 },
-  { id: 'llama-3.3-70b', logo: 'meta', apiModelId: 'llama-3.3-70b-versatile', label: 'Llama 3.3 70B', provider: 'groq', category: CODING, badge: 'Versatile', supportsThinking: false, contextWindow: 131_072 },
-  { id: 'openrouter-auto-free', logo: 'openrouter', apiModelId: 'openrouter/free', label: 'Auto Free Router', provider: 'openrouter', category: CODING, badge: 'Auto', supportsThinking: false, contextWindow: 131_072 },
+  { id: 'glm-5.3', logo: 'zai', apiModelId: 'z-ai/glm-5.3:free', label: 'GLM 5.3', provider: 'openrouter', category: FLAGSHIP, badge: 'Reasoning', supportsThinking: true, supportsVision: false, contextWindow: 1_000_000 },
+  { id: 'nemotron-3-ultra', logo: 'nvidia', apiModelId: 'nvidia/nemotron-3-ultra-550b-a55b:free', label: 'Nemotron 3 Ultra 550B', provider: 'openrouter', category: FLAGSHIP, badge: '550B', supportsThinking: true, supportsVision: false, contextWindow: 1_000_000 },
+  { id: 'gpt-oss-120b', logo: 'openai', apiModelId: 'openai/gpt-oss-120b', label: 'GPT-OSS 120B', provider: 'groq', category: FLAGSHIP, badge: 'Reasoning', supportsThinking: true, supportsVision: false, contextWindow: 131_072 },
+  { id: 'gemini-3.8-flash', logo: 'gemini', apiModelId: 'gemini-3.8-flash', label: 'Gemini 3.8 Flash', provider: 'google', category: FLAGSHIP, badge: 'Default', supportsThinking: true, supportsVision: true, contextWindow: 1_048_576 },
+  { id: 'nemotron-3.5-super-vl', logo: 'nvidia', apiModelId: 'nvidia/nemotron-3.5-super-vl:free', label: 'Nemotron 3.5 Super VL', provider: 'openrouter', category: FLAGSHIP, badge: 'Vision', supportsThinking: true, supportsVision: true, contextWindow: 1_000_000 },
+  { id: 'gpt-oss-20b', logo: 'openai', apiModelId: 'openai/gpt-oss-20b', label: 'GPT-OSS 20B', provider: 'groq', category: DAILY, badge: '1000 t/s', supportsThinking: true, supportsVision: false, contextWindow: 131_072 },
+  { id: 'gemini-3.6-flash', logo: 'gemini', apiModelId: 'gemini-3.6-flash', label: 'Gemini 3.6 Flash', provider: 'google', category: DAILY, badge: 'Fast', supportsThinking: true, supportsVision: true, contextWindow: 1_048_576 },
+  { id: 'gemini-3.5-flash-lite', logo: 'gemini', apiModelId: 'gemini-3.5-flash-lite', label: 'Gemini 3.5 Flash-Lite', provider: 'google', category: DAILY, badge: 'Lite', supportsThinking: true, supportsVision: true, contextWindow: 1_048_576 },
+  { id: 'nemotron-3.5-lightning', logo: 'nvidia', apiModelId: 'nvidia/nemotron-3.5-lightning:free', label: 'Nemotron 3.5 Lightning', provider: 'openrouter', category: DAILY, badge: '1M Ctx', supportsThinking: false, supportsVision: false, contextWindow: 1_000_000 },
+  { id: 'qwen-3.8-27b', logo: 'qwen', apiModelId: 'qwen/qwen3.8-27b', label: 'Qwen 3.8 27B', provider: 'groq', category: CODING, badge: 'Coding', supportsThinking: true, supportsVision: true, contextWindow: 131_072 },
+  { id: 'flint-1.1', logo: 'openrouter', apiModelId: 'recursive/flint-v1.1:free', label: 'Flint 1.1', provider: 'openrouter', category: CODING, badge: 'Coding', supportsThinking: false, supportsVision: false, contextWindow: 262_144 },
+  { id: 'gemma-4-31b', logo: 'gemma', apiModelId: 'google/gemma-4-31b-it:free', label: 'Gemma 4 31B', provider: 'openrouter', category: CODING, badge: 'Open', supportsThinking: true, supportsVision: true, contextWindow: 262_144 },
+  { id: 'llama-3.3-70b', logo: 'meta', apiModelId: 'llama-3.3-70b-versatile', label: 'Llama 3.3 70B', provider: 'groq', category: CODING, badge: 'Versatile', supportsThinking: false, supportsVision: false, contextWindow: 131_072 },
+  { id: 'openrouter-auto-free', logo: 'openrouter', apiModelId: 'openrouter/free', label: 'Auto Free Router', provider: 'openrouter', category: CODING, badge: 'Auto', supportsThinking: false, supportsVision: false, contextWindow: 131_072 },
 ] as const satisfies readonly ModelDefinition[];
 
 export type ModelId = (typeof MODELS)[number]['id'];
+/** Fallback used only when a caller asks for catalog display metadata. */
 export const DEFAULT_MODEL_ID: ModelId = 'gemini-3.8-flash';
 export const MODEL_CATEGORIES: readonly ModelCategory[] = [FLAGSHIP, DAILY, CODING];
+
+/** Automatic product profiles are deliberately not entries in MODELS. */
+export const AUTOMATIC_MODEL_IDS = ['kavora', 'kavora-pro', 'kavora-light'] as const;
+export type AutomaticModelId = (typeof AUTOMATIC_MODEL_IDS)[number];
+export const DEFAULT_AUTOMATIC_MODEL_ID: AutomaticModelId = 'kavora';
+export const MODEL_ID_ALIASES: Record<string, AutomaticModelId> = {
+  pro: 'kavora-pro',
+  light: 'kavora-light',
+};
+
+export function isAutomaticModelId(id: string): id is AutomaticModelId {
+  return (AUTOMATIC_MODEL_IDS as readonly string[]).includes(id);
+}
+
+export function isExplicitCatalogModelId(id: string): boolean {
+  return MODELS.some((model) => model.id === id);
+}
+
+/** Normalize only known IDs/aliases; retired IDs intentionally return undefined. */
+export function normalizeModelSelectionId(value: string): string | undefined {
+  const id = value.trim();
+  if (isExplicitCatalogModelId(id) || isAutomaticModelId(id)) return id;
+  return Object.hasOwn(MODEL_ID_ALIASES, id) ? MODEL_ID_ALIASES[id] : undefined;
+}
+
+export function isModelSelectionAvailable(id: string): boolean {
+  return normalizeModelSelectionId(id) !== undefined;
+}
+
+export interface ModelSelection {
+  modelId: string;
+  /** Server-derived: true only when the caller explicitly named a picker model. */
+  pinSelectedModel?: boolean;
+}
+
+/**
+ * Return the exact picker model when this turn must not fail over.
+ *
+ * Direct engine callers predate the explicit flag, so a registry model is
+ * pinned unless validation explicitly marks the request as automatic. Legacy
+ * Kavora profiles are never pinned and keep their automatic routing behavior.
+ */
+export function getPinnedModel(selection: ModelSelection): ModelDefinition | undefined {
+  const selected = MODELS.find((model) => model.id === selection.modelId);
+  if (!selected || selection.pinSelectedModel === false) return undefined;
+  return selected;
+}
+
 export function getModel(id: string | undefined): ModelDefinition {
   return MODELS.find((model) => model.id === id) ?? MODELS.find((model) => model.id === DEFAULT_MODEL_ID)!;
 }

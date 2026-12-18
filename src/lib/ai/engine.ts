@@ -1,5 +1,5 @@
 import { canonicalUrlKey } from '@/server/search/url';
-import { MODELS } from '@/lib/models';
+import { getPinnedModel, MODELS, type ModelDefinition } from '@/lib/models';
 import {
   KAVORA_LONGFORM_WRITING_RULES,
   KAVORA_SYSTEM_PROMPT,
@@ -386,6 +386,10 @@ function degradedReasoningModel(
   return providers[provider].models.find((model) => model !== reasoningModel);
 }
 
+function providerForPickerModel(model: ModelDefinition): Provider {
+  return model.provider === 'google' ? 'gemini' : model.provider;
+}
+
 /**
  * Deployment environment keys stay server-only. Optional providerConfig.apiKey
  * is the caller's own per-request BYOK credential (already client-known), not a
@@ -396,14 +400,27 @@ export function resolveProviderConnection(
   modelId: ModelId = 'kavora',
   config?: ValidatedChatRequest['providerConfig'],
   allowServerProviders = true,
+  pinSelectedModel = false,
 ): Connection | undefined {
   const providerNames = Object.keys(providers) as Provider[];
   const selected = MODELS.find((item) => item.id === modelId);
-  if (selected && !config?.apiKey?.trim() && allowServerProviders) {
-    const provider: Provider = selected.provider === 'google' ? 'gemini' : selected.provider;
+  if (selected && pinSelectedModel) {
+    const provider = providerForPickerModel(selected);
+    const byok = config?.apiKey?.trim();
+    // A picker selection is an exact provider/model pair. A conflicting BYOK
+    // configuration must fail closed rather than relabel another model as the
+    // one the user selected.
+    if (config?.provider && config.provider !== provider) return undefined;
+    if (config?.upstreamModel && config.upstreamModel !== selected.apiModelId) return undefined;
+    if (byok) return { provider, apiKey: byok, model: selected.apiModelId };
+    if (!allowServerProviders) return undefined;
     const apiKey = process.env[providers[provider].env]?.trim();
-    if (apiKey) return { provider, apiKey, model: selected.apiModelId };
-    return undefined;
+    return apiKey ? { provider, apiKey, model: selected.apiModelId } : undefined;
+  }
+  if (selected && !config?.apiKey?.trim() && allowServerProviders) {
+    const provider = providerForPickerModel(selected);
+    const apiKey = process.env[providers[provider].env]?.trim();
+    return apiKey ? { provider, apiKey, model: selected.apiModelId } : undefined;
   }
   if (config && config.apiKey?.trim()) {
     return {
@@ -529,6 +546,27 @@ export function resolveProviderChain(
     request.attachments?.some((item) => item.kind === 'pdf' && item.pdfBase64),
   );
   const registryModel = MODELS.find((item) => item.id === request.modelId);
+  const pinnedModel = getPinnedModel(request);
+  if (pinnedModel) {
+    const connection = resolveProviderConnection(
+      request.modelId,
+      request.providerConfig,
+      allowServerProviders,
+      true,
+    );
+    if (!connection) return [];
+    // Native PDF ingestion is Gemini-only. Other pinned models get one retry
+    // with server-extracted text; they never move to Gemini or another model.
+    if (needsNativePdf && connection.provider !== 'gemini') return [];
+    if (needsVision && !supportsDocumentedVision(connection.provider, connection.model)) return [];
+    if (
+      request.extendedThinking &&
+      !supportsDocumentedReasoning(connection.provider, connection.model)
+    ) {
+      return [];
+    }
+    return [connection];
+  }
   if (registryModel && !request.providerConfig?.apiKey?.trim() && allowServerProviders) {
     const candidates = [registryModel, ...['gemini-3.8-flash', 'gpt-oss-120b', 'openrouter-auto-free']
       .filter((id) => id !== registryModel.id)
@@ -560,8 +598,6 @@ export function resolveProviderChain(
   const byok = request.providerConfig?.apiKey?.trim();
   if (byok) {
     const config = request.providerConfig!;
-    // Groq's documented chat models are text-only; never send pixels there.
-    if (needsVision && config.provider === 'groq') return [];
     if (request.extendedThinking) {
       const model = config.upstreamModel ?? documentedReasoningModel(config.provider);
       if (!model || !supportsDocumentedReasoning(config.provider, model)) return [];
@@ -600,7 +636,6 @@ export function resolveProviderChain(
   const chain: ProviderLane[] = [];
   const degraded: ProviderLane[] = [];
   for (const provider of order) {
-    if (needsVision && provider === 'groq') continue;
     const apiKey = process.env[providers[provider].env]?.trim();
     if (!apiKey) continue;
     if (request.extendedThinking) {
@@ -1888,6 +1923,15 @@ function providerErrorEventFromFailure(connection?: Connection): ProviderErrorEv
   return providerError(new Error('Provider could not synthesize the search result.'), connection);
 }
 
+function pinnedModelUnavailableEvent(model: ModelDefinition): ProviderErrorEvent {
+  const provider = providerForPickerModel(model);
+  return {
+    type: 'error',
+    code: 'provider_unavailable',
+    message: `${model.label} is unavailable through ${providers[provider].name}. Configure its provider key and try again; no fallback model was used.`,
+  };
+}
+
 function providerError(error: unknown, connection?: Connection, empty = false): ProviderErrorEvent {
   if (error instanceof ReasoningUnavailableError) {
     return {
@@ -2155,6 +2199,18 @@ function buildKirTurnInput(
       content: message.content,
     })),
     modelId: request.modelId,
+    pinSelectedModel: request.pinSelectedModel,
+    ...(request.providerConfig
+      ? {
+          providerConfig: {
+            provider: request.providerConfig.provider,
+            ...(request.providerConfig.upstreamModel
+              ? { upstreamModel: request.providerConfig.upstreamModel }
+              : {}),
+            byok: Boolean(request.providerConfig.apiKey?.trim()),
+          },
+        }
+      : {}),
     extendedThinking: Boolean(request.extendedThinking),
     webSearch: Boolean(request.webSearch),
     hasAttachments: attachments.length > 0,
@@ -2677,6 +2733,7 @@ export function createChatStream(
 
       const produce = async () => {
         const startedAt = now();
+        const pinnedModel = getPinnedModel(request);
         const messages = withoutDuplicateSystemInstructions(request);
         const plan = planSpeed({
           messages: request.messages,
@@ -2839,10 +2896,12 @@ export function createChatStream(
             const passHasNativePdf = Boolean(
               activeRequest.attachments?.some((item) => item.kind === 'pdf' && item.pdfBase64),
             );
-            const builtInLane = !passHasNativePdf && isDefaultLiveEnabled(options.headers);
+            const builtInLane =
+              !pinnedModel && !passHasNativePdf && isDefaultLiveEnabled(options.headers);
             builtInLive = chain.length === 0 && builtInLane;
 
             const builtInReasoningFallback =
+              !pinnedModel &&
               !passHasNativePdf &&
               isDefaultLiveEnabled(options.headers) &&
               (!request.webSearch || !request.providerConfig?.apiKey?.trim());
@@ -2856,6 +2915,19 @@ export function createChatStream(
             if (request.extendedThinking && chain.length === 0 && !builtInReasoningFallback) {
               if (await retryWithExtractedPdfText()) continue;
               emit(providerError(new ReasoningUnavailableError()));
+              emit({ type: 'done' });
+              return;
+            }
+            if (pinnedModel && chain.length === 0) {
+              // The selected model cannot serve this turn. Retry only the input
+              // format when a native PDF can be extracted; never substitute a
+              // provider, built-in model, or offline answer for the user's pick.
+              if (await retryWithExtractedPdfText()) continue;
+              emit(
+                hasPhotoAttachments
+                  ? providerError(new VisionUnsupportedError())
+                  : pinnedModelUnavailableEvent(pinnedModel),
+              );
               emit({ type: 'done' });
               return;
             }
@@ -2895,6 +2967,7 @@ export function createChatStream(
                   : activeRequest;
               // Search-grounded turns never fall back to ungrounded synthesis.
               const builtInSearchLive =
+                !pinnedModel &&
                 !passHasNativePdf &&
                 !request.providerConfig?.apiKey?.trim() &&
                 isDefaultLiveEnabled(options.headers);
@@ -3727,7 +3800,7 @@ export function createChatStream(
             break;
           }
 
-          if (mode === 'synthesizer' && !finalText) {
+          if (mode === 'synthesizer' && !finalText && !pinnedModel) {
             // The built-in lane already ran the ReAct pass: synthesize straight from those
             // verified observations instead of repeating tool work after a network failure.
             const reactResult =
@@ -3759,6 +3832,11 @@ export function createChatStream(
           }
 
           if (abortController.signal.aborted) return;
+          if (pinnedModel && !finalText.trim()) {
+            emit(pinnedModelUnavailableEvent(pinnedModel));
+            emit({ type: 'done' });
+            return;
+          }
 
           emit({
             type: 'meta',
@@ -3774,8 +3852,12 @@ export function createChatStream(
           emit({ type: 'done' });
         } catch (error) {
           if (!abortController.signal.aborted) {
-            if (liveAttempted) {
-              emit(providerError(error, credentials));
+            if (liveAttempted || pinnedModel) {
+              emit(
+                pinnedModel && !credentials
+                  ? pinnedModelUnavailableEvent(pinnedModel)
+                  : providerError(error, credentials),
+              );
               emit({ type: 'done' });
               return;
             }

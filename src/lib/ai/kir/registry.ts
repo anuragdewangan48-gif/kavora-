@@ -23,6 +23,7 @@
  * required capability (e.g. it never hands pixels to a text-only model).
  */
 import { providers, supportsDocumentedReasoning, supportsDocumentedVision, type Provider } from '@/lib/ai/provider-client';
+import { getPinnedModel, MODELS, type ModelDefinition } from '@/lib/models';
 import type { ServerToolName } from '@/server/tools/tool-registry';
 import type {
   KirCapability,
@@ -52,15 +53,15 @@ const CONTEXT_WINDOWS: Readonly<Record<string, number>> = {
   'claude-sonnet-4-6': 200_000,
   'claude-opus-4-6': 200_000,
   'claude-haiku-4-5': 200_000,
-  'gemini-3.8-flash': 1_000_000,
+  'gemini-3.8-flash': 1_048_576,
   'gemini-3.8-flash-lite': 1_000_000,
-  'gemini-3.5-flash-lite': 1_000_000,
+  'gemini-3.5-flash-lite': 1_048_576,
   'llama-3.3-70b-versatile': 131_072,
   'openai/gpt-oss-120b': 131_072,
   'llama-3.1-8b-instant': 131_072,
   'openai/gpt-4.1-mini': 1_047_576,
   'anthropic/claude-sonnet-4.6': 200_000,
-  'google/gemini-3.5-flash-lite': 1_000_000,
+  'google/gemini-3.5-flash-lite': 1_048_576,
 };
 
 const DEFAULT_CONTEXT_WINDOW = 128_000;
@@ -168,7 +169,7 @@ const QUALITY_RANK: Readonly<Record<string, number>> = {
   'llama-3.1-8b-instant': 22,
 };
 
-/** Groq's documented chat models are text-only; recorded once so it cannot drift. */
+/** Use documentation for the exact provider/model pair; unknown models fail closed. */
 function supportsVision(provider: Provider, model: string): boolean {
   return supportsDocumentedVision(provider, model);
 }
@@ -241,12 +242,38 @@ export const MODEL_CAPABILITIES: readonly KirModelCapability[] = Object.freeze(
   ),
 );
 
+function pickerProvider(model: ModelDefinition): Provider {
+  return model.provider === 'google' ? 'gemini' : model.provider;
+}
+
+/** Picker entries are exact selections, not additions to automatic failover. */
+function pickerModelCapability(model: ModelDefinition): KirModelCapability {
+  const provider = pickerProvider(model);
+  return {
+    ...buildModelCapability(provider, model.apiModelId),
+    supportsReasoning: model.supportsThinking,
+    contextWindow: model.contextWindow,
+  };
+}
+
 export function findModelCapability(provider: Provider, model: string): KirModelCapability | undefined {
-  return MODEL_CAPABILITIES.find((entry) => entry.provider === provider && entry.model === model);
+  const automatic = MODEL_CAPABILITIES.find(
+    (entry) => entry.provider === provider && entry.model === model,
+  );
+  if (automatic) return automatic;
+  const picker = MODELS.find(
+    (entry) => pickerProvider(entry) === provider && entry.apiModelId === model,
+  );
+  return picker ? pickerModelCapability(picker) : undefined;
 }
 
 export function modelCapabilityById(id: string): KirModelCapability | undefined {
-  return MODEL_CAPABILITIES.find((entry) => entry.id === id);
+  return MODEL_CAPABILITIES.find((entry) => entry.id === id) ?? findPickerCapabilityById(id);
+}
+
+function findPickerCapabilityById(id: string): KirModelCapability | undefined {
+  const picker = MODELS.find((entry) => `${pickerProvider(entry)}:${entry.apiModelId}` === id);
+  return picker ? pickerModelCapability(picker) : undefined;
 }
 
 // ---------------------------------------------------------------------------
@@ -379,7 +406,13 @@ export interface SelectRouteInput {
   intent: KirIntent;
   input: Pick<
     KirTurnInput,
-    'env' | 'allowServerProviders' | 'extendedThinking' | 'modelId' | 'searchConfigured'
+    | 'env'
+    | 'allowServerProviders'
+    | 'extendedThinking'
+    | 'modelId'
+    | 'pinSelectedModel'
+    | 'providerConfig'
+    | 'searchConfigured'
   >;
   /** Estimated prompt tokens; a long turn requires a long-context lane. */
   estimatedPromptTokens?: number;
@@ -442,10 +475,36 @@ export function selectRoute(input: SelectRouteInput): KirRouteDecision {
     intent.complexity === 'complex' ||
     intent.risk !== 'low';
 
-  const available = MODEL_CAPABILITIES.filter(
-    (capability) =>
-      turn.allowServerProviders && isModelAvailable(capability, turn.env),
-  ).filter((capability) => laneSatisfiesRequirements(capability, required));
+  const pinnedModel = getPinnedModel(turn);
+  const pinnedCapability = pinnedModel ? pickerModelCapability(pinnedModel) : undefined;
+  const providerConfig = turn.providerConfig;
+  const byok = providerConfig?.byok === true;
+  const pinnedConfigMatches = Boolean(
+    pinnedModel &&
+      (!providerConfig?.upstreamModel ||
+        providerConfig.upstreamModel === pinnedModel.apiModelId) &&
+      (!providerConfig || providerConfig.provider === pickerProvider(pinnedModel)),
+  );
+  const automaticByokCapability =
+    !pinnedModel && byok && providerConfig?.upstreamModel
+      ? findModelCapability(providerConfig.provider, providerConfig.upstreamModel)
+      : undefined;
+  const available = pinnedCapability
+    ? pinnedConfigMatches &&
+      laneSatisfiesRequirements(pinnedCapability, required) &&
+      (byok || (turn.allowServerProviders && isModelAvailable(pinnedCapability, turn.env)))
+      ? [pinnedCapability]
+      : []
+    : automaticByokCapability
+      ? laneSatisfiesRequirements(automaticByokCapability, required)
+        ? [automaticByokCapability]
+        : []
+      : byok
+        ? []
+        : MODEL_CAPABILITIES.filter(
+            (capability) =>
+              turn.allowServerProviders && isModelAvailable(capability, turn.env),
+          ).filter((capability) => laneSatisfiesRequirements(capability, required));
 
   const affinityOf = (capability: KirModelCapability): number => {
     const index = capability.taskCategories.indexOf(intent.category);
@@ -502,6 +561,7 @@ export function selectRoute(input: SelectRouteInput): KirRouteDecision {
       .join('|') || 'none'}`,
   ];
   if (intent.ambiguity === 'needs_clarification') rationaleParts.push('clarify_first=true');
+  if (pinnedModel) rationaleParts.push(`pinned=${pinnedModel.id}`);
   if (lanes.length === 0) rationaleParts.push('no_eligible_lane');
 
   return {
@@ -511,6 +571,8 @@ export function selectRoute(input: SelectRouteInput): KirRouteDecision {
     // The built-in lane is a fallback, never a substitute for a capability that
     // the request requires and the lane cannot prove.
     allowBuiltInLane:
+      !pinnedModel &&
+      !byok &&
       lanes.length === 0 &&
       !required.vision &&
       turn.allowServerProviders &&

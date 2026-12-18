@@ -1,6 +1,6 @@
 import { KAVORA_ACCURACY_CONTRACT } from '@/config/accuracy-contract';
 import type { ModelId, ModelProfile } from '@/lib/ai/types';
-import { MODELS, DEFAULT_MODEL_ID } from '@/lib/models';
+import { MODELS, DEFAULT_MODEL_ID, MODEL_ID_ALIASES } from '@/lib/models';
 
 /** Formatting for user-visible written answers, independent of model and provider. */
 export const KAVORA_RESPONSE_FORMATTING = `Written response formatting: choose the structure that fits the user's intent, not a fixed template. A greeting needs no sections; a definition can be a short explanation; a tutorial can use steps.
@@ -109,8 +109,5 @@ export const MODEL_PROFILES: Record<ModelId, ModelProfile> = {
   }])),
 } as Record<ModelId, ModelProfile>;
 
-/** Compatibility for the model IDs currently used by the existing workspace UI. */
-export const MODEL_ID_ALIASES: Record<string, ModelId> = {
-  pro: 'kavora-pro',
-  light: 'kavora-light',
-};
+/** Compatibility aliases for the automatic profiles, not catalog models. */
+export { MODEL_ID_ALIASES };

@@ -24,6 +24,10 @@ import { runDeepResearch } from '@/server/research/deep-research-engine';
 import { getSteeringStore } from '@/server/research/steering-store';
 import { RESEARCH_DEADLINE_EXCEEDED_MESSAGE, type DeepResearchEvent } from '@/types/deep-research';
 import { canonicalUrlKey } from '@/server/search/url';
+import {
+  isExplicitCatalogModelId,
+  normalizeModelSelectionId,
+} from '@/lib/models';
 import { crossOriginRejectionResponse, isSameOriginRequest } from '@/lib/same-origin';
 import {
   RESEARCH_CACHE_MAX_ENTRIES,
@@ -202,6 +206,21 @@ async function handleDeepResearch(
     );
   }
 
+  const rawModelId = payload.modelId;
+  const modelId =
+    rawModelId === undefined
+      ? undefined
+      : typeof rawModelId === 'string'
+        ? normalizeModelSelectionId(rawModelId)
+        : undefined;
+  if (rawModelId !== undefined && !modelId) {
+    return Response.json(
+      { error: 'Invalid deep research model selection.' },
+      { status: 400, headers: { 'Cache-Control': 'no-store' } },
+    );
+  }
+  const pinSelectedModel = modelId ? isExplicitCatalogModelId(modelId) : false;
+
   const byokTavilyKey =
     request.headers.get('x-tavily-api-key')?.trim() ||
     (typeof payload.tavilyApiKey === 'string' ? payload.tavilyApiKey.trim().slice(0, 512) : '');
@@ -248,7 +267,15 @@ async function handleDeepResearch(
    */
   const completer = createDeepResearchCompleter(
     request.headers,
-    { ...(providerConfig ? { providerConfig } : {}) },
+    {
+      ...(providerConfig ? { providerConfig } : {}),
+      ...(modelId
+        ? {
+            modelId,
+            pinSelectedModel,
+          }
+        : {}),
+    },
     (meta) => {
       if (meta.truncated) {
         console.warn('[deep-research] synthesis stopped at the output cap; brief is partial.');

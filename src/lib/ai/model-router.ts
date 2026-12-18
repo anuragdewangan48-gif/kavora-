@@ -10,6 +10,7 @@ import {
 } from '@/lib/ai/provider-client';
 import type { ChatMessage, ModelId } from '@/lib/ai/types';
 import type { ResponseStylePreference } from '@/lib/ai/validation';
+import { getPinnedModel } from '@/lib/models';
 
 // ============================================================================
 // Multi-model router ("Frankenstein" routing)
@@ -124,6 +125,8 @@ export interface RouteDecision {
   instant: boolean;
   /** Short, user-safe explanation of why this lane order was chosen. */
   rationale: string;
+  /** True when targets are an exact picker selection, not automatic failover. */
+  pinSelectedModel?: boolean;
 }
 
 export interface RouteInput {
@@ -131,6 +134,8 @@ export interface RouteInput {
   history?: readonly ChatMessage[];
   settings?: UserRoutingSettings;
   modelId?: string;
+  /** Derived by server validation; never trusted as a standalone client flag. */
+  pinSelectedModel?: boolean;
 }
 
 export type LaneSwitchReason = 'first-token' | 'ttft-exceeded' | 'error';
@@ -787,7 +792,20 @@ export function routeModel(input: RouteInput): RouteDecision {
 
   if (input.modelId === 'kavora-pro' && PRO_TIER_PROMOTION[tier]) tier = PRO_TIER_PROMOTION[tier]!;
 
-  const candidates = TARGETS_BY_TIER[tier];
+  const pinnedModel = input.modelId
+    ? getPinnedModel({ modelId: input.modelId, pinSelectedModel: input.pinSelectedModel })
+    : undefined;
+  const candidates: readonly ModelTarget[] = pinnedModel
+    ? [
+        target(
+          pinnedModel.provider === 'google' ? 'gemini' : pinnedModel.provider,
+          pinnedModel.apiModelId,
+          tier,
+          pinnedModel.label,
+          { supportsThinking: pinnedModel.supportsThinking },
+        ),
+      ]
+    : TARGETS_BY_TIER[tier];
   const primary = candidates[0]!;
   const secondary = candidates[1] ?? candidates[0]!;
 
@@ -817,7 +835,10 @@ export function routeModel(input: RouteInput): RouteDecision {
         : 0.4
       : undefined,
     instant,
-    rationale: rationaleFor(tier, analysis, settings),
+    rationale: pinnedModel
+      ? `Exact picker selection: ${pinnedModel.label}; provider failover is disabled.`
+      : rationaleFor(tier, analysis, settings),
+    ...(pinnedModel ? { pinSelectedModel: true } : {}),
   };
 }
 
@@ -859,6 +880,21 @@ export function resolveRouteConnections(
   const byokKey = options.providerConfig?.apiKey?.trim();
   const excluded = new Set(options.excludeProviders ?? []);
   const reasoningRequired = decision.primary.tier === 'reasoning';
+
+  if (decision.pinSelectedModel) {
+    const selected = decision.targets[0]!;
+    if (options.providerConfig) {
+      const config = options.providerConfig;
+      if (config.provider !== selected.provider) return [];
+      if (config.upstreamModel && config.upstreamModel !== selected.model) return [];
+      if (byokKey) {
+        return [{ provider: selected.provider, apiKey: byokKey, model: selected.model }];
+      }
+    }
+    if (options.allowServerProviders === false || excluded.has(selected.provider)) return [];
+    const apiKey = readEnv(env, providers[selected.provider].env);
+    return apiKey ? [{ provider: selected.provider, apiKey, model: selected.model }] : [];
+  }
 
   if (byokKey && options.providerConfig) {
     const { provider, upstreamModel } = options.providerConfig;

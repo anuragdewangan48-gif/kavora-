@@ -1,3 +1,5 @@
+import { MODELS, type ModelProvider } from '@/lib/models';
+
 export const providers = {
   // Default server provider: NVIDIA NIM's hosted, OpenAI-compatible API. Listed
   // first so the fallback order also prefers it when KAVORA_PRIMARY_PROVIDER is
@@ -112,6 +114,13 @@ export const DEFAULT_LIVE_HEADER = 'x-kavora-default-live';
 export type Provider = keyof typeof providers;
 export type Connection = { provider: Provider; model: string; apiKey: string };
 
+function pickerModel(provider: Provider, model: string): (typeof MODELS)[number] | undefined {
+  const modelProvider: ModelProvider | Provider = provider === 'gemini' ? 'google' : provider;
+  return MODELS.find(
+    (entry) => entry.provider === modelProvider && entry.apiModelId === model,
+  );
+}
+
 /**
  * Explicitly verified reasoning configurations. These are model IDs and API
  * shapes documented by each provider, not inferred from a model's marketing name.
@@ -129,7 +138,8 @@ const DOCUMENTED_REASONING_MODELS: Record<Provider, readonly string[]> = {
 };
 
 export function supportsDocumentedReasoning(provider: Provider, model: string): boolean {
-  return DOCUMENTED_REASONING_MODELS[provider].includes(model);
+  const picker = pickerModel(provider, model);
+  return picker ? picker.supportsThinking : DOCUMENTED_REASONING_MODELS[provider].includes(model);
 }
 
 /** The model selected for a provider's verified reasoning lane, if configured. */
@@ -156,14 +166,16 @@ const DOCUMENTED_VISION_MODELS: Record<Provider, readonly string[]> = {
   openai: ['gpt-4.1-mini', 'gpt-4.1'],
   anthropic: ['claude-sonnet-4-6', 'claude-opus-4-6', 'claude-haiku-4-5'],
   gemini: ['gemini-3.8-flash', 'gemini-3.8-flash-lite', 'gemini-3.5-flash-lite'],
-  // Groq's documented chat models are text-only; pixels never go there.
+  // The automatic Groq catalog is text-only. Exact picker/BYOK models are
+  // checked independently through supportsDocumentedVision below.
   groq: [],
   openrouter: ['openai/gpt-4.1-mini', 'anthropic/claude-sonnet-4.6', 'google/gemini-3.5-flash-lite'],
 };
 
 /** True only when official docs confirm this exact provider/model pair reads images. */
 export function supportsDocumentedVision(provider: Provider, model: string): boolean {
-  return DOCUMENTED_VISION_MODELS[provider].includes(model);
+  const picker = pickerModel(provider, model);
+  return picker ? picker.supportsVision : DOCUMENTED_VISION_MODELS[provider].includes(model);
 }
 
 /** Every model for this provider that is verified to accept image input. */
@@ -195,6 +207,12 @@ function reasoningRequestFields(
     case 'gemini':
       return { thinkingConfig: { thinkingLevel: 'high' } };
     case 'groq':
+      if (model === 'qwen/qwen3.8-27b') {
+        // Groq documents thinking/instruct switching and hidden or parsed
+        // reasoning for Qwen; it does not document GPT-OSS's include_reasoning
+        // field for this model.
+        return { reasoning_effort: 'high', reasoning_format: 'hidden' };
+      }
       // Groq's GPT-OSS reasoning models accept `reasoning_effort` and document
       // `include_reasoning: false` for suppressing the reasoning channel;
       // `reasoning_format` is rejected for these models and cannot be combined
@@ -1891,9 +1909,12 @@ export async function* streamProvider(
     };
   } else if (provider === 'gemini') {
     path = `/models/${encodeURIComponent(model)}:streamGenerateContent?alt=sse`;
-    const thinkingLevel =
+    const requestedThinkingLevel =
       options.thinkingLevel ??
       (options.modelId === 'kavora-pro' || options.extendedThinking ? 'high' : 'low');
+    // Gemini 3.8 documents that `minimal` is rejected. The router's minimal
+    // speed hint therefore uses the lowest supported explicit level instead.
+    const thinkingLevel = requestedThinkingLevel === 'minimal' ? 'low' : requestedThinkingLevel;
     body = {
       contents: turns.map((m) => ({
         role: m.role === 'assistant' ? 'model' : 'user',

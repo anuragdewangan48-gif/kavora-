@@ -41,7 +41,7 @@ async function sendThinkTurn(prompt: string) {
   // "Kavora Pro" is the relationship between the picker id and the send payload
   // this bug report is about.
   act(() => {
-    workspace.result.current.setState((state) => ({ ...state, modelId: 'pro' }));
+    workspace.result.current.setState((state) => ({ ...state, modelId: 'kavora-pro' }));
   });
   await act(async () => {
     expect(workspace.result.current.send(prompt, true)).toBe(true);
@@ -76,7 +76,7 @@ describe('think-longer turn failures', () => {
 
     expect(fetchMock).toHaveBeenCalled();
     const body = JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body)) as Record<string, unknown>;
-    expect(body).toMatchObject({ modelId: 'pro', extendedThinking: true });
+    expect(body).toMatchObject({ modelId: 'kavora-pro', extendedThinking: true });
     expect(assistant?.status).toBe('error');
     expect(assistant?.error).toEqual({ code: 'model_timeout', message: THINK_TIMEOUT_MESSAGE });
     expect(assistant?.error?.message).not.toBe('Could not reach the server.');

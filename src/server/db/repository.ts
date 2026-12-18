@@ -23,7 +23,7 @@
  * transport plumbing across the backend boundary.
  */
 import { randomUUID } from 'node:crypto';
-import { MODELS, DEFAULT_MODEL_ID } from '@/lib/models';
+import { MODELS, DEFAULT_AUTOMATIC_MODEL_ID } from '@/lib/models';
 import {
   existsSync,
   mkdirSync,
@@ -106,7 +106,8 @@ export interface ServerThread {
   ownerId: string;
   title: string;
   group: ThreadGroup;
-  modelId: ServerModelId;
+  /** Current catalog/profile ID, or a retired ID retained for readable history. */
+  modelId: string;
   version: number;
   createdAt: string;
   updatedAt: string;
@@ -119,8 +120,8 @@ export interface ServerMessage {
   id: string;
   ownerId: string;
   threadId: string;
-  /** Model selected for this thread when this message was written. */
-  modelId?: ServerModelId;
+  /** Model selected when written; retired IDs remain valid historical metadata. */
+  modelId?: string;
   role: ServerMessageRole;
   content: string;
   thoughts: string[];
@@ -367,6 +368,16 @@ export function normalizeServerModelId(value: string): ServerModelId | null {
   return SERVER_MODEL_ALIASES[value.trim().toLowerCase()] ?? null;
 }
 
+/** Historical reads are deliberately wider than new model selections. */
+function isStoredServerModelId(value: unknown): value is string {
+  return (
+    typeof value === 'string' &&
+    value.trim().length > 0 &&
+    value.length <= 128 &&
+    !/[\u0000-\u001f\u007f]/.test(value)
+  );
+}
+
 /* -------------------------------------------------------------------------- */
 /* Request payload parsing                                                    */
 /* -------------------------------------------------------------------------- */
@@ -520,7 +531,7 @@ export function parseCreateThreadInput(payload: unknown): ValidationResult<Creat
       issues,
       'modelId',
       'invalid_value',
-      `modelId must be one of: kavora, kavora-pro, kavora-light (or pro/light).`,
+      `modelId must be a current catalog ID or kavora, kavora-pro, kavora-light (or pro/light).`,
     );
   }
   const messages = validateMessageList(payload.messages, 'messages', issues, { required: false });
@@ -578,7 +589,7 @@ export function parseUpdateThreadInput(payload: unknown): ValidationResult<Updat
       issues,
       'modelId',
       'invalid_value',
-      'modelId must be one of: kavora, kavora-pro, kavora-light (or pro/light).',
+      'modelId must be a current catalog ID or kavora, kavora-pro, kavora-light (or pro/light).',
     );
   }
   const single =
@@ -922,7 +933,7 @@ function isServerThread(value: unknown): value is ServerThread {
     value.ownerId.length > 0 &&
     typeof value.title === 'string' &&
     THREAD_GROUPS.includes(value.group as ThreadGroup) &&
-    SERVER_MODEL_IDS.includes(value.modelId as ServerModelId) &&
+    isStoredServerModelId(value.modelId) &&
     typeof value.version === 'number' &&
     Number.isInteger(value.version) &&
     value.version >= 1 &&
@@ -943,6 +954,7 @@ function isServerMessage(value: unknown): value is ServerMessage {
     typeof value.ownerId === 'string' &&
     value.ownerId.length > 0 &&
     typeof value.threadId === 'string' &&
+    (value.modelId === undefined || isStoredServerModelId(value.modelId)) &&
     MESSAGE_ROLES.includes(value.role as ServerMessageRole) &&
     typeof value.content === 'string' &&
     Array.isArray(value.thoughts) &&
@@ -1330,7 +1342,7 @@ export class ServerDatabase {
           ownerId,
           title: input.title,
           group: input.group ?? 'Today',
-          modelId: input.modelId ?? DEFAULT_MODEL_ID,
+          modelId: input.modelId ?? DEFAULT_AUTOMATIC_MODEL_ID,
           version: 1,
           createdAt: timestamp,
           updatedAt: timestamp,
@@ -1378,7 +1390,7 @@ export class ServerDatabase {
           ownerId,
           title,
           group: input.group ?? 'Today',
-          modelId: input.modelId ?? DEFAULT_MODEL_ID,
+          modelId: input.modelId ?? DEFAULT_AUTOMATIC_MODEL_ID,
           version: 1,
           createdAt: timestamp,
           updatedAt: timestamp,

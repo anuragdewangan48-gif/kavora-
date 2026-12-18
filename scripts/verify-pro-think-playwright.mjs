@@ -9,7 +9,7 @@
  *
  * Two layers are checked against the real server (nothing is intercepted):
  *
- *   1. API contract: the exact payload the composer sends (`modelId: 'pro'`,
+ *   1. API contract: the exact payload the composer sends (`modelId: 'kavora-pro'`,
  *      `extendedThinking: true`) must answer 200 with an SSE body that starts
  *      with a frame. A 500, an HTML error page, or an empty body fails here.
  *   2. UI flow: the picker + "+" menu really produce that payload, the browser
@@ -74,7 +74,7 @@ try {
     },
     data: {
       messages: [{ role: 'user', content: PROMPT }],
-      modelId: 'pro',
+      modelId: 'kavora-pro',
       extendedThinking: true,
     },
     // The route answers immediately; a provider-backed turn can take a while.
@@ -162,7 +162,11 @@ try {
   ]);
 
   const payload = chatRequest.postDataJSON();
-  assert.equal(payload.modelId, 'pro', 'The composer must send the Pro model id');
+  assert.equal(
+    payload.modelId,
+    'kavora-pro',
+    'The composer must send the canonical automatic Pro profile id',
+  );
   assert.equal(payload.extendedThinking, true, 'The composer must send the think-longer flag');
   assert.doesNotMatch(
     JSON.stringify(payload),

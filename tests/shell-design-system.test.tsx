@@ -8,6 +8,7 @@ import { Sidebar } from '@/components/layout/Sidebar';
 import { TopBar } from '@/components/layout/TopBar';
 import { WorkspaceShell } from '@/components/layout/WorkspaceShell';
 import { models } from '@/lib/mock-threads';
+import { MODELS } from '@/lib/models';
 import type { Message, Thread } from '@/types/workspace';
 
 const root = process.cwd();
@@ -235,14 +236,25 @@ describe('shell components', () => {
     expect(selected.querySelector('[aria-label="Selected"]')).toBeTruthy();
   });
 
-  it('uses the spec model display names and descriptions without changing ids', () => {
-    expect(models.map((m) => m.id)).toEqual(['kavora', 'pro', 'light']);
-    expect(models.map((m) => m.name)).toEqual(['Kavora', 'Kavora Pro', 'Kavora Light']);
-    expect(models.map((m) => m.description)).toEqual([
-      'Fast everyday answers',
-      'Deeper reasoning',
-      'Lowest latency',
+  it('uses canonical automatic profiles and exposes every exact registry model', () => {
+    expect(models.slice(0, 3).map((m) => m.id)).toEqual([
+      'kavora',
+      'kavora-pro',
+      'kavora-light',
     ]);
+    expect(models.slice(0, 3).map((m) => m.name)).toEqual([
+      'Kavora',
+      'Kavora Pro',
+      'Kavora Light',
+    ]);
+    expect(models.slice(0, 3).map((m) => m.description)).toEqual([
+      'Fast everyday answers · automatic failover',
+      'Deeper reasoning · automatic failover',
+      'Lowest latency · automatic failover',
+    ]);
+    expect(models.slice(3).map((m) => ({ id: m.id, name: m.name }))).toEqual(
+      MODELS.map((model) => ({ id: model.id, name: model.label })),
+    );
   });
 });
 

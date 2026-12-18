@@ -17,6 +17,13 @@
  * diagnostics can report real numbers instead of impressions.
  */
 import type { KirExecutionOutcome, KirTelemetry } from './contracts';
+import { isProvider } from '@/lib/ai/provider-client';
+import {
+  findModelCapability,
+  findToolCapability,
+  modelCapabilityById,
+  TOOL_CAPABILITIES,
+} from './registry';
 
 /** Characters allowed in any logged identifier: registry ids are `a:b_c-1`. */
 const SAFE_ID = /^[a-zA-Z0-9_.:-]{1,96}$/;
@@ -24,6 +31,35 @@ const SAFE_ID = /^[a-zA-Z0-9_.:-]{1,96}$/;
 function safeId(value: string | null | undefined): string | null {
   if (!value) return null;
   return SAFE_ID.test(value) ? value.toLowerCase() : null;
+}
+
+function hasControlCharacters(value: string): boolean {
+  for (let index = 0; index < value.length; index += 1) {
+    const code = value.charCodeAt(index);
+    if (code <= 31 || code === 127) return true;
+  }
+  return false;
+}
+
+/** Slashes are valid in upstream IDs, but only registered IDs may cross the log boundary. */
+function safeLaneId(value: string | null | undefined): string | null {
+  if (!value || value.length > 160 || hasControlCharacters(value)) return null;
+  return modelCapabilityById(value) ? value : null;
+}
+
+function safeModelId(
+  value: string | null | undefined,
+  provider: string | null | undefined,
+): string | null {
+  if (!value || !provider || !isProvider(provider)) return null;
+  return findModelCapability(provider, value) ? value : null;
+}
+
+function safeToolId(value: string | null | undefined): string | null {
+  if (!value || value.length > 160 || hasControlCharacters(value)) return null;
+  return findToolCapability(value) || TOOL_CAPABILITIES.some((tool) => tool.tool === value)
+    ? value
+    : null;
 }
 
 /**
@@ -48,10 +84,10 @@ export function sanitizeTelemetry(telemetry: KirTelemetry): Record<string, unkno
     },
     route: {
       strategy: telemetry.route.strategy,
-      model: safeId(telemetry.route.model),
-      provider: safeId(telemetry.route.provider),
-      lanes: telemetry.route.lanes.slice(0, 6).map((lane) => safeId(lane)).filter(Boolean),
-      tools: telemetry.route.tools.slice(0, 6).map((tool) => safeId(tool)).filter(Boolean),
+      model: safeModelId(telemetry.route.model, telemetry.route.provider),
+      provider: isProvider(telemetry.route.provider) ? telemetry.route.provider : null,
+      lanes: telemetry.route.lanes.slice(0, 6).map((lane) => safeLaneId(lane)).filter(Boolean),
+      tools: telemetry.route.tools.slice(0, 6).map((tool) => safeToolId(tool)).filter(Boolean),
       fallbacks: count(telemetry.route.fallbacks),
       // The rationale is built from registry ids and fixed enum values joined by
       // `=`/`|`/space; keep only the safe tokens so nothing free-form can leak.

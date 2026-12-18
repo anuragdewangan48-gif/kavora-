@@ -8,7 +8,11 @@ import { loadMemories, type MemoryItem } from '@/features/memory/memory-store';
 import { createDemoReply, initialConversations, initialThreads } from '@/lib/mock-threads';
 import { sanitizeSearchState } from '@/lib/web-search-client';
 import { estimateMessagesTokens, estimateTokens } from '@/lib/token-estimator';
-import { DEFAULT_MODEL_ID } from '@/lib/models';
+import {
+  DEFAULT_AUTOMATIC_MODEL_ID,
+  isModelSelectionAvailable,
+  normalizeModelSelectionId,
+} from '@/lib/models';
 import {
   DEFAULT_SETTINGS,
   isBrowserRuntime,
@@ -308,7 +312,7 @@ const emptyState = (): WorkspaceSnapshot => ({
   threads: [],
   conversations: {},
   activeId: null,
-  modelId: DEFAULT_MODEL_ID,
+  modelId: DEFAULT_AUTOMATIC_MODEL_ID,
   settings: { ...DEFAULT_SETTINGS },
 });
 
@@ -921,27 +925,15 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
           if (initial) {
             const threads = next.threads;
             let settings = next.settings;
-            let modelId = next.modelId;
-            let modelThreads = threads;
+            const modelId = normalizeModelSelectionId(next.modelId) ?? next.modelId;
+            const modelThreads = threads.map((thread) => ({
+              ...thread,
+              modelId: normalizeModelSelectionId(thread.modelId) ?? thread.modelId,
+            }));
             try {
               if (localStorage.getItem('kavora.migrations.think-default-off-v1') === null) {
                 settings = { ...settings, defaultExtendedThinking: false };
                 localStorage.setItem('kavora.migrations.think-default-off-v1', '1');
-              }
-            } catch {
-              // Ignore storage access errors during one-time migration.
-            }
-            try {
-              if (localStorage.getItem('kavora.migrations.model-registry-v1') === null) {
-                if (modelId === 'kavora' || modelId === 'kavora-pro' || modelId === 'kavora-light' || modelId === 'pro' || modelId === 'light') {
-                  modelId = DEFAULT_MODEL_ID;
-                }
-                modelThreads = threads.map((thread) =>
-                  ['kavora', 'kavora-pro', 'kavora-light', 'pro', 'light'].includes(thread.modelId)
-                    ? { ...thread, modelId: DEFAULT_MODEL_ID }
-                    : thread,
-                );
-                localStorage.setItem('kavora.migrations.model-registry-v1', '1');
               }
             } catch {
               // Ignore storage access errors during one-time migration.
@@ -2512,18 +2504,33 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
   );
   runSseStreamRef.current = runSseStream;
 
+  const rejectUnavailableModel = useCallback((modelId: string) => {
+    const error: WorkspaceError = {
+      code: 'model_unavailable',
+      message: `${modelId} is no longer available. Select another model before sending; your saved history is unchanged.`,
+    };
+    setLastError(error);
+    onErrorRef.current?.(error);
+  }, []);
+
   const startGeneration = useCallback(
     (args: StartGenerationArgs) => {
+      const modelId = normalizeModelSelectionId(args.modelId);
+      if (!modelId || !isModelSelectionAvailable(modelId)) {
+        rejectUnavailableModel(args.modelId);
+        return;
+      }
+      const generationArgs = { ...args, modelId };
       if (
-        args.githubReview ||
-        args.webSearch ||
-        args.deepResearch ||
+        generationArgs.githubReview ||
+        generationArgs.webSearch ||
+        generationArgs.deepResearch ||
         shouldUseSse(transportRef.current)
       )
-        void runSseStream(args);
-      else runLocalStream(args.threadId, args.prompt, args.extended, args.base);
+        void runSseStream(generationArgs);
+      else runLocalStream(generationArgs.threadId, generationArgs.prompt, generationArgs.extended, generationArgs.base);
     },
-    [runLocalStream, runSseStream],
+    [rejectUnavailableModel, runLocalStream, runSseStream],
   );
 
   const send = useCallback(
@@ -2542,6 +2549,11 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
       // never duplicate a turn or interleave two streams.
       if (!content.trim() || job.current || streaming || content.length > 20000) return false;
       const current = stateRef.current;
+      const selectedModelId = normalizeModelSelectionId(current.modelId);
+      if (!selectedModelId || !isModelSelectionAvailable(selectedModelId)) {
+        rejectUnavailableModel(current.modelId);
+        return false;
+      }
       const prompt = content.trim();
       const threadId = current.activeId ?? crypto.randomUUID();
       // Display metadata only. Thumbnails live in memory for this session and
@@ -2641,7 +2653,7 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
       });
       return true;
     },
-    [setState, startGeneration, streaming, temporary],
+    [rejectUnavailableModel, setState, startGeneration, streaming, temporary],
   );
 
   const revise = useCallback(

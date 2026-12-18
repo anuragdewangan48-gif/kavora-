@@ -6,9 +6,11 @@ import {
 } from '@/features/attachments/contracts';
 import { githubStarterRepository, type GitHubRepository } from '@/features/plugins/github-starter';
 import { isApiKey, isModel, isProvider, type Provider } from '@/lib/ai/provider-client';
-import { DEFAULT_MODEL_ID } from '@/lib/models';
-import { MODELS } from '@/lib/models';
-import { MODEL_ID_ALIASES } from '@/config/persona';
+import {
+  DEFAULT_AUTOMATIC_MODEL_ID,
+  isExplicitCatalogModelId,
+  normalizeModelSelectionId,
+} from '@/lib/models';
 import { MODEL_IDS } from '@/lib/ai/types';
 import type { ChatMessage, ChatRequest, ModelId, ValidationIssue } from '@/lib/ai/types';
 
@@ -17,6 +19,12 @@ export const MAX_MESSAGE_LENGTH = 32_000;
 export type ResponseStylePreference = 'concise' | 'balanced' | 'detailed';
 
 export type ValidatedChatRequest = ChatRequest & {
+  /**
+   * Server-derived from the inbound payload, never accepted as a client flag.
+   * A visible picker model is exact: no provider, model, built-in, or local
+   * fallback may replace it. Omitted/legacy profile requests remain automatic.
+   */
+  pinSelectedModel?: boolean;
   /**
    * Photo references resolved by the route before the engine runs. Present only
    * on an inbound request; never trusted as attachment content on its own.
@@ -38,11 +46,11 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-function normalizeModelId(value: string): ModelId {
-  if (MODELS.some((model) => model.id === value)) return value as ModelId;
-  if (Object.hasOwn(MODEL_ID_ALIASES, value)) return MODEL_ID_ALIASES[value];
-  if (MODEL_IDS.includes(value as ModelId)) return value as ModelId;
-  return DEFAULT_MODEL_ID;
+function normalizeModelId(value: string): ModelId | undefined {
+  const normalized = normalizeModelSelectionId(value);
+  return normalized && MODEL_IDS.includes(normalized as ModelId)
+    ? (normalized as ModelId)
+    : undefined;
 }
 
 /** Validate and normalize an untrusted POST /api/chat JSON payload. */
@@ -139,7 +147,10 @@ export function validateChatRequest(
     });
   }
 
-  let modelId: ModelId = DEFAULT_MODEL_ID;
+  // No modelId means the automatic product profile, not an implicit exact
+  // selection of the catalog's display default.
+  let modelId: ModelId = DEFAULT_AUTOMATIC_MODEL_ID;
+  let pinSelectedModel = false;
   if (payload.modelId !== undefined) {
     if (typeof payload.modelId !== 'string') {
       errors.push({
@@ -148,9 +159,23 @@ export function validateChatRequest(
         message: 'Model ID must be a string.',
       });
     } else {
-      modelId = normalizeModelId(payload.modelId);
+      const normalized = normalizeModelId(payload.modelId);
+      if (!normalized) {
+        errors.push({
+          path: 'modelId',
+          code: 'invalid_model',
+          message: 'Model ID is not available in the current catalog.',
+        });
+      } else {
+        modelId = normalized;
+        pinSelectedModel = isExplicitCatalogModelId(normalized);
+      }
     }
   }
+
+  // Derive this exclusively from the normalized inbound ID. In particular,
+  // never trust a client-supplied pin flag: aliases and omitted requests stay
+  // automatic, while explicitly naming even the default catalog entry is exact.
 
   let extendedThinking = false;
   if (payload.extendedThinking !== undefined) {
@@ -328,6 +353,7 @@ export function validateChatRequest(
     data: {
       messages,
       modelId,
+      pinSelectedModel,
       extendedThinking,
       webSearch,
       ...(attachments ? { attachments } : {}),

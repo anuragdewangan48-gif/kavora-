@@ -21,8 +21,12 @@ import { DropdownMenu, MenuItem } from '@/components/ui';
 import { AttachmentTray } from './AttachmentTray';
 import { AnimatedComposerTextarea } from './AnimatedPromptPlaceholder';
 import type { ProcessedAttachment } from '@/features/attachments/contracts';
-import { models } from '@/config/models';
-import { MODELS, MODEL_CATEGORIES } from '@/lib/models';
+import { automaticModels, models } from '@/config/models';
+import {
+  MODELS,
+  MODEL_CATEGORIES,
+  normalizeModelSelectionId,
+} from '@/lib/models';
 import { VoiceButton } from './VoiceButton';
 import { DictationButton } from './DictationButton';
 import { DictationBar } from './DictationBar';
@@ -437,7 +441,12 @@ export const ComposerDock = memo(function ComposerDock({
     if (!code) lastDictationErrorRef.current = null;
   }, [dictation.errorCode]);
 
+  const normalizedModelId = normalizeModelSelectionId(modelId) ?? modelId;
+  const selectedModel = models.find((model) => model.id === normalizedModelId);
+  const modelUnavailable = !selectedModel;
+
   const canSend =
+    !modelUnavailable &&
     !attachmentsBusy &&
     !attachmentsBlocked &&
     (draft.trim().length > 0 || attachments.length > 0);
@@ -533,9 +542,13 @@ export const ComposerDock = memo(function ComposerDock({
     dictation.status !== 'listening' && dictation.status !== 'transcribing';
 
   const [modelSearch, setModelSearch] = useState('');
-  const activeModelName = models.find((m) => m.id === modelId)?.name ?? 'Gemini 3.8 Flash';
+  const activeModelName = selectedModel?.name ?? `${modelId} (unavailable)`;
+  const modelQuery = modelSearch.trim().toLowerCase();
+  const filteredAutomaticModels = automaticModels.filter((model) =>
+    `${model.name} ${model.badge} ${model.description}`.toLowerCase().includes(modelQuery),
+  );
   const filteredModels = MODELS.filter((model) =>
-    `${model.label} ${model.badge}`.toLowerCase().includes(modelSearch.trim().toLowerCase()),
+    `${model.label} ${model.badge}`.toLowerCase().includes(modelQuery),
   );
 
   return (
@@ -784,6 +797,7 @@ export const ComposerDock = memo(function ComposerDock({
                     aria-describedby="kv-composer-active-model"
                     title={`Model: ${activeModelName}`}
                     data-testid="composer-model-picker"
+                    data-model-unavailable={modelUnavailable ? 'true' : 'false'}
                     disabled={streaming}
                     className="kv-composer-model-btn"
                   >
@@ -792,7 +806,7 @@ export const ComposerDock = memo(function ComposerDock({
                       height={16}
                       unoptimized
                       className="kv-model-logo-trigger"
-                      src={`/model-logos/${MODELS.find((model) => model.id === modelId)?.logo ?? 'gemini'}.svg`}
+                      src={`/model-logos/${MODELS.find((model) => model.id === normalizedModelId)?.logo ?? 'gemini'}.svg`}
                       alt=""
                       aria-hidden="true"
                     />
@@ -811,12 +825,34 @@ export const ComposerDock = memo(function ComposerDock({
                 <input
                   type="search"
                   aria-label="Search models"
-                  placeholder="Search 15 models…"
+                  placeholder={`Search ${models.length} models…`}
                   value={modelSearch}
                   onChange={(event) => setModelSearch(event.target.value)}
                   onKeyDown={(event) => event.stopPropagation()}
                   className="kv-model-search"
                 />
+                {filteredAutomaticModels.length > 0 && (
+                  <div className="kv-model-category" data-model-group="automatic">
+                    <div className="kv-model-category-title">Automatic Kavora profiles</div>
+                    {filteredAutomaticModels.map((model) => (
+                      <MenuItem
+                        key={model.id}
+                        className="kv-model-menu-item"
+                        selected={model.id === normalizedModelId}
+                        onSelect={() => handleSelectModel(model.id)}
+                      >
+                        <span className="kv-model-option">
+                          <span className="kv-model-name">{model.name}</span>
+                          <small className="kv-model-badge">{model.badge}</small>
+                          <small className="kv-model-description">{model.description}</small>
+                        </span>
+                        {model.id === normalizedModelId && (
+                          <Check className="kv-model-check h-4 w-4 shrink-0" aria-label="Selected" />
+                        )}
+                      </MenuItem>
+                    ))}
+                  </div>
+                )}
                 {MODEL_CATEGORIES.map((category) => {
                   const categoryModels = filteredModels.filter((model) => model.category === category);
                   if (!categoryModels.length) return null;
@@ -827,7 +863,7 @@ export const ComposerDock = memo(function ComposerDock({
                         <MenuItem
                           key={model.id}
                           className="kv-model-menu-item"
-                          selected={model.id === modelId}
+                          selected={model.id === normalizedModelId}
                           onSelect={() => handleSelectModel(model.id)}
                         >
                           <Image
@@ -843,7 +879,7 @@ export const ComposerDock = memo(function ComposerDock({
                             <span className="kv-model-name">{model.label}</span>
                             <small className="kv-model-badge">{model.badge}</small>
                           </span>
-                          {model.id === modelId && (
+                          {model.id === normalizedModelId && (
                             <Check className="kv-model-check h-4 w-4 shrink-0" aria-label="Selected" />
                           )}
                         </MenuItem>
@@ -851,8 +887,15 @@ export const ComposerDock = memo(function ComposerDock({
                     </div>
                   );
                 })}
-                {!filteredModels.length && <div className="kv-model-empty">No models found</div>}
+                {!filteredModels.length && !filteredAutomaticModels.length && (
+                  <div className="kv-model-empty">No models found</div>
+                )}
               </DropdownMenu>
+              {modelUnavailable && (
+                <span role="status" className="kv-model-unavailable">
+                  This saved model is unavailable. Select another model to send; history is preserved.
+                </span>
+              )}
             </span>
             {streaming ? (
               <button

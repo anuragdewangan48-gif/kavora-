@@ -170,6 +170,15 @@ export async function POST(request: Request): Promise<Response> {
 
   const cache = getSpeculativeCache();
   const data = validation.data;
+  const headerConfig = readProviderHeaders(request.headers);
+  const headerProviderConfig: SpeculationProviderConfig | undefined = headerConfig.provider
+    ? {
+        provider: headerConfig.provider,
+        ...(headerConfig.apiKey ? { apiKey: headerConfig.apiKey } : {}),
+        ...(headerConfig.model ? { upstreamModel: headerConfig.model } : {}),
+      }
+    : undefined;
+  const providerConfig = data.providerConfig ?? headerProviderConfig;
 
   // -------------------------------------------------------------------------
   // commit: the user pressed Enter
@@ -181,6 +190,8 @@ export async function POST(request: Request): Promise<Response> {
         speculationId: data.speculationId,
         threshold: THRESHOLD,
         signal: request.signal,
+        context: data.context,
+        ...(providerConfig ? { providerConfig } : {}),
       });
     } catch {
       match = null;
@@ -236,16 +247,15 @@ export async function POST(request: Request): Promise<Response> {
   // -------------------------------------------------------------------------
   // prefetch: the user paused while typing
   // -------------------------------------------------------------------------
-  const headerConfig = readProviderHeaders(request.headers);
-  const providerConfig: SpeculationProviderConfig | undefined =
-    data.providerConfig ??
-    (headerConfig.provider
-      ? {
-          provider: headerConfig.provider,
-          ...(headerConfig.apiKey ? { apiKey: headerConfig.apiKey } : {}),
-          ...(headerConfig.model ? { upstreamModel: headerConfig.model } : {}),
-        }
-      : undefined);
+  // Deep Research has a separate multi-stage endpoint. Never generate a chat
+  // prefix for it or allow it to join an ordinary chat draft.
+  if (data.context.deepResearch) {
+    return validationError(
+      'Deep Research does not use speculative chat prefetch.',
+      [{ path: 'context.deepResearch', code: 'invalid_mode', message: 'Use /api/research for Deep Research.' }],
+      owner,
+    );
+  }
 
   const started = startSpeculation(
     {

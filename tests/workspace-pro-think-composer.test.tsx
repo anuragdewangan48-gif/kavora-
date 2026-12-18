@@ -7,7 +7,7 @@
  * sandboxes often cannot download one), so the same interaction sequence is
  * pinned here against the real shell and the real `useWorkspace` fetch path:
  * after those three clicks the outgoing `/api/chat` body must be
- * `{ modelId: 'pro', extendedThinking: true }` and the streamed answer must
+ * `{ modelId: 'kavora-pro', extendedThinking: true }` and the streamed answer must
  * render. If this test fails, the e2e selectors no longer describe the app.
  */
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
@@ -45,7 +45,7 @@ afterEach(() => {
 });
 
 describe('Kavora Pro + Think longer through the real composer', () => {
-  it('sends modelId "pro" with extendedThinking and renders the stream', async () => {
+  it('sends the canonical automatic Pro profile with extendedThinking and renders the stream', async () => {
     // The composer only streams over SSE in the browser runtime.
     vi.stubEnv('NODE_ENV', 'production');
     vi.stubEnv('VITEST', '');
@@ -96,7 +96,7 @@ describe('Kavora Pro + Think longer through the real composer', () => {
 
     await waitFor(() => expect(chatBodies.length).toBeGreaterThan(0));
     expect(chatBodies[0]).toMatchObject({
-      modelId: 'pro',
+      modelId: 'kavora-pro',
       extendedThinking: true,
       messages: expect.arrayContaining([
         expect.objectContaining({ role: 'user', content: 'Design a multi-region payment system.' }),

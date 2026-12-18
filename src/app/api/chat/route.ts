@@ -313,10 +313,10 @@ export async function POST(request: Request): Promise<Response> {
     ),
   });
 
-  // Trace what the composer actually asked for. The client sends its picker id
-  // (`pro`) while the engine works with the profile id (`kavora-pro`); recording
-  // both is what makes a "Pro + Think longer" report reproducible from logs.
-  // Fixed ids, flags, and numbers only: never message content or credentials.
+  // Trace what the composer actually asked for. Current pickers send canonical
+  // profile/catalog ids; legacy `pro`/`light` aliases are normalized by validation.
+  // Recording both makes those requests reproducible from logs. Fixed ids, flags,
+  // and numbers only: never message content or credentials.
   const requestedModelId = (payload as { modelId?: unknown } | null)?.modelId;
   console.info('[chat] turn', {
     requestedModel: typeof requestedModelId === 'string' ? requestedModelId : null,

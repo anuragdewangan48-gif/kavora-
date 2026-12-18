@@ -368,9 +368,20 @@ export interface KirTelemetry {
 // Runtime facade
 // ============================================================================
 
+export interface KirProviderContext {
+  provider: Provider;
+  upstreamModel?: string;
+  /** Presence only; credential material never enters the decision layer. */
+  byok: boolean;
+}
+
 export interface KirTurnInput {
   messages: readonly { role: 'system' | 'user' | 'assistant'; content: string }[];
   modelId: string;
+  /** Server-derived exact picker selection; legacy profiles remain automatic. */
+  pinSelectedModel?: boolean;
+  /** Credential-free provider identity used to validate exact/BYOK lanes. */
+  providerConfig?: KirProviderContext;
   extendedThinking: boolean;
   webSearch: boolean;
   hasAttachments: boolean;

@@ -32,6 +32,7 @@ import {
   type Provider,
 } from '@/lib/ai/provider-client';
 import { isServerProvidersEnabled } from '@/lib/ai/rate-limit';
+import { getPinnedModel, type ModelDefinition } from '@/lib/models';
 import type { DeepResearchComplete, DeepResearchMessage } from './deep-research-engine';
 
 const MAX_COMPLETION_CHARACTERS = 24_000;
@@ -87,6 +88,9 @@ export interface DeepResearchCompleterOptions {
   env?: Record<string, string | undefined>;
   /** The user's actual chat model/provider, as sent with the chat request body. */
   providerConfig?: DeepResearchProviderConfig;
+  /** Validated picker selection. Explicit models disable every other lane. */
+  modelId?: string;
+  pinSelectedModel?: boolean;
   /** Test hook: receives sanitized diagnostic lines (no credentials). */
   logger?: (message: string) => void;
 }
@@ -303,11 +307,81 @@ function chatProviderLane(
   };
 }
 
+function pinnedChatProviderLane(
+  headers: Headers,
+  env: Env,
+  deps: DeepResearchCompleterOptions,
+  selected: ModelDefinition,
+): SynthesisLane {
+  const provider: Provider = selected.provider === 'google' ? 'gemini' : selected.provider;
+  const model = selected.apiModelId;
+  const envVar = providers[provider].env;
+  const base = {
+    id: 'chat-provider' as const,
+    label: `selected chat model (${selected.label})`,
+    provider,
+    model,
+    envVar,
+  };
+  const config = deps.providerConfig;
+  const configuredProvider = config?.provider ?? headers.get('x-kavora-provider') ?? undefined;
+  if (configuredProvider && configuredProvider !== provider) {
+    return {
+      ...base,
+      failure: new DeepResearchSynthesisError(
+        'invalid_provider',
+        `${selected.label} must use ${providers[provider].name}; no fallback model was used.`,
+        { provider, model },
+      ),
+    };
+  }
+  const configuredModel = config?.upstreamModel ?? headers.get('x-kavora-model') ?? undefined;
+  if (configuredModel && configuredModel !== model) {
+    return {
+      ...base,
+      failure: new DeepResearchSynthesisError(
+        'invalid_model',
+        `${selected.label} must use ${model}; no fallback model was used.`,
+        { provider, model },
+      ),
+    };
+  }
+  const rawKey = config?.apiKey ?? headers.get('x-kavora-api-key') ?? undefined;
+  if (rawKey !== undefined && !isApiKey(rawKey)) {
+    return {
+      ...base,
+      failure: new DeepResearchSynthesisError(
+        'missing_api_key',
+        `The supplied ${providers[provider].name} key is invalid; no fallback model was used.`,
+        { provider, model },
+      ),
+    };
+  }
+  const serverKey = isServerProvidersEnabled(env) ? envPresent(env, envVar) : undefined;
+  const apiKey = rawKey ?? serverKey;
+  if (!apiKey) {
+    return {
+      ...base,
+      failure: new DeepResearchSynthesisError(
+        'missing_api_key',
+        `${selected.label} is unavailable through ${providers[provider].name}. Configure its provider key and try again; no fallback model was used.`,
+        { provider, model },
+      ),
+    };
+  }
+  return { ...base, apiKey };
+}
+
 export function resolveSynthesisLanes(
   headers: Headers,
   deps: DeepResearchCompleterOptions = {},
 ): SynthesisLane[] {
   const env = readEnv(deps);
+  const pinnedModel = deps.modelId
+    ? getPinnedModel({ modelId: deps.modelId, pinSelectedModel: deps.pinSelectedModel })
+    : undefined;
+  if (pinnedModel) return [pinnedChatProviderLane(headers, env, deps, pinnedModel)];
+
   const lanes: SynthesisLane[] = [];
   const add = (lane: SynthesisLane | null) => {
     if (!lane) return;

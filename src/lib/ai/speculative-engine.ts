@@ -27,6 +27,10 @@ import {
 } from '@/lib/ai/provider-client';
 import { createRateLimiter, rateLimitPolicy } from '@/lib/ai/rate-limit';
 import { MODEL_IDS, type ChatMessage, type ModelId, type ValidationIssue } from '@/lib/ai/types';
+import {
+  isExplicitCatalogModelId,
+  normalizeModelSelectionId,
+} from '@/lib/models';
 import type { ResponseStylePreference } from '@/lib/ai/validation';
 import { estimateTokens } from '@/lib/token-estimator';
 import { queryFromUserContent, runWebSearch } from '@/server/search/web-search';
@@ -93,8 +97,12 @@ export const speculationRateLimiter = createRateLimiter({
 
 export interface SpeculationContext {
   modelId: ModelId;
+  /** Derived from modelId during validation, never accepted from the client. */
+  pinSelectedModel?: boolean;
   extendedThinking: boolean;
   webSearch: boolean;
+  /** Deep Research uses a different endpoint and must never join chat drafts. */
+  deepResearch?: boolean;
   responseStyle?: ResponseStylePreference;
   threadId?: string;
   /** Bounded recent turns, used for follow-up intent only. */
@@ -107,6 +115,31 @@ export interface SpeculationProviderConfig {
   upstreamModel?: string;
 }
 
+/** Exact generation identity for cache joins/matches. Never contains an API key. */
+export function speculationContextKey(
+  context: SpeculationContext,
+  providerConfig?: SpeculationProviderConfig,
+): string {
+  return JSON.stringify({
+    modelId: context.modelId,
+    pinSelectedModel:
+      context.pinSelectedModel ?? isExplicitCatalogModelId(context.modelId),
+    extendedThinking: context.extendedThinking,
+    webSearch: context.webSearch,
+    deepResearch: context.deepResearch === true,
+    responseStyle: context.responseStyle ?? null,
+    threadId: context.threadId ?? null,
+    history: context.history.map((message) => [message.role, message.content]),
+    provider: providerConfig?.provider ?? null,
+    upstreamModel: providerConfig?.upstreamModel ?? null,
+    credentialScope: providerConfig?.apiKey ? 'byok' : 'server',
+  });
+}
+
+function entryGenerationKey(entry: SpeculativeEntry): string {
+  return entry.generationKey ?? speculationContextKey(entry.context);
+}
+
 export type SpeculationRequest =
   | {
       action: 'prefetch';
@@ -114,7 +147,14 @@ export type SpeculationRequest =
       context: SpeculationContext;
       providerConfig?: SpeculationProviderConfig;
     }
-  | { action: 'commit'; prompt: string; speculationId?: string };
+  | {
+      action: 'commit';
+      prompt: string;
+      speculationId?: string;
+      /** Required to match the generation context; omitted means default automatic. */
+      context: SpeculationContext;
+      providerConfig?: SpeculationProviderConfig;
+    };
 
 export type SpeculationValidation =
   { ok: true; data: SpeculationRequest } | { ok: false; errors: ValidationIssue[] };
@@ -143,6 +183,8 @@ export interface SpeculativeEntry {
   expiresAt: number;
   status: SpeculativeEntryStatus;
   context: SpeculationContext;
+  /** Internal cache identity; includes no credential material. */
+  generationKey?: string;
   analysis: PromptAnalysis;
   route: ReturnType<typeof describeRoute>;
   prefetch: {
@@ -197,6 +239,7 @@ function hasControlCharacters(value: string): boolean {
 function parseContext(raw: unknown, errors: ValidationIssue[]): SpeculationContext {
   const context: SpeculationContext = {
     modelId: 'kavora',
+    pinSelectedModel: false,
     extendedThinking: false,
     webSearch: false,
     history: [],
@@ -207,16 +250,17 @@ function parseContext(raw: unknown, errors: ValidationIssue[]): SpeculationConte
     return context;
   }
   if (raw.modelId !== undefined) {
-    if (
-      typeof raw.modelId !== 'string' ||
-      !(MODEL_IDS as readonly string[]).includes(raw.modelId)
-    ) {
+    const normalized =
+      typeof raw.modelId === 'string'
+        ? normalizeModelSelectionId(raw.modelId)
+        : undefined;
+    if (!normalized || !MODEL_IDS.includes(normalized as ModelId)) {
       errors.push({
         path: 'context.modelId',
         code: 'invalid_model',
-        message: `modelId must be one of: ${MODEL_IDS.join(', ')}.`,
+        message: `modelId must be one of: ${MODEL_IDS.join(', ')} (or pro/light).`,
       });
-    } else context.modelId = raw.modelId as ModelId;
+    } else context.modelId = normalized as ModelId;
   }
   if (raw.extendedThinking !== undefined) {
     if (typeof raw.extendedThinking !== 'boolean') {
@@ -235,6 +279,15 @@ function parseContext(raw: unknown, errors: ValidationIssue[]): SpeculationConte
         message: 'Must be a boolean.',
       });
     } else context.webSearch = raw.webSearch;
+  }
+  if (raw.deepResearch !== undefined) {
+    if (typeof raw.deepResearch !== 'boolean') {
+      errors.push({
+        path: 'context.deepResearch',
+        code: 'invalid_type',
+        message: 'Must be a boolean.',
+      });
+    } else context.deepResearch = raw.deepResearch;
   }
   if (raw.responseStyle !== undefined) {
     if (
@@ -315,7 +368,55 @@ function parseContext(raw: unknown, errors: ValidationIssue[]): SpeculationConte
       });
     }
   }
+  context.pinSelectedModel = isExplicitCatalogModelId(context.modelId);
   return context;
+}
+
+function parseProviderConfig(
+  value: unknown,
+  errors: ValidationIssue[],
+): SpeculationProviderConfig | undefined {
+  if (value === undefined) return undefined;
+  if (!isRecord(value)) {
+    errors.push({
+      path: 'providerConfig',
+      code: 'invalid_type',
+      message: 'providerConfig must be an object.',
+    });
+    return undefined;
+  }
+  const provider = value.provider;
+  if (typeof provider !== 'string' || !Object.hasOwn(providers, provider)) {
+    errors.push({
+      path: 'providerConfig.provider',
+      code: 'invalid_provider',
+      message: 'Select a supported provider.',
+    });
+    return undefined;
+  }
+  const config: SpeculationProviderConfig = { provider: provider as Provider };
+  if (value.apiKey !== undefined) {
+    if (typeof value.apiKey !== 'string' || !/^[!-~]{8,512}$/.test(value.apiKey)) {
+      errors.push({
+        path: 'providerConfig.apiKey',
+        code: 'invalid_api_key',
+        message: 'Invalid API key format.',
+      });
+    } else config.apiKey = value.apiKey;
+  }
+  if (value.upstreamModel !== undefined) {
+    if (
+      typeof value.upstreamModel !== 'string' ||
+      !/^[a-zA-Z0-9][a-zA-Z0-9._:/-]{0,199}$/.test(value.upstreamModel)
+    ) {
+      errors.push({
+        path: 'providerConfig.upstreamModel',
+        code: 'invalid_model',
+        message: 'Invalid upstream model identifier.',
+      });
+    } else config.upstreamModel = value.upstreamModel;
+  }
+  return config;
 }
 
 /**
@@ -342,13 +443,14 @@ export function validateSpeculationRequest(payload: unknown): SpeculationValidat
   const allowedKeys = new Set(
     action === 'prefetch'
       ? ['action', 'draft', 'context', 'providerConfig']
-      : ['action', 'prompt', 'speculationId'],
+      : ['action', 'prompt', 'speculationId', 'context', 'providerConfig'],
   );
   for (const key of Object.keys(payload)) {
     if (!allowedKeys.has(key)) {
       errors.push({ path: key, code: 'unrecognized_key', message: `Unknown key "${key}".` });
     }
   }
+  const providerConfig = parseProviderConfig(payload.providerConfig, errors);
 
   if (action === 'commit') {
     const prompt = payload.prompt;
@@ -378,15 +480,18 @@ export function validateSpeculationRequest(payload: unknown): SpeculationValidat
         });
       }
     }
+    const context = parseContext(payload.context, errors);
     if (errors.length > 0) return { ok: false, errors };
     return {
       ok: true,
       data: {
         action: 'commit',
         prompt: (payload.prompt as string).trim(),
+        context,
         ...(typeof payload.speculationId === 'string'
           ? { speculationId: payload.speculationId }
           : {}),
+        ...(providerConfig ? { providerConfig } : {}),
       },
     };
   }
@@ -407,50 +512,6 @@ export function validateSpeculationRequest(payload: unknown): SpeculationValidat
   }
 
   const context = parseContext(payload.context, errors);
-
-  let providerConfig: SpeculationProviderConfig | undefined;
-  if (payload.providerConfig !== undefined) {
-    const raw = payload.providerConfig;
-    if (!isRecord(raw)) {
-      errors.push({
-        path: 'providerConfig',
-        code: 'invalid_type',
-        message: 'providerConfig must be an object.',
-      });
-    } else {
-      const provider = raw.provider;
-      if (typeof provider !== 'string' || !Object.hasOwn(providers, provider)) {
-        errors.push({
-          path: 'providerConfig.provider',
-          code: 'invalid_provider',
-          message: 'Select a supported provider.',
-        });
-      } else {
-        providerConfig = { provider: provider as Provider };
-        if (raw.apiKey !== undefined) {
-          if (typeof raw.apiKey !== 'string' || !/^[!-~]{8,512}$/.test(raw.apiKey)) {
-            errors.push({
-              path: 'providerConfig.apiKey',
-              code: 'invalid_api_key',
-              message: 'Invalid API key format.',
-            });
-          } else providerConfig.apiKey = raw.apiKey;
-        }
-        if (raw.upstreamModel !== undefined) {
-          if (
-            typeof raw.upstreamModel !== 'string' ||
-            !/^[a-zA-Z0-9][a-zA-Z0-9._:/-]{0,199}$/.test(raw.upstreamModel)
-          ) {
-            errors.push({
-              path: 'providerConfig.upstreamModel',
-              code: 'invalid_model',
-              message: 'Invalid upstream model identifier.',
-            });
-          } else providerConfig.upstreamModel = raw.upstreamModel;
-        }
-      }
-    }
-  }
 
   if (errors.length > 0) return { ok: false, errors };
   return {
@@ -486,8 +547,8 @@ export class SpeculativeCache {
     this.now = options.now ?? Date.now;
   }
 
-  private key(scope: string, hash: string): string {
-    return `${scope}\u0000${hash}`;
+  private key(scope: string, hash: string, generationKey = ''): string {
+    return `${scope}\u0000${hash}\u0000${generationKey}`;
   }
 
   private isExpired(entry: SpeculativeEntry, at: number): boolean {
@@ -506,18 +567,21 @@ export class SpeculativeCache {
     }
   }
 
-  /** Exact lookup by semantic hash; refreshes LRU order on hit. */
-  get(scope: string, hash: string): SpeculativeEntry | undefined {
-    const key = this.key(scope, hash);
-    const entry = this.entries.get(key);
-    if (!entry) return undefined;
-    if (this.isExpired(entry, this.now())) {
+  /** Exact semantic/context lookup; refreshes LRU order on hit. */
+  get(scope: string, hash: string, generationKey?: string): SpeculativeEntry | undefined {
+    const at = this.now();
+    for (const [key, entry] of [...this.entries].reverse()) {
+      if (entry.scope !== scope || entry.semanticHash !== hash) continue;
+      if (generationKey !== undefined && entryGenerationKey(entry) !== generationKey) continue;
+      if (this.isExpired(entry, at)) {
+        this.entries.delete(key);
+        continue;
+      }
       this.entries.delete(key);
-      return undefined;
+      this.entries.set(key, entry);
+      return entry;
     }
-    this.entries.delete(key);
-    this.entries.set(key, entry);
-    return entry;
+    return undefined;
   }
 
   getById(scope: string, id: string): SpeculativeEntry | undefined {
@@ -535,7 +599,10 @@ export class SpeculativeCache {
   set(entry: SpeculativeEntry): void {
     const at = this.now();
     this.evictIfNeeded(at);
-    this.entries.set(this.key(entry.scope, entry.semanticHash), entry);
+    this.entries.set(
+      this.key(entry.scope, entry.semanticHash, entryGenerationKey(entry)),
+      entry,
+    );
   }
 
   /**
@@ -546,11 +613,13 @@ export class SpeculativeCache {
     scope: string,
     prompt: string,
     threshold: number = SIMILARITY_THRESHOLD,
+    generationKey?: string,
   ): { entry: SpeculativeEntry; similarity: number } | null {
     let best: { entry: SpeculativeEntry; similarity: number } | null = null;
     const at = this.now();
     for (const [key, entry] of this.entries) {
       if (entry.scope !== scope) continue;
+      if (generationKey !== undefined && entryGenerationKey(entry) !== generationKey) continue;
       if (this.isExpired(entry, at)) {
         this.entries.delete(key);
         continue;
@@ -946,6 +1015,7 @@ async function executeSpeculation(
     history: entry.context.history,
     settings,
     modelId: entry.context.modelId,
+    pinSelectedModel: entry.context.pinSelectedModel,
     env,
     providerConfig: input.providerConfig,
     allowServerProviders: serverProvidersEnabled(env),
@@ -1018,11 +1088,12 @@ export function startSpeculation(
   const draft = input.draft.trim();
   const core = predictDraftCore(draft).core || draft;
   const hash = semanticHash(core);
+  const generationKey = speculationContextKey(input.context, input.providerConfig);
 
   // Only live or finished-with-a-chunk entries are worth joining. A `skipped`
   // or `failed` entry (no lane at the time, provider hiccup) is re-evaluated so
   // a later pause can still produce a chunk.
-  const existing = cache.get(input.scope, hash);
+  const existing = cache.get(input.scope, hash, generationKey);
   if (existing && (existing.status === 'in-flight' || existing.status === 'ready')) {
     const done = existing.promise ?? Promise.resolve(existing);
     return { entry: existing, done, joined: true };
@@ -1039,10 +1110,15 @@ export function startSpeculation(
     expiresAt: now() + SPECULATION_CACHE_TTL_MS,
     status: 'in-flight',
     context: input.context,
+    generationKey,
     analysis: analyzePrompt({ prompt: core, history: input.context.history }),
     route: describeRoute(
-      routePrompt({ prompt: core, history: input.context.history, modelId: input.context.modelId })
-        .decision,
+      routePrompt({
+        prompt: core,
+        history: input.context.history,
+        modelId: input.context.modelId,
+        pinSelectedModel: input.context.pinSelectedModel,
+      }).decision,
     ),
     prefetch: { ragChunks: 0, knowledgeHits: 0, webSources: 0, prewarmed: [] },
     firstChunk: '',
@@ -1106,7 +1182,7 @@ export interface SpeculationMatch {
   similarity: number;
   /** True only when a cached leading chunk can be streamed right now. */
   hit: boolean;
-  reason?: 'similarity' | 'not-ready' | 'no-chunk';
+  reason?: 'similarity' | 'context' | 'not-ready' | 'no-chunk';
 }
 
 function delay(ms: number, signal?: AbortSignal): Promise<void> {
@@ -1142,23 +1218,35 @@ export async function findSpeculationMatch(
     threshold?: number;
     waitMs?: number;
     signal?: AbortSignal;
+    context?: SpeculationContext;
+    providerConfig?: SpeculationProviderConfig;
   } = {},
 ): Promise<SpeculationMatch | null> {
   const threshold = options.threshold ?? SIMILARITY_THRESHOLD;
   const waitMs = options.waitMs ?? SPECULATION_COMMIT_WAIT_MS;
+  // Similarity alone is never enough to consume a private generated prefix.
+  // Legacy callers that cannot supply the generation context get a safe miss.
+  if (!options.context) return null;
+  const generationKey = speculationContextKey(options.context, options.providerConfig);
   const entry = options.speculationId ? cache.getById(scope, options.speculationId) : undefined;
 
   if (entry) {
     const similarity = semanticSimilarity(prompt, entry.draft || entry.core);
-    if (similarity < threshold) {
-      const better = cache.findBestMatch(scope, prompt, threshold);
+    const contextMatches = entryGenerationKey(entry) === generationKey;
+    if (similarity < threshold || !contextMatches) {
+      const better = cache.findBestMatch(scope, prompt, threshold, generationKey);
       if (better) return finishMatch(better.entry, better.similarity, waitMs, options.signal);
-      return { entry, similarity, hit: false, reason: 'similarity' };
+      return {
+        entry,
+        similarity,
+        hit: false,
+        reason: contextMatches ? 'similarity' : 'context',
+      };
     }
     return finishMatch(entry, similarity, waitMs, options.signal);
   }
 
-  const best = cache.findBestMatch(scope, prompt, threshold);
+  const best = cache.findBestMatch(scope, prompt, threshold, generationKey);
   if (!best) return null;
   return finishMatch(best.entry, best.similarity, waitMs, options.signal);
 }

@@ -64,6 +64,8 @@ export function decideTurn(input: KirTurnInput, options: DecideTurnOptions = {})
       allowServerProviders: input.allowServerProviders,
       extendedThinking: input.extendedThinking,
       modelId: input.modelId,
+      pinSelectedModel: input.pinSelectedModel,
+      providerConfig: input.providerConfig,
       searchConfigured: input.searchConfigured,
     },
     ...(options.estimatedPromptTokens !== undefined

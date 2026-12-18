@@ -211,6 +211,7 @@ describe('POST /api/threads', () => {
     );
 
     expect((await create({ title: 'Model', modelId: 'gpt-unknown' })).status).toBe(400);
+    expect((await create({ title: 'Retired', modelId: 'gemini-3.5-flash' })).status).toBe(400);
 
     const badMessages = await create({ title: 'Messages', messages: [{ role: 'narrator' }] });
     expect(badMessages.status).toBe(400);
@@ -759,6 +760,43 @@ describe('repository engine', () => {
       const unreadable = new ServerDatabase({ persistPath: file });
       expect(unreadable.stats().threads).toBe(0);
       expect(unreadable.stats().persistence.lastError).not.toBeNull();
+    } finally {
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
+  it('reloads retired model IDs without rewriting saved history', () => {
+    const directory = mkdtempSync(join(tmpdir(), 'kavora-db-history-'));
+    const file = join(directory, 'kavora-db.json');
+    try {
+      const writer = new ServerDatabase({ persistPath: file });
+      const created = writer.createThread({
+        title: 'Historical model',
+        group: 'Today',
+        modelId: 'kavora',
+        messages: [
+          { role: 'user', content: 'Keep this answer.', thoughts: [], status: 'complete' },
+        ],
+        branchFrom: null,
+      });
+      const document = JSON.parse(readFileSync(file, 'utf8')) as {
+        state: {
+          threads: Record<string, { modelId: string }>;
+          messages: Record<string, { modelId?: string }>;
+        };
+      };
+      document.state.threads[created.thread.id]!.modelId = 'gemini-3.5-flash';
+      for (const message of Object.values(document.state.messages)) {
+        message.modelId = 'gemini-3.5-flash';
+      }
+      writeFileSync(file, JSON.stringify(document), 'utf8');
+
+      const reader = new ServerDatabase({ persistPath: file });
+      const detail = reader.getThreadDetail(created.thread.id);
+      expect(reader.stats().persistence.lastError).toBeNull();
+      expect(detail.thread.modelId).toBe('gemini-3.5-flash');
+      expect(detail.messages[0]?.modelId).toBe('gemini-3.5-flash');
+      expect(detail.messages[0]?.content).toBe('Keep this answer.');
     } finally {
       rmSync(directory, { recursive: true, force: true });
     }

@@ -36,9 +36,49 @@ export interface SpeculationContextInput {
   modelId?: string;
   extendedThinking?: boolean;
   webSearch?: boolean;
+  deepResearch?: boolean;
   responseStyle?: 'concise' | 'balanced' | 'detailed';
   threadId?: string | null;
   history?: ReadonlyArray<{ role: 'user' | 'assistant' | 'system'; content: string }>;
+}
+
+interface NormalizedSpeculationContext extends SpeculationContextInput {
+  modelId: string;
+  extendedThinking: boolean;
+  webSearch: boolean;
+  deepResearch: boolean;
+  history: Array<{ role: 'user' | 'assistant'; content: string }>;
+}
+
+function normalizeSpeculationContext(
+  input: SpeculationContextInput,
+): NormalizedSpeculationContext {
+  return {
+    modelId: input.modelId ?? 'kavora',
+    extendedThinking: input.extendedThinking ?? false,
+    webSearch: input.webSearch ?? false,
+    deepResearch: input.deepResearch ?? false,
+    responseStyle: input.responseStyle,
+    threadId: input.threadId,
+    history: (input.history ?? [])
+      .filter((message) => message.role !== 'system' && message.content.trim().length > 0)
+      .slice(-MAX_HISTORY_MESSAGES)
+      .map((message) => ({
+        role: message.role === 'assistant' ? ('assistant' as const) : ('user' as const),
+        content: message.content.slice(0, MAX_HISTORY_CHARS),
+      })),
+  };
+}
+
+/** A cached answer is reusable only for the exact generation context. */
+export function speculationContextsMatch(
+  left: SpeculationContextInput,
+  right: SpeculationContextInput,
+): boolean {
+  return (
+    JSON.stringify(normalizeSpeculationContext(left)) ===
+    JSON.stringify(normalizeSpeculationContext(right))
+  );
 }
 
 /** Serializable summary returned by the speculate route (never contains credentials). */
@@ -283,13 +323,7 @@ async function sendPrefetch(input: {
 }): Promise<SpeculationResult | null> {
   const fetcher = input.fetchImpl;
   if (typeof fetcher !== 'function') return null;
-  const history = (input.context.history ?? [])
-    .filter((message) => message.role !== 'system' && message.content.trim().length > 0)
-    .slice(-MAX_HISTORY_MESSAGES)
-    .map((message) => ({
-      role: message.role === 'assistant' ? ('assistant' as const) : ('user' as const),
-      content: message.content.slice(0, MAX_HISTORY_CHARS),
-    }));
+  const context = normalizeSpeculationContext(input.context);
   const response = await fetcher(input.endpoint, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Accept: 'application/json', ...input.headers },
@@ -297,12 +331,13 @@ async function sendPrefetch(input: {
       action: 'prefetch',
       draft: input.draft,
       context: {
-        modelId: input.context.modelId ?? 'kavora',
-        extendedThinking: input.context.extendedThinking ?? false,
-        webSearch: input.context.webSearch ?? false,
-        ...(input.context.responseStyle ? { responseStyle: input.context.responseStyle } : {}),
-        ...(input.context.threadId ? { threadId: input.context.threadId } : {}),
-        history,
+        modelId: context.modelId,
+        extendedThinking: context.extendedThinking,
+        webSearch: context.webSearch,
+        deepResearch: context.deepResearch,
+        ...(context.responseStyle ? { responseStyle: context.responseStyle } : {}),
+        ...(context.threadId ? { threadId: context.threadId } : {}),
+        history: context.history,
       },
     }),
     signal: input.signal,
@@ -338,13 +373,19 @@ export function useSpeculativeInput(options: UseSpeculativeInputOptions = {}): U
 
   const statusRef = useRef<SpeculationStatus>('idle');
   const resultRef = useRef<SpeculationResult | null>(null);
+  const resultContextRef = useRef<NormalizedSpeculationContext | null>(null);
   const statsRef = useRef<SpeculationStats>({ ...EMPTY_STATS });
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const abortRef = useRef<AbortController | null>(null);
-  const inFlightRef = useRef<{ draft: string; promise: Promise<SpeculationResult | null> } | null>(
-    null,
-  );
-  const lastDispatchedRef = useRef<string | null>(null);
+  const inFlightRef = useRef<{
+    draft: string;
+    context: NormalizedSpeculationContext;
+    promise: Promise<SpeculationResult | null>;
+  } | null>(null);
+  const lastDispatchedRef = useRef<{
+    draft: string;
+    context: NormalizedSpeculationContext;
+  } | null>(null);
   const cooldownUntilRef = useRef(0);
   const ttftTotalRef = useRef(0);
   const enabledRef = useRef(enabledOption);
@@ -400,7 +441,8 @@ export function useSpeculativeInput(options: UseSpeculativeInputOptions = {}): U
       abortRef.current?.abort();
       const controller = new AbortController();
       abortRef.current = controller;
-      lastDispatchedRef.current = draft;
+      const context = normalizeSpeculationContext(optionsRef.current.getContext?.() ?? {});
+      lastDispatchedRef.current = { draft, context };
       bumpStats((previous) => ({ ...previous, dispatched: previous.dispatched + 1 }));
       setStatus('in-flight');
       setError(null);
@@ -409,7 +451,7 @@ export function useSpeculativeInput(options: UseSpeculativeInputOptions = {}): U
         fetchImpl: optionsRef.current.fetchImpl ?? fetchOption,
         endpoint,
         draft,
-        context: optionsRef.current.getContext?.() ?? {},
+        context,
         headers: optionsRef.current.getHeaders?.() ?? {},
         signal: controller.signal,
         onRateLimited: (retryAfterSeconds) => {
@@ -420,7 +462,7 @@ export function useSpeculativeInput(options: UseSpeculativeInputOptions = {}): U
         if (abortRef.current === controller) abortRef.current = null;
         if (inFlightRef.current?.promise === promise) inFlightRef.current = null;
       });
-      inFlightRef.current = { draft, promise };
+      inFlightRef.current = { draft, context, promise };
 
       try {
         const parsed = await promise;
@@ -430,6 +472,7 @@ export function useSpeculativeInput(options: UseSpeculativeInputOptions = {}): U
           return;
         }
         resultRef.current = parsed;
+        resultContextRef.current = context;
         setResult(parsed);
         if (parsed.status === 'ready' && parsed.firstChunk) {
           if (typeof parsed.ttftMs === 'number') ttftTotalRef.current += parsed.ttftMs;
@@ -493,7 +536,14 @@ export function useSpeculativeInput(options: UseSpeculativeInputOptions = {}): U
         setStatus('idle', 'environment quiet');
         return;
       }
-      if (trimmed === lastDispatchedRef.current) return;
+      const lastDispatched = lastDispatchedRef.current;
+      const context = normalizeSpeculationContext(optionsRef.current.getContext?.() ?? {});
+      if (
+        lastDispatched?.draft === trimmed &&
+        speculationContextsMatch(lastDispatched.context, context)
+      ) {
+        return;
+      }
       // Let the submitted turn handle short social replies instead of pre-generating them.
       if (analyzePrompt({ prompt: trimmed }).isTrivial) {
         setStatus('skipped', 'greeting');
@@ -512,6 +562,14 @@ export function useSpeculativeInput(options: UseSpeculativeInputOptions = {}): U
   const buildHit = useCallback(
     (candidate: SpeculationResult, prompt: string): SpeculationHit | null => {
       if (candidate.status !== 'ready' || !candidate.firstChunk) return null;
+      const generatedContext = resultContextRef.current;
+      const currentContext = normalizeSpeculationContext(optionsRef.current.getContext?.() ?? {});
+      if (
+        !generatedContext ||
+        !speculationContextsMatch(generatedContext, currentContext)
+      ) {
+        return null;
+      }
       const similarity = semanticSimilarity(prompt, candidate.draft ?? '');
       if (similarity < similarityThreshold) return null;
       return {
@@ -549,6 +607,7 @@ export function useSpeculativeInput(options: UseSpeculativeInputOptions = {}): U
       bumpStats((previous) => ({ ...previous, misses: previous.misses + 1 }));
       // The cached result no longer matches: drop it so a stale chunk is never shown.
       resultRef.current = null;
+      resultContextRef.current = null;
       setResult(null);
       if (statusRef.current === 'ready') setStatus('idle', 'miss');
       return null;
@@ -562,7 +621,12 @@ export function useSpeculativeInput(options: UseSpeculativeInputOptions = {}): U
       const immediate = resultRef.current ? buildHit(resultRef.current, ownText) : null;
       if (immediate) return consume(prompt);
       const inFlight = inFlightRef.current;
-      if (inFlight && semanticSimilarity(ownText, inFlight.draft) >= similarityThreshold) {
+      const currentContext = normalizeSpeculationContext(optionsRef.current.getContext?.() ?? {});
+      if (
+        inFlight &&
+        speculationContextsMatch(inFlight.context, currentContext) &&
+        semanticSimilarity(ownText, inFlight.draft) >= similarityThreshold
+      ) {
         await Promise.race([
           inFlight.promise.catch(() => null),
           new Promise((resolve) => setTimeout(resolve, maxInFlightWaitMs)),
@@ -576,6 +640,7 @@ export function useSpeculativeInput(options: UseSpeculativeInputOptions = {}): U
   const clear = useCallback(() => {
     cancel();
     resultRef.current = null;
+    resultContextRef.current = null;
     lastDispatchedRef.current = null;
     setResult(null);
     setError(null);

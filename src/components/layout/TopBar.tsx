@@ -2,6 +2,7 @@ import { memo } from 'react';
 import { Check, ChevronDown, PanelLeftOpen, Shield } from 'lucide-react';
 import { Button, DropdownMenu, MenuItem, Tooltip } from '@/components/ui';
 import { models } from '@/config/models';
+import { normalizeModelSelectionId } from '@/lib/models';
 import type { Message } from '@/types/workspace';
 
 type TopBarProps = {
@@ -46,6 +47,9 @@ export const TopBar = memo(function TopBar({
   privateMode = false,
   onTogglePrivate,
 }: TopBarProps) {
+  const normalizedModelId = normalizeModelSelectionId(modelId) ?? modelId;
+  const selectedModel = models.find((model) => model.id === normalizedModelId);
+  const activeModelName = selectedModel?.name ?? `${modelId} (unavailable)`;
   return (
     <header
       className="topbar kv-topbar flex min-w-0 shrink-0 items-center justify-between gap-2 bg-[var(--bg)] pt-[env(safe-area-inset-top)]"
@@ -68,7 +72,7 @@ export const TopBar = memo(function TopBar({
                 className="action kv-model-picker flex items-center"
                 aria-label="Select model"
               >
-                <span className="truncate">{models.find((m) => m.id === modelId)?.name}</span>
+                <span className="truncate">{activeModelName}</span>
                 <ChevronDown className="kv-model-chevron h-3.5 w-3.5 shrink-0" aria-hidden="true" />
               </Button>
             }
@@ -79,12 +83,17 @@ export const TopBar = memo(function TopBar({
                   <span className="kv-model-name">{m.name}</span>
                   <small>{m.description}</small>
                 </span>
-                {m.id === modelId && (
+                {m.id === normalizedModelId && (
                   <Check className="kv-model-check h-4 w-4 shrink-0" aria-label="Selected" />
                 )}
               </MenuItem>
             ))}
           </DropdownMenu>
+        )}
+        {!selectedModel && (
+          <span role="status" className="kv-model-unavailable">
+            Saved model unavailable; select another model to send.
+          </span>
         )}
       </div>
       {threadTitle && (

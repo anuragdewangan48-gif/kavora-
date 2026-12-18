@@ -16,6 +16,7 @@ import type { ProcessedAttachment } from '@/features/attachments/contracts';
 import { Sidebar } from './Sidebar';
 import { TopBar } from './TopBar';
 import { OfflineBanner } from './OfflineBanner';
+import { isModelSelectionAvailable } from '@/lib/models';
 
 const CommandPalette = lazy(() =>
   import('./CommandPalette').then((module) => ({ default: module.CommandPalette })),
@@ -110,7 +111,7 @@ function WorkspaceShellContent({ privateMode, onTogglePrivate, initialDraft = ''
   }, [messages.length]);
 
   const speculation = useSpeculativeInput({
-    enabled: !privateMode,
+    enabled: !privateMode && !deepResearch && isModelSelectionAvailable(modelId),
     getContext: () => ({
       modelId,
       extendedThinking: extended,
