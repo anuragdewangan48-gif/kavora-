@@ -261,7 +261,9 @@ export function userTextFromContent(content: string): string {
 
 export function queryFromUserContent(content: string): string {
   const collapsed = userTextFromContent(content).replace(/\s+/g, ' ').trim();
-  if (collapsed.length <= WEB_SEARCH_MAX_QUERY_LENGTH) return collapsed;
+  const stripped = collapsed.replace(/^(?:please\s+)?(?:search|google|look up)(?:\s+the web)?(?:\s+for)?\s+/i, '');
+  const base = stripped || collapsed;
+  if (base.length <= WEB_SEARCH_MAX_QUERY_LENGTH) return base;
 
   // A long task is not a useful literal search query. Keep distinct topic words
   // from the entire request rather than silently dropping everything after the
@@ -271,7 +273,7 @@ export function queryFromUserContent(content: string): string {
       ' ',
     ),
   );
-  const words = collapsed.match(/[\p{L}\p{N}][\p{L}\p{N}_.+/#:-]*/gu) ?? [];
+  const words = base.match(/[\p{L}\p{N}][\p{L}\p{N}_.+/#:-]*/gu) ?? [];
   const distinct = [
     ...new Map(
       words
@@ -771,7 +773,7 @@ export async function runWebSearch(
       apiKey,
       count: maxResults,
       timeoutMs: WEB_SEARCH_TIMEOUT_MS,
-      maxAttempts: 2,
+      maxAttempts: 3,
       includeImages,
       searchDepth,
       topic,
