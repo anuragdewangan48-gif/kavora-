@@ -9,6 +9,7 @@
 /* Motion and soft-surface refinements are the final shared visual layers. */
 @import '../styles/motion.css';
 @import '../styles/soft-surfaces.css';
+@import '../styles/typography.css';
 
 @custom-variant dark (&:is(.dark *));
 

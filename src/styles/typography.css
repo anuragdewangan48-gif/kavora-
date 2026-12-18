@@ -1,0 +1,137 @@
+/*
+ * Kavora typography system
+ * Editorial display face + highly legible UI/body sans + precise code face.
+ * Uses the font variables already loaded by app/layout.tsx.
+ */
+:root {
+  --font-display: var(--font-newsreader), Georgia, serif;
+  --font-heading: var(--font-newsreader), Georgia, serif;
+  --font-reading: var(--font-inter), Inter, Arial, sans-serif;
+  --font-code: var(--font-jetbrains), 'SFMono-Regular', Consolas, monospace;
+  --type-display: clamp(2.25rem, 4.8vw, 3.5rem);
+  --type-h1: clamp(2rem, 3.5vw, 2.75rem);
+  --type-h2: clamp(1.625rem, 2.8vw, 2.125rem);
+  --type-h3: clamp(1.25rem, 2vw, 1.5rem);
+  --type-body: 1rem;
+  --leading-display: 1.04;
+  --leading-heading: 1.16;
+  --leading-body: 1.76;
+  --tracking-display: -0.035em;
+  --tracking-heading: -0.025em;
+  --tracking-body: -0.012em;
+  --tracking-ui: -0.01em;
+}
+html {
+  font-kerning: normal;
+  font-optical-sizing: auto;
+  text-rendering: optimizeLegibility;
+  font-feature-settings: 'kern' 1, 'liga' 1, 'calt' 1;
+}
+body, .kv-shell {
+  font-family: var(--font-reading);
+  font-synthesis: none;
+  letter-spacing: var(--tracking-body);
+}
+.kv-shell :is(h1,h2,h3,h4,h5,h6) {
+  font-family: var(--font-heading);
+  font-weight: 500;
+  line-height: var(--leading-heading);
+  letter-spacing: var(--tracking-heading);
+  text-wrap: balance;
+}
+.kv-shell .kv-typewriter-greeting {
+  font-family: var(--font-display);
+  font-size: var(--type-display);
+  font-weight: 400;
+  line-height: var(--leading-display);
+  letter-spacing: var(--tracking-display);
+  font-optical-sizing: auto;
+  text-wrap: balance;
+  max-width: 14ch;
+  margin-inline: auto;
+}
+.kv-shell .kv-welcome-subtitle {
+  max-width: 42ch;
+  margin-inline: auto;
+  font-family: var(--font-reading);
+  font-size: .9375rem;
+  font-weight: 400;
+  line-height: 1.65;
+  letter-spacing: -.005em;
+  text-wrap: pretty;
+}
+.kv-shell .editorial-prose,
+.kv-shell .message-turn .prose,
+.kv-shell .assistant-turn .prose {
+  max-width: 72ch;
+  font-family: var(--font-reading);
+  font-size: var(--type-body);
+  font-weight: 400;
+  line-height: var(--leading-body);
+  letter-spacing: var(--tracking-body);
+  overflow-wrap: anywhere;
+  text-wrap: pretty;
+}
+.kv-shell .editorial-prose :is(p,li),
+.kv-shell .message-turn .prose :is(p,li),
+.kv-shell .assistant-turn .prose :is(p,li) { line-height: var(--leading-body); }
+.kv-shell .editorial-prose p+p,
+.kv-shell .message-turn .prose p+p,
+.kv-shell .assistant-turn .prose p+p { margin-top: 1em; }
+.kv-shell .editorial-prose :is(h1,h2,h3,h4),
+.kv-shell .message-turn .prose :is(h1,h2,h3,h4),
+.kv-shell .assistant-turn .prose :is(h1,h2,h3,h4) {
+  font-family: var(--font-heading);
+  font-weight: 500;
+  line-height: var(--leading-heading);
+  letter-spacing: var(--tracking-heading);
+  text-wrap: balance;
+  margin-block: 1.55em .55em;
+}
+.kv-shell .editorial-prose h1,
+.kv-shell .message-turn .prose h1,
+.kv-shell .assistant-turn .prose h1 { font-size: var(--type-h1); }
+.kv-shell .editorial-prose h2,
+.kv-shell .message-turn .prose h2,
+.kv-shell .assistant-turn .prose h2 { font-size: var(--type-h2); }
+.kv-shell .editorial-prose h3,
+.kv-shell .message-turn .prose h3,
+.kv-shell .assistant-turn .prose h3 { font-size: var(--type-h3); }
+.kv-shell .editorial-prose :is(ul,ol),
+.kv-shell .message-turn .prose :is(ul,ol),
+.kv-shell .assistant-turn .prose :is(ul,ol) { padding-inline-start: 1.35em; }
+.kv-shell .editorial-prose li+li,
+.kv-shell .message-turn .prose li+li,
+.kv-shell .assistant-turn .prose li+li { margin-top: .3em; }
+.kv-shell :is(button,input,textarea,select,[role='button']) {
+  font-family: var(--font-reading);
+  letter-spacing: var(--tracking-ui);
+}
+.kv-shell :is(.kv-topbar,.kv-sidebar,.kv-composer-root) { font-variant-numeric: tabular-nums; }
+.kv-shell :is(.kv-starter-title,.kv-msg-identity-name) { letter-spacing: -.018em; }
+.kv-shell :is(pre,code,kbd,samp,.font-mono) {
+  font-family: var(--font-code);
+  font-variant-ligatures: none;
+  font-feature-settings: 'calt' 0, 'liga' 0;
+  letter-spacing: -.025em;
+}
+.kv-shell .editorial-prose pre,
+.kv-shell .message-turn pre { font-size: .84em; line-height: 1.7; tab-size: 2; }
+.kv-shell :is(th,td) { font-variant-numeric: tabular-nums; }
+@media (max-width: 767px) {
+  :root {
+    --type-display: clamp(2.15rem, 9vw, 2.6rem);
+    --type-h1: 1.8rem;
+    --type-h2: 1.5rem;
+    --type-h3: 1.2rem;
+    --type-body: .96875rem;
+    --leading-body: 1.72;
+  }
+  .kv-shell .kv-typewriter-greeting { max-width: 13ch; }
+  .kv-shell .editorial-prose,
+  .kv-shell .message-turn .prose,
+  .kv-shell .assistant-turn .prose { max-width: 100%; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .kv-shell * { scroll-behavior: auto; }
+}
