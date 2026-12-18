@@ -502,3 +502,19 @@ function renderSegments(segments: Segment[], showSummary: boolean): string {
 function frameText(event: Record<string, unknown>): string {
   return `data: ${JSON.stringify(event)}\n\n`;
 }
+
+/** Inspect the same answer channel the client sees, excluding public/private thought envelopes. */
+export function extractVisibleAnswer(content: string): string {
+  const interceptor = new ThoughtStreamInterceptor(false);
+  const encoder = new TextEncoder();
+  const decoder = new TextDecoder();
+  const frame = `data: ${JSON.stringify({ type: 'delta', content })}\n\n`;
+  const visible = decoder.decode(interceptor.push(encoder.encode(frame))) + decoder.decode(interceptor.flush());
+  return visible.split(/\r?\n\r?\n/).flatMap(frame => {
+    if (!frame.startsWith('data: ')) return [];
+    try {
+      const event = JSON.parse(frame.slice(6)) as { type?: string; content?: string };
+      return (event.type === 'delta' || event.type === 'text_delta') && typeof event.content === 'string' ? [event.content] : [];
+    } catch { return []; }
+  }).join('');
+}

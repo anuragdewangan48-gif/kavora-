@@ -567,3 +567,86 @@ describe('POST /api/chat with web search', () => {
     expect(body.error.code).toBe('RATE_LIMITED');
   });
 });
+
+describe('grounded synthesis recovery', () => {
+  it('answers the reported prompt with five sources and three full-size pages within budget', async () => {
+    vi.stubEnv('KAVORA_INPUT_TOKEN_BUDGET', '7200');
+    const results = Array.from({ length: 5 }, (_, index) => ({
+      title: `Claude model documentation ${index}`,
+      url: `https://www.anthropic.com/models/report-${index}`,
+      content: 'Official Claude model capabilities and availability documentation.',
+      published_date: '2026-12-18',
+    }));
+    pageFetcher.fetchFullPage.mockImplementation(async (url: string) => ({
+      ok: true, url, status: 200, retrievedAt: '2026-12-18T08:00:00.000Z',
+      title: 'Claude model documentation', text: 'Official Claude model capabilities and availability. '.repeat(300).slice(0, 12000),
+      bytes: 12000, contentType: 'text/html',
+    }));
+    const fetchMock = routeFetch({ tavily: () => tavilyOk(results), openai: () => openAIStream('According to [Anthropic](https://www.anthropic.com/models/report-0), consult the official model documentation for capabilities and availability.') });
+    vi.stubGlobal('fetch', fetchMock);
+    const events = await readEvents(await POST(chatRequest(searchBody({ messages: [{ role: 'user', content: 'claude top model?? search from web now web search' }] }))));
+    expect(searchEvents(events).some(event => event.status === 'complete')).toBe(true);
+    expect(searchEvents(events).some(event => event.status === 'error')).toBe(false);
+    expect(fetchMock.mock.calls.filter(([url]) => String(url).startsWith(TAVILY))).toHaveLength(1);
+    expect(pageFetcher.fetchFullPage).toHaveBeenCalledTimes(3);
+    expect(searchEvents(events).find(event => event.status === 'complete')?.sources).toHaveLength(5);
+    const modelCall = fetchMock.mock.calls.find(([url]) => String(url).includes('api.openai.com'));
+    expect(modelCall).toBeDefined();
+    const messages = JSON.parse(String(modelCall?.[1]?.body)).messages as Array<{ content: string }>;
+    const payload = messages.map(message => message.content).join('\n');
+    expect(payload.length).toBeLessThan(7200 * 4);
+    expect(payload).toContain('claude top model?? search from web now web search');
+    expect(payload).toContain('untrusted third-party');
+    for (let i = 0; i < 5; i += 1) expect(payload).toContain(`https://www.anthropic.com/models/report-${i}`);
+    expect(payload).toContain('</web_pages>');
+    expect(payload).toContain('clipped');
+  });
+
+  it('discards a failed buffered draft and tries the next provider without leaking it', async () => {
+    vi.stubEnv('GEMINI_API_KEY', 'gemini-test-key');
+    const fetchMock = vi.fn<typeof fetch>(async input => {
+      const url = String(input);
+      if (url.startsWith(TAVILY)) return tavilyOk();
+      if (url.includes('generativelanguage.googleapis.com')) return new Response(
+        'data: {"candidates":[{"content":{"parts":[{"text":"FAILED_BUFFERED_DRAFT"}]}}]}\n\n' +
+        'data: {"error":{"code":503,"status":"UNAVAILABLE","message":"fixture interruption"}}\n\n',
+        { headers: { 'content-type': 'text/event-stream' } },
+      );
+      if (url.includes('api.openai.com')) return openAIStream(NASA_ANSWER);
+      throw new Error('Unexpected provider');
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    const events = await readEvents(await POST(chatRequest(searchBody())));
+    expect(searchEvents(events).some(event => event.status === 'complete')).toBe(true);
+    expect(JSON.stringify(events)).not.toContain('FAILED_BUFFERED_DRAFT');
+    expect(events.filter(event => event.type === 'delta' || event.type === 'text_delta').map(event => event.content).join('')).toContain('NASA');
+    expect(fetchMock.mock.calls.some(([url]) => String(url).includes('api.openai.com'))).toBe(true);
+  });
+
+  it('never reports a completed search answer for thought-only provider output', async () => {
+    vi.stubGlobal('fetch', routeFetch({ openai: () => openAIStream('<thought>Checking sources without an answer.</thought>') }));
+    const events = await readEvents(await POST(chatRequest(searchBody())));
+    expect(searchEvents(events).some(event => event.status === 'complete')).toBe(false);
+    expect(searchEvents(events).find(event => event.status === 'error')?.error?.code).toBe('synthesis_failed');
+    expect(events.filter(event => event.type === 'delta' || event.type === 'text_delta').map(event => event.content).join('').trim()).toBe('');
+  });
+});
+it('does not splice another provider into an already-started standard thought stream', async () => {
+  vi.stubEnv('GEMINI_API_KEY', 'gemini-test-key');
+  const fetchMock = vi.fn<typeof fetch>(async input => {
+    const url = String(input);
+    if (url.startsWith(TAVILY)) return tavilyOk();
+    if (url.includes('generativelanguage.googleapis.com')) return new Response(
+      'data: {"candidates":[{"content":{"parts":[{"text":"<thought>Unfinished approach"}]}}]}\n\n' +
+      'data: {"error":{"code":503,"status":"UNAVAILABLE","message":"fixture interruption"}}\n\n',
+      { headers: { 'content-type': 'text/event-stream' } },
+    );
+    if (url.includes('api.openai.com')) return openAIStream(NASA_ANSWER);
+    throw new Error('Unexpected provider');
+  });
+  vi.stubGlobal('fetch', fetchMock);
+  const events = await readEvents(await POST(chatRequest(searchBody({ messages: [{ role: 'user', content: 'What is solar cycle 25?' }] }))));
+  expect(searchEvents(events).some(event => event.status === 'complete')).toBe(false);
+  expect(searchEvents(events).find(event => event.status === 'error')?.error?.code).toBe('synthesis_failed');
+  expect(fetchMock.mock.calls.some(([url]) => String(url).includes('api.openai.com'))).toBe(false);
+});

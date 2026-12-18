@@ -48,7 +48,7 @@ import {
 } from '@/server/attachments/process';
 import { extractPdf } from '@/server/attachments/pdf';
 import { mimeTypeFromDataUrl, type PreparedAttachment } from '@/features/attachments/contracts';
-import { THOUGHT_PROTOCOL_PROMPT } from '@/lib/ai/thought-stream';
+import { extractVisibleAnswer, THOUGHT_PROTOCOL_PROMPT } from '@/lib/ai/thought-stream';
 import { escapeUntrusted } from '@/lib/ai/untrusted-content';
 import { sanitizePlainText } from '@/lib/ai/plain-text';
 import { computeDagStages } from '@/server/orchestrator/dag-runner';
@@ -2092,7 +2092,7 @@ async function runCorrectionPass(input: {
         if (text.length > 12_000) break;
       }
       // The corrected answer is rendered as Markdown, just like the draft.
-      const cleaned = text.trim();
+      const cleaned = extractVisibleAnswer(text).trim();
       if (cleaned.length >= 40) return cleaned;
     } catch {
       // Try next lane.
@@ -2295,13 +2295,44 @@ async function runWebSearchTurn(
   let prepared: PreparedLiveRequest;
   try {
     const basePrompt = systemPromptFor(request, undefined, reliability, options.kirBrief);
-    prepared = buildProviderRequest({
-      request,
-      messages: options.messages,
-      basePrompt: [basePrompt, THOUGHT_PROTOCOL_PROMPT, rules].join('\n\n'),
-      evidenceText,
-      lane: options.byok ? 'byok' : 'built-in',
-    });
+    // Retrieval can exceed a small built-in context window even for a short question.
+    // Rebuild balanced, escaped evidence blocks with shorter excerpts, never slice markup,
+    // system instructions, the latest user message, or citation URLs.
+    prepared = (() => {
+      let lastContextError: ContextBudgetError | undefined;
+      const limits: Array<number | null> = pageBatch?.pages.length ? [null, 6000, 3000, 1500, 600, 256] : [null];
+      for (const limit of limits) {
+        const candidateBatch = pageBatch && limit !== null ? {
+          ...pageBatch,
+          pages: pageBatch.pages.map(page => ({
+            ...page,
+            text: page.text.slice(0, limit),
+            truncated: page.truncated || page.text.length > limit,
+          })),
+        } : pageBatch;
+        const candidateEvidence = limit === null ? evidenceText : [
+          sourceKind === 'search' ? buildSearchGrounding(sources) : '',
+          candidateBatch ? buildPageReadGrounding(candidateBatch) : '',
+        ].filter(Boolean).join('\n\n');
+        try {
+          const result = buildProviderRequest({
+            request,
+            messages: options.messages,
+            basePrompt: [basePrompt, THOUGHT_PROTOCOL_PROMPT, rules].join('\n\n'),
+            evidenceText: candidateEvidence,
+            lane: options.byok ? 'byok' : 'built-in',
+          });
+          evidenceText = candidateEvidence;
+          pageBatch = candidateBatch;
+          if (limit !== null) emit({ type: 'reasoning', step: 'Using shorter source excerpts to fit the answer context; citation links and your full question were kept.' });
+          return result;
+        } catch (error) {
+          if (!(error instanceof ContextBudgetError)) throw error;
+          lastContextError = error;
+        }
+      }
+      throw lastContextError;
+    })();
   } catch (error) {
     if (error instanceof ContextBudgetError) return fail('synthesis_failed', undefined, sourceKind);
     throw error;
@@ -2336,6 +2367,10 @@ async function runWebSearchTurn(
     // A grounded answer can also cascade onto a provider's degraded (general)
     // lane, which must be asked without reasoning parameters.
     const connectionThinking = request.extendedThinking && connection?.degradedReasoning !== true;
+    // No text from a failed buffered attempt may contaminate the next lane.
+    finalText = '';
+    providerUsage = {};
+    providerFinish = undefined;
     let laneEmitted = false;
     try {
       const chunks = connection
@@ -2377,7 +2412,7 @@ async function runWebSearchTurn(
       // One lane failing before it emitted anything must not end a grounded
       // answer: a restricted or overloaded provider key is normal here, and the
       // next lane writes the same evidence-grounded response.
-      if (!laneEmitted && !finalText.trim() && !isLastLane) {
+      if ((bufferAnswer || !laneEmitted) && !isLastLane) {
         providerUsage = {};
         providerFinish = undefined;
         continue;
@@ -2397,10 +2432,10 @@ async function runWebSearchTurn(
         },
       });
       emit(mapped);
-      return { text: finalText, mode: 'live', providerError: mapped };
+      return { text: bufferAnswer ? '' : finalText, mode: 'live', providerError: mapped };
     }
 
-    if (!finalText.trim() && !isLastLane) {
+    if (!extractVisibleAnswer(finalText).trim() && !isLastLane && (bufferAnswer || !laneEmitted)) {
       providerUsage = {};
       providerFinish = undefined;
       continue;
@@ -2409,7 +2444,7 @@ async function runWebSearchTurn(
   }
 
   if (signal.aborted) return { text: finalText, mode: 'live' };
-  if (!finalText.trim()) {
+  if (!extractVisibleAnswer(finalText).trim()) {
     const mapped = providerError(undefined, primary, true);
     emit({
       type: 'search',
@@ -2446,7 +2481,7 @@ async function runWebSearchTurn(
           decision: reliability,
           snapshot,
         });
-        if (deterministic.applied.length > 0) {
+        if (deterministic.applied.length > 0 && extractVisibleAnswer(deterministic.text).trim()) {
           finalText = deterministic.text;
           recordCorrectionAttempt('deterministic');
         }
@@ -2470,10 +2505,10 @@ async function runWebSearchTurn(
               userQuestion: userPrompt,
               connections: options.connections,
               builtInLive: options.builtInLive,
-              signal,
+              signal: AbortSignal.any([signal, AbortSignal.timeout(8_000)]),
               fetchImpl: options.fetchImpl,
             });
-            if (corrected && corrected.trim().length >= 40) {
+            if (corrected && extractVisibleAnswer(corrected).trim().length >= 40) {
               // Final deterministic safety pass (no second LLM call).
               const correctedReport = verifyAnswer({
                 answer: corrected,
@@ -2486,8 +2521,10 @@ async function runWebSearchTurn(
                 decision: reliability,
                 snapshot,
               });
-              finalText = finalDeterministic.text;
-              recordCorrectionAttempt('llm');
+              if (extractVisibleAnswer(finalDeterministic.text).trim()) {
+                finalText = finalDeterministic.text;
+                recordCorrectionAttempt('llm');
+              }
             }
           } catch {
             recordVerificationFailure();
@@ -2509,6 +2546,10 @@ async function runWebSearchTurn(
     }
   } else if (bufferAnswer && finalText.trim()) {
     await emitText(finalText, signal, emit);
+  }
+
+  if (!extractVisibleAnswer(finalText).trim()) {
+    return fail('synthesis_failed', undefined, sourceKind);
   }
 
   // KIR evidence audit: state plainly when the finished answer contains claims
