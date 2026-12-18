@@ -19,13 +19,12 @@
   border: 0;
   border-radius: var(--radius-composer);
   box-shadow: none;
-  transition:
-    border-color var(--duration-fast) var(--ease-standard),
-    box-shadow var(--duration-fast) var(--ease-standard);
+  transition: box-shadow var(--duration-fast) var(--ease-standard);
 }
 
+/* Keep the surface borderless while giving pointer users a subtle hover cue. */
 .kv-composer-box:hover {
-  border-color: color-mix(in srgb, var(--accent) 36%, var(--control-border));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 36%, var(--control-border));
 }
 
 .kv-composer-box:focus-within {
