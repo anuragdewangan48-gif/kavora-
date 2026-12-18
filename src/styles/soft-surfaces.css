@@ -1,0 +1,567 @@
+/*
+ * Kavora soft-surface system
+ *
+ * A single visual rule for the workspace, plugin marketplace, settings,
+ * account screens and research panels: hierarchy comes from spacing, tone and
+ * depth instead of bright 1px outlines. Functional focus indicators and
+ * status semantics remain visible; this file only removes decorative edges.
+ */
+
+@layer base {
+  :root {
+    --border: #303030;
+    --hairline: #262626;
+    --shadow-menu:
+      0 18px 48px -22px rgb(0 0 0 / 0.76),
+      0 5px 16px -8px rgb(0 0 0 / 0.34);
+    --shadow-card:
+      0 1px 2px rgb(0 0 0 / 0.12),
+      0 14px 34px -26px rgb(0 0 0 / 0.42);
+  }
+
+  [data-theme='light'],
+  .light {
+    --border: #eaeaea;
+    --hairline: #f1f1f1;
+    --shadow-menu:
+      0 18px 48px -24px rgb(17 17 16 / 0.2),
+      0 5px 16px -8px rgb(17 17 16 / 0.08);
+    --shadow-card:
+      0 1px 2px rgb(17 17 16 / 0.035),
+      0 14px 34px -26px rgb(17 17 16 / 0.13);
+  }
+}
+
+/* Workspace chrome: let adjacent surfaces meet without a bright divider. */
+.kv-shell .kv-sidebar,
+.kv-shell .desktop-sidebar,
+.kv-shell .kv-sidebar .footer,
+.kv-shell .kv-topbar,
+.kv-shell:has(main.has-messages) .kv-topbar {
+  border-color: transparent;
+  box-shadow: none;
+}
+
+.kv-shell .kv-sidebar {
+  border-right: 0;
+  background: var(--surface);
+}
+
+.kv-shell .kv-sidebar .footer {
+  border-top: 0;
+}
+
+.kv-shell .kv-topbar,
+.kv-shell:has(main.has-messages) .kv-topbar {
+  border-bottom: 0;
+  background: color-mix(in srgb, var(--bg) 94%, transparent);
+}
+
+.kv-shell .kv-sidebar .row.active,
+.kv-shell .kv-sidebar .row.active:hover {
+  box-shadow: none;
+  background: var(--active);
+}
+
+/* Shared shell panels and portals: elevation replaces the frame. */
+.kv-dialog,
+.kv-menu,
+.kv-tooltip,
+.kv-shell .kv-feature-card,
+.kv-shell .kv-disclosure,
+.kv-shell .kv-feature-empty,
+.kv-shell .kv-segmented,
+.kv-shell .kv-memory-row {
+  border-color: transparent;
+}
+
+.kv-dialog,
+.kv-menu,
+.kv-tooltip {
+  box-shadow: var(--shadow-menu);
+}
+
+.kv-dialog input,
+.kv-dialog textarea {
+  border-color: transparent;
+  background: var(--surface);
+}
+
+.kv-shell .kv-feature-card,
+.kv-shell .kv-disclosure,
+.kv-shell .kv-feature-empty,
+.kv-shell .kv-segmented {
+  background: var(--surface);
+}
+
+.kv-shell .kv-feature-empty {
+  border-style: solid;
+}
+
+.kv-shell .kv-memory-row[data-selected='true'] {
+  border-color: transparent;
+  background: var(--active);
+}
+
+/* Starter actions read as soft tiles, not outlined cards. */
+.kv-shell .kv-starter-chip {
+  border: 0;
+  background: var(--surface);
+  box-shadow: var(--shadow-card);
+  transition:
+    background-color var(--duration-fast) var(--ease-standard),
+    box-shadow var(--duration-fast) var(--ease-standard),
+    transform var(--duration-fast) var(--ease-standard);
+}
+
+.kv-shell .kv-starter-chip:hover:not(:disabled) {
+  border-color: transparent;
+  background: var(--elevated);
+  box-shadow: var(--shadow-md);
+  transform: translateY(-1px);
+}
+
+/* Composer: no permanent edge, hover ring, or outlined selected mode. */
+.kv-shell .kv-composer-box,
+.kv-shell .kv-composer-box:hover,
+.kv-shell .kv-composer-box:focus-within {
+  border: 0;
+  box-shadow: none;
+}
+
+.kv-shell .kv-composer-box:hover {
+  background: color-mix(in srgb, var(--surface) 46%, transparent);
+}
+
+.kv-shell .kv-composer-pill[aria-pressed='true'],
+.kv-shell .kv-composer-pill[aria-pressed='true']:hover,
+.kv-shell .kv-composer-pill-web[aria-pressed='true'],
+.kv-shell .kv-composer-pill-web[aria-pressed='true']:hover,
+.kv-shell .kv-composer-pill[data-mode][aria-pressed='true'],
+.kv-shell .kv-composer-pill[data-mode][aria-pressed='true']:hover {
+  border-color: transparent;
+  box-shadow: none;
+}
+
+.kv-shell .kv-composer-context-chip,
+.kv-shell .kv-composer-progress-chip,
+.kv-shell .kv-composer-error-banner,
+.kv-shell .kv-composer-error-btn,
+.kv-shell .kv-composer-dictation-bar,
+.kv-shell .kv-composer-dictation-stop,
+.kv-shell .kv-composer-menu,
+.kv-shell .kv-composer-model-btn {
+  border-color: transparent;
+  box-shadow: none;
+}
+
+.kv-shell .kv-composer-context-chip {
+  background: var(--accent-subtle);
+}
+
+.kv-shell .kv-composer-error-banner {
+  border-color: transparent;
+  box-shadow: inset 3px 0 0 var(--danger);
+}
+
+.kv-shell .kv-composer-context-chip:hover:not(:disabled) {
+  border-color: transparent;
+  background: color-mix(in srgb, var(--accent-subtle) 78%, var(--hover));
+}
+
+.kv-shell .kv-composer-progress-chip,
+.kv-shell .kv-composer-error-btn,
+.kv-shell .kv-composer-dictation-bar,
+.kv-shell .kv-composer-dictation-stop {
+  background: var(--surface);
+}
+
+.kv-shell .kv-composer-error-banner {
+  background: color-mix(in srgb, var(--danger) 8%, var(--surface));
+}
+
+.kv-shell .kv-composer-menu,
+.kv-shell .kv-menu,
+.kv-shell .kv-dialog,
+.kv-shell [role='menu'],
+.kv-shell [role='listbox'],
+.kv-shell [data-radix-popper-content-wrapper] > * {
+  border-color: transparent;
+  box-shadow: var(--shadow-menu);
+}
+
+/* Conversation: use the bubble fill and editorial spacing as hierarchy. */
+.kv-shell .user-prompt.kv-msg-user-bubble,
+.kv-shell .kv-msg-attachment-thumb,
+.kv-shell .kv-msg-attachment-chip,
+.kv-shell .kv-msg-actions .kv-msg-action-btn,
+.kv-shell .kv-msg-actions .kv-msg-edit-trigger,
+.kv-shell .kv-msg-text-action,
+.kv-shell .text-action {
+  border-color: transparent;
+}
+
+.kv-shell .user-prompt.kv-msg-user-bubble {
+  border: 0;
+  background: var(--kv-rd-bubble, var(--elevated));
+  box-shadow: none;
+}
+
+.kv-shell .kv-msg-attachment-thumb,
+.kv-shell .kv-msg-attachment-chip {
+  background: var(--surface);
+}
+
+.kv-shell .kv-msg-thought-body,
+.kv-shell .kv-msg-reasoning-body {
+  border-color: color-mix(in srgb, var(--text) 12%, transparent);
+}
+
+.kv-shell .kv-src-pill,
+.kv-shell .kv-src-row,
+.kv-shell .kv-src-error .kv-src-retry,
+.kv-shell .kv-msg-chip,
+.kv-shell .jump-to-latest {
+  border-color: transparent;
+  box-shadow: none;
+}
+
+.kv-shell .kv-src-pill,
+.kv-shell .kv-src-row,
+.kv-shell .kv-msg-chip {
+  background: var(--surface);
+}
+
+.kv-shell .kv-src-pill:hover,
+.kv-shell .kv-src-row:hover,
+.kv-shell .kv-msg-chip:hover {
+  border-color: transparent;
+  background: var(--elevated);
+}
+
+.kv-shell .jump-to-latest {
+  background: var(--elevated);
+  box-shadow: var(--shadow-md);
+}
+
+/* Markdown and code: a quiet filled block replaces the outlined container. */
+.kv-shell .kv-markdown :not(pre) > code,
+.kv-shell .kv-markdown .kv-msg-table-wrap,
+.kv-shell .kv-code-body,
+.kv-shell .kv-markdown a.citation-ref.kv-msg-citation,
+.kv-shell .kv-msg-citation {
+  border-color: transparent;
+}
+
+.kv-shell .kv-markdown :not(pre) > code,
+.kv-shell .kv-markdown .kv-msg-table-wrap,
+.kv-shell .kv-code-body {
+  background: var(--surface);
+  box-shadow: none;
+}
+
+.kv-shell .kv-markdown blockquote {
+  border-left-color: color-mix(in srgb, var(--accent) 42%, transparent);
+}
+
+.kv-shell .kv-markdown hr,
+.kv-shell .kv-markdown th,
+.kv-shell .kv-markdown td {
+  border-color: var(--hairline);
+}
+
+/* Plugin marketplace: cards and search controls use tonal contrast. */
+.kv-plugins-shell .kv-plugins-topbar,
+.kv-plugins-shell .kv-plugin-card,
+.kv-plugins-shell .kv-plugin-skeleton,
+.kv-plugins-shell .kv-plugin-picker,
+.kv-plugins-shell .kv-plugin-token-dialog,
+.kv-plugins-shell .kv-provider-mark,
+.kv-plugins-shell .kv-plugin-category,
+.kv-plugins-shell .kv-plugin-action,
+.kv-plugins-shell .kv-plugin-refresh-all,
+.kv-plugins-shell .kv-plugin-inline-action,
+.kv-plugins-shell .kv-plugin-text-action,
+.kv-plugins-shell .kv-plugins-search,
+.kv-plugins-shell .kv-plugins-filters button,
+.kv-plugins-shell .kv-plugins-empty,
+.kv-plugins-shell .kv-plugins-empty button,
+.kv-plugins-shell .kv-plugin-tooltip,
+.kv-plugins-shell .kv-plugin-coming-soon,
+.kv-plugins-shell .kv-plugin-token-form input {
+  border-color: transparent;
+  box-shadow: none;
+}
+
+.kv-plugins-shell .kv-plugins-topbar {
+  border-bottom: 0;
+}
+
+.kv-plugins-shell .kv-plugin-picker,
+.kv-plugins-shell .kv-plugin-token-dialog,
+.kv-plugins-shell .kv-plugin-tooltip {
+  box-shadow: var(--shadow-menu);
+}
+
+.kv-plugins-shell .kv-plugin-card,
+.kv-plugins-shell .kv-plugin-skeleton,
+.kv-plugins-shell .kv-plugin-picker,
+.kv-plugins-shell .kv-plugin-token-dialog {
+  background: var(--surface);
+}
+
+.kv-plugins-shell .kv-plugin-card {
+  transition:
+    background-color var(--duration-fast) var(--ease-standard),
+    transform var(--duration-fast) var(--ease-standard),
+    box-shadow var(--duration-fast) var(--ease-standard);
+}
+
+.kv-plugins-shell .kv-plugin-card:hover {
+  border-color: transparent;
+  background: var(--elevated);
+  box-shadow: var(--shadow-card);
+  transform: translateY(-1px);
+}
+
+.kv-plugins-shell .kv-provider-mark,
+.kv-plugins-shell .kv-plugin-category,
+.kv-plugins-shell .kv-plugins-search {
+  background: var(--surface);
+}
+
+.kv-plugins-shell .kv-plugin-token-form input {
+  background: var(--bg);
+}
+
+.kv-plugins-shell .kv-plugin-action,
+.kv-plugins-shell .kv-plugin-refresh-all,
+.kv-plugins-shell .kv-plugin-inline-action,
+.kv-plugins-shell .kv-plugin-text-action,
+.kv-plugins-shell .kv-plugins-empty button {
+  background: var(--elevated);
+}
+
+.kv-plugins-shell .kv-plugin-action:hover,
+.kv-plugins-shell .kv-plugin-refresh-all:hover:not(:disabled),
+.kv-plugins-shell .kv-plugin-inline-action:hover:not(:disabled),
+.kv-plugins-shell .kv-plugins-empty button:hover {
+  border-color: transparent;
+  background: var(--active);
+}
+
+.kv-plugins-shell .kv-plugins-filters button[aria-pressed='true'] {
+  border-color: transparent;
+  background: var(--active);
+}
+
+.kv-plugins-shell .kv-plugins-notice,
+.kv-plugins-shell .kv-plugins-error,
+.kv-plugins-shell .kv-plugins-success,
+.kv-plugins-shell .kv-plugins-auth-banner {
+  border-color: transparent;
+  box-shadow: none;
+}
+
+.kv-plugins-shell .kv-plugins-error {
+  box-shadow: inset 3px 0 0 color-mix(in srgb, var(--danger) 68%, transparent);
+}
+
+.kv-plugins-shell .kv-plugins-success {
+  box-shadow: inset 3px 0 0 color-mix(in srgb, var(--success) 68%, transparent);
+}
+
+.kv-plugins-shell .kv-plugins-search:focus-within {
+  border-color: transparent;
+  box-shadow: 0 0 0 2px var(--brand);
+}
+
+/* Settings and account pages: cards are quiet canvases, not framed boxes. */
+.kv-settings-root .kv-settings-card,
+.kv-settings-root .kv-settings-back,
+.kv-settings-root .kv-settings-search,
+.kv-settings-root .kv-settings-sheet-button,
+.kv-settings-root .kv-settings-textarea,
+.kv-settings-root .kv-settings-input,
+.kv-settings-root .kv-settings-submit,
+.kv-auth .kv-auth-card,
+.kv-auth .kv-auth-tabs,
+.kv-auth .kv-auth-input,
+.kv-auth .kv-auth-secondary,
+.kv-auth .kv-auth-notice,
+.kv-auth .kv-auth-error,
+.kv-auth .kv-auth-success {
+  border-color: transparent;
+  box-shadow: none;
+}
+
+.kv-settings-root .kv-settings-card,
+.kv-auth .kv-auth-card {
+  background: var(--surface);
+  border-radius: 18px;
+}
+
+.kv-settings-root .kv-settings-card > .kv-settings-row + .kv-settings-row,
+.kv-settings-root .kv-settings-sheet-option,
+.kv-settings-root .kv-settings-row {
+  border-color: transparent;
+}
+
+.kv-settings-root .kv-settings-back,
+.kv-settings-root .kv-settings-search {
+  background: var(--surface);
+}
+
+.kv-settings-root .kv-settings-textarea,
+.kv-settings-root .kv-settings-input,
+.kv-auth .kv-auth-input {
+  background: var(--bg);
+}
+
+.kv-settings-root .kv-settings-sheet-button,
+.kv-settings-root .kv-settings-submit,
+.kv-auth .kv-auth-secondary {
+  background: var(--elevated);
+}
+
+.kv-auth .kv-auth-tabs {
+  background: var(--bg);
+}
+
+.kv-auth .kv-auth-tabs button[aria-selected='true'],
+.kv-auth .kv-auth-tabs button[aria-pressed='true'] {
+  background: var(--elevated);
+  box-shadow: var(--shadow-sm);
+}
+
+.kv-settings-root .kv-settings-search:focus-within {
+  outline: 2px solid var(--brand);
+  outline-offset: 2px;
+}
+
+.kv-settings-root .kv-settings-sheet-button.is-danger {
+  border-color: transparent;
+  background: color-mix(in srgb, var(--danger) 9%, var(--surface));
+}
+
+.kv-settings-root .kv-settings-submit {
+  background: var(--accent);
+  color: var(--accent-contrast);
+  font-weight: 600;
+}
+
+.kv-settings-root .kv-settings-submit:hover:not(:disabled) {
+  background: var(--accent-hover);
+}
+
+.kv-auth .kv-auth-notice {
+  background: var(--surface);
+}
+
+.kv-auth .kv-auth-error {
+  background: color-mix(in srgb, var(--danger) 8%, var(--surface));
+  box-shadow: inset 3px 0 0 color-mix(in srgb, var(--danger) 68%, transparent);
+}
+
+.kv-auth .kv-auth-success {
+  background: color-mix(in srgb, var(--success) 8%, var(--surface));
+  box-shadow: inset 3px 0 0 color-mix(in srgb, var(--success) 68%, transparent);
+}
+
+.kv-auth .kv-auth-card {
+  box-shadow: var(--shadow-card);
+}
+
+/* Research panels: status is carried by tint and a small semantic rail. */
+.kv-shell .kv-dr-panel,
+.kv-shell .kv-dr-summary,
+.kv-shell .kv-dr-claims,
+.kv-shell .kv-dr-budget,
+.kv-shell .kv-dr-hint-chip,
+.kv-shell .kv-dr-hint-input,
+.kv-shell .kv-dr-hint-submit,
+.kv-shell .kv-dr-stop,
+.kv-shell .kv-dr-claim,
+.kv-shell .kv-dr-retry {
+  border-color: transparent;
+  box-shadow: none;
+}
+
+.kv-shell .kv-dr-panel,
+.kv-shell .kv-dr-summary,
+.kv-shell .kv-dr-claims {
+  background: var(--surface);
+}
+
+.kv-shell .kv-dr-budget,
+.kv-shell .kv-dr-hint-chip,
+.kv-shell .kv-dr-hint-input {
+  background: var(--bg);
+}
+
+.kv-shell .kv-dr-hint-submit,
+.kv-shell .kv-dr-stop,
+.kv-shell .kv-dr-retry {
+  background: var(--elevated);
+}
+
+.kv-shell .kv-dr-error,
+.kv-shell .kv-dr-partial {
+  border-color: transparent;
+  box-shadow: inset 3px 0 0 var(--danger);
+}
+
+.kv-shell .kv-dr-partial {
+  box-shadow: inset 3px 0 0 var(--warning);
+}
+
+.kv-shell .kv-dr-claim.is-verified {
+  box-shadow: inset 3px 0 0 var(--success);
+}
+
+.kv-shell .kv-dr-claim.is-conflicting {
+  box-shadow: inset 3px 0 0 var(--warning);
+}
+
+.kv-shell .kv-dr-claim.is-unverified {
+  box-shadow: inset 3px 0 0 var(--text-faint);
+}
+
+.kv-shell .kv-dr-subqueries,
+.kv-shell .kv-dr-chip,
+.kv-shell .kv-dr-quote {
+  border-color: color-mix(in srgb, var(--text) 10%, transparent);
+}
+
+/* Keep keyboard navigation unmistakable after decorative borders disappear. */
+.kv-shell :is(button, a, input, textarea, select, [tabindex]):focus-visible,
+.kv-plugins-shell :is(button, a, input, textarea, select, [tabindex]):focus-visible,
+.kv-settings-root :is(button, a, input, textarea, select, [tabindex]):focus-visible,
+.kv-auth :is(button, a, input, textarea, select, [tabindex]):focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: 2px;
+}
+
+/* Mobile density: retain touch targets while avoiding cramped edge-to-edge cards. */
+@media (max-width: 640px) {
+  .kv-shell .kv-starter-chip {
+    box-shadow: none;
+  }
+
+  .kv-plugins-shell .kv-plugin-card:hover {
+    transform: none;
+  }
+
+  .kv-settings-root .kv-settings-card,
+  .kv-auth .kv-auth-card {
+    border-radius: 16px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .kv-shell .kv-starter-chip,
+  .kv-plugins-shell .kv-plugin-card {
+    transition: none;
+    transform: none;
+  }
+}

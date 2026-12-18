@@ -6,8 +6,9 @@
 @import '../styles/plugins.css';
 @import '../styles/redesign.css';
 @import '../styles/markdown.css';
-/* Imported last: the motion layer is the single authority for press timing. */
+/* Motion and soft-surface refinements are the final shared visual layers. */
 @import '../styles/motion.css';
+@import '../styles/soft-surfaces.css';
 
 @custom-variant dark (&:is(.dark *));
 
