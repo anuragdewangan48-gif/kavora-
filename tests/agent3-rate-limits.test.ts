@@ -255,6 +255,29 @@ describe('Upstash distributed limiter', () => {
     warn.mockRestore();
   });
 
+  it('bounds a stalled Upstash request and falls back to memory', async () => {
+    const fetchImpl = vi.fn<typeof fetch>((_input, init) =>
+      new Promise((_resolve, reject) => {
+        init?.signal?.addEventListener('abort', () => reject(init.signal?.reason), { once: true });
+      }),
+    );
+    const limiter = createRateLimiter({
+      limit: 1,
+      windowMs: 60_000,
+      prefix: 'test-timeout',
+      fetchImpl,
+      upstashUrl: 'https://x.upstash.io',
+      upstashToken: 'tok',
+      upstashTimeoutMs: 5,
+    });
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    expect((await limiter.checkAsync('client-timeout')).allowed).toBe(true);
+    expect((await limiter.checkAsync('client-timeout')).allowed).toBe(false);
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+    expect(warn).toHaveBeenCalled();
+    warn.mockRestore();
+  });
+
   it('legacy sync signatures still work', () => {
     const limiter = createRateLimiter({ limit: 1 });
     expect(limiter.check('x').allowed).toBe(true);

@@ -45,6 +45,8 @@ export interface RateLimiterOptions {
   failClosed?: boolean;
   /** Environment source (tests). Defaults to `process.env`. */
   env?: Record<string, string | undefined>;
+  /** Upstash request deadline override (primarily for deterministic tests). */
+  upstashTimeoutMs?: number;
 }
 
 export interface RateLimiter {
@@ -63,6 +65,8 @@ export interface RateLimiter {
 }
 
 const DEFAULT_MAX_CLIENTS = 10_000;
+/** Bound Redis REST latency so a stalled rate-limit backend cannot stall chat startup indefinitely. */
+export const UPSTASH_REQUEST_TIMEOUT_MS = 2_500;
 
 export interface UpstashConfig {
   url: string;
@@ -126,6 +130,7 @@ async function upstashCheck(
   windowMs: number,
   timestamp: number,
   fetchImpl: typeof fetch,
+  timeoutMs: number,
 ): Promise<RateLimitResult> {
   const windowStart = Math.floor(timestamp / windowMs) * windowMs;
   const remainingMs = windowMs - (timestamp - windowStart);
@@ -138,6 +143,7 @@ async function upstashCheck(
     },
     body: JSON.stringify(['EVAL', UPSTASH_EVAL_SCRIPT, 1, key, String(remainingMs)]),
     cache: 'no-store',
+    signal: AbortSignal.timeout(timeoutMs),
   });
   if (!response.ok) throw new Error(`Upstash rate-limit request failed (HTTP ${response.status}).`);
   const data: unknown = await response.json();
@@ -185,6 +191,7 @@ async function upstashDelete(
   windowMs: number,
   timestamp: number,
   fetchImpl: typeof fetch,
+  timeoutMs: number,
 ): Promise<void> {
   const windowStart = Math.floor(timestamp / windowMs) * windowMs;
   const key = `kavora:rl:${prefix}:${encodeURIComponent(clientKey)}:${windowStart}`;
@@ -196,6 +203,7 @@ async function upstashDelete(
     },
     body: JSON.stringify(['DEL', key]),
     cache: 'no-store',
+    signal: AbortSignal.timeout(timeoutMs),
   });
   if (!response.ok) throw new Error(`Upstash rate-limit reset failed (HTTP ${response.status}).`);
 }
@@ -207,6 +215,10 @@ export function createRateLimiter(options: RateLimiterOptions = {}): RateLimiter
   const maxClients = options.maxClients ?? DEFAULT_MAX_CLIENTS;
   const now = options.now ?? Date.now;
   const prefix = options.prefix ?? 'default';
+  const upstashTimeoutMs = options.upstashTimeoutMs ?? UPSTASH_REQUEST_TIMEOUT_MS;
+  if (!Number.isFinite(upstashTimeoutMs) || upstashTimeoutMs <= 0) {
+    throw new RangeError('Upstash request timeout must be greater than zero.');
+  }
   const env = options.env ?? process.env;
   // Fail-closed is a production-only policy: outside production there are
   // legitimately no Redis credentials, and a 503 there would only look like a
@@ -290,7 +302,7 @@ export function createRateLimiter(options: RateLimiterOptions = {}): RateLimiter
       }
       const fetchImpl = (options.fetchImpl ?? globalThis.fetch) as typeof fetch;
       try {
-        return await upstashCheck(config, prefix, key, limit, windowMs, now(), fetchImpl);
+        return await upstashCheck(config, prefix, key, limit, windowMs, now(), fetchImpl, upstashTimeoutMs);
       } catch (error) {
         if (failClosed) {
           // Never surface the exception text: it can name the Redis endpoint.
@@ -322,7 +334,7 @@ export function createRateLimiter(options: RateLimiterOptions = {}): RateLimiter
       if (typeof fetchImpl !== 'function') return;
       try {
         if (clientKey !== undefined) {
-          await upstashDelete(config, prefix, clientKey, windowMs, now(), fetchImpl);
+          await upstashDelete(config, prefix, clientKey, windowMs, now(), fetchImpl, upstashTimeoutMs);
         }
         // Clearing every distributed key would require a SCAN; the in-memory
         // clear above covers the fallback path. Documented limitation.
