@@ -466,23 +466,17 @@ html .kv-sidebar .sidebar-plugin-link.active svg {
   outline-offset: 2px;
 }
 
-/* Send button is Kavora's main visual accent. */
-
-.kv-shell .kv-composer-send {
-  background: var(--active);
+/* The send action is visually active only when a message can be sent. */
+.kv-shell .kv-composer-send:not(:disabled) {
+  background: var(--accent);
   background-clip: padding-box;
-  color: var(--text-muted);
-
-  transition:
-    background-color 160ms ease,
-    transform 150ms ease;
+  color: var(--accent-contrast);
 }
 
 .kv-shell .kv-composer-send:hover:not(:disabled) {
-  background: var(--hover);
-
+  background: var(--accent-hover);
   background-clip: padding-box;
-  color: var(--text);
+  color: var(--accent-contrast);
 }
 
 .kv-shell .kv-composer-send:disabled {
