@@ -17,6 +17,7 @@ import {
   KAVORA_VOICE_SYSTEM_PROMPT,
 } from '@/config/persona';
 import { createChatStream, systemPromptFor } from '@/lib/ai/engine';
+import { MODELS } from '@/lib/models';
 import { detectAnswerDepth, latestUserContent } from '@/lib/ai/longform-intent';
 import type { ValidatedChatRequest } from '@/lib/ai/validation';
 
@@ -173,6 +174,27 @@ describe('deep-answer writing contract content', () => {
         expect(prompt.split(KAVORA_RESPONSE_FORMATTING)).toHaveLength(2);
       }
     }
+  });
+
+  it('gives every selected catalog model its own explicit identity', () => {
+    for (const model of MODELS) {
+      const prompt = systemPromptFor({
+        messages: user('Which model are you?'),
+        modelId: model.id,
+        extendedThinking: false,
+      });
+
+      expect(prompt).toContain(`The user selected ${model.label} for this turn.`);
+      expect(prompt).toContain(`answer directly that you are ${model.label} running in Kavora`);
+      expect(prompt).toContain('Kavora is the chat application, not the underlying model.');
+    }
+
+    const kavoraPrompt = systemPromptFor({
+      messages: user('Which model are you?'),
+      modelId: 'kavora',
+      extendedThinking: false,
+    });
+    expect(kavoraPrompt).not.toContain('Selected model identity:');
   });
 
   it('carries the researched anti-slop blocklist', () => {

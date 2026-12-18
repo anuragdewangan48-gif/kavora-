@@ -677,8 +677,13 @@ export function systemPromptFor(
     extendedThinking: request.extendedThinking,
     responseStyle: request.responseStyle,
   });
+  const selectedModel = MODELS.find((model) => model.id === request.modelId);
+  const modelIdentity = selectedModel
+    ? `Selected model identity: The user selected ${selectedModel.label} for this turn. Kavora is the chat application, not the underlying model. If asked which model you are, answer directly that you are ${selectedModel.label} running in Kavora; do not say you cannot identify the model or answer only with Kavora. Do not claim a different model, provider, version, or architecture beyond the selected model name.`
+    : '';
   return [
     KAVORA_SYSTEM_PROMPT,
+    modelIdentity,
     request.extendedThinking
       ? 'Think deeply and thoroughly before answering: test assumptions, trace edge cases, weigh genuine trade-offs, and double-check all logic, math, and facts. Give a concise rationale for each step while developing a natural, complete answer without disclosing hidden deliberations.'
       : '',
