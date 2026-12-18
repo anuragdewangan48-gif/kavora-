@@ -331,7 +331,9 @@
   align-items: center;
   gap: 6px;
   min-height: var(--control-target);
-  max-width: 168px;
+  /* Room for the longest registry label ("Nemotron 3 Ultra 550B") so the
+     active model reads in full; ellipsis is only the last-resort safety. */
+  max-width: 232px;
   padding: 0 10px;
   border-radius: 12px;
   border: 1px solid transparent;
@@ -588,7 +590,7 @@
   }
 
   .kv-composer-model-btn {
-    max-width: 132px;
+    max-width: 196px;
   }
 }
 
@@ -627,8 +629,12 @@
   }
 
   .kv-composer-model-btn {
-    max-width: 108px;
-    padding: 0 8px;
+    /* Compact paddings keep the full default model name on one line on
+       phones; longer names fall back to ellipsis. */
+    max-width: 150px;
+    gap: 4px;
+    padding: 0 6px;
+    font-size: 12px;
   }
 }
 

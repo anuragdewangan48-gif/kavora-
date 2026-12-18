@@ -11,7 +11,7 @@ import { initialConversations, initialThreads } from '@/lib/mock-threads';
 import { sanitizeSearchState } from '@/lib/web-search-client';
 import { WEB_SEARCH_ERROR_MESSAGES, type SearchState } from '@/types/web-search';
 import { sanitizeResearchState, sanitizeVerifiedClaims } from '@/types/deep-research';
-import { DEFAULT_MODEL_ID } from '@/lib/models';
+import { DEFAULT_MODEL_ID, MODELS } from '@/lib/models';
 export const STORAGE_KEY = 'kavora.workspace.v1';
 
 /** Upper bound for custom system instructions kept in local storage. */
@@ -327,6 +327,21 @@ function restoreResearch(research: Message['research']): Message['research'] {
   }
   return sanitized;
 }
+/**
+ * Model ids accepted when reading a stored snapshot: every registry id plus the
+ * legacy aliases the model-registry migration remaps to a registry default.
+ * A snapshot saved by either era of the app must round-trip; rejecting the new
+ * registry ids here made every reload fail validation and raise the storage
+ * banner while silently dropping the saved history.
+ */
+const LEGACY_MODEL_IDS: readonly string[] = ['kavora', 'kavora-pro', 'kavora-light', 'pro', 'light'];
+function isKnownModelId(id: unknown): boolean {
+  return (
+    typeof id === 'string' &&
+    (MODELS.some((model) => model.id === id) || LEGACY_MODEL_IDS.includes(id))
+  );
+}
+
 export function parseWorkspace(raw: string): WorkspaceSnapshot | null {
   try {
     const value = JSON.parse(raw) as WorkspaceSnapshot;
@@ -347,7 +362,7 @@ export function parseWorkspace(raw: string): WorkspaceSnapshot | null {
     )
       return null;
     if (
-      !['kavora', 'pro', 'light'].includes(value.modelId) ||
+      !isKnownModelId(value.modelId) ||
       !(value.activeId === null || value.threads.some((t) => t.id === value.activeId))
     )
       return null;
