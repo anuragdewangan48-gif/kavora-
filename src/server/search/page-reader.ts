@@ -28,6 +28,8 @@ export type PageReader = (
 
 export type ReadPage = {
   source: WebSource;
+  /** Original requested URL, retained to reconcile search citations after redirects. */
+  requestedUrl?: string;
   /** Untrusted, extracted page text. */
   text: string;
   retrievedAt: string;
@@ -41,6 +43,8 @@ export type PageReadFailure = {
 
 export type PageReadBatch = {
   pages: ReadPage[];
+  /** Successful aliases, including redirects to a deduplicated page. */
+  resolutions?: { requestedUrl: string; finalUrl: string }[];
   failures: PageReadFailure[];
   /** URLs not attempted because the per-turn page-read cap was reached. */
   omittedCount: number;
@@ -121,6 +125,7 @@ export async function readWebPages(
   );
 
   const pages: ReadPage[] = [];
+  const resolutions: { requestedUrl: string; finalUrl: string }[] = [];
   const failures: PageReadFailure[] = [];
   const finalUrls = new Set<string>();
   for (const { url, result } of results) {
@@ -131,6 +136,7 @@ export async function readWebPages(
       failures.push({ url, error: result?.error ?? 'network_error' });
       continue;
     }
+    resolutions.push({ requestedUrl: url, finalUrl });
     if (finalUrls.has(finalKey)) continue;
     finalUrls.add(finalKey);
 
@@ -151,6 +157,7 @@ export async function readWebPages(
         : plainSnippet;
 
     pages.push({
+      requestedUrl: url,
       source: { title, url: finalUrl, domain, snippet },
       text: text.slice(0, PAGE_READ_MAX_TEXT_CHARS),
       retrievedAt: result.retrievedAt,
@@ -160,6 +167,7 @@ export async function readWebPages(
 
   return {
     pages,
+    resolutions,
     failures,
     omittedCount: Math.max(0, candidates.length - requested.length),
   };

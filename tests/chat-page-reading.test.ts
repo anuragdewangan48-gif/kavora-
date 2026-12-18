@@ -18,7 +18,9 @@ const TAVILY_KEY = 'tvly-page-reading-test-0001';
 const PAGE_URL = 'https://example.com/field-report';
 const PAGE_TITLE = 'Nimbus Field Report';
 const PAGE_TEXT =
-  'The Nimbus battery achieved an energy density of 412 watt-hours per kilogram during its 2025 validation run. Independent reviewers reproduced the headline number under IEC 62660-3 test conditions.';
+  'The Nimbus battery achieved an energy density of 412 watt-hours per kilogram during its 2025 validation run. Independent reviewers reproduced the headline number under IEC 62660-3 test conditions. ' +
+  'Detailed laboratory methods and measurement conditions follow in the full report. '.repeat(20) +
+  'FULL_PAGE_ONLY_SENTINEL';
 
 function pageResult(url: string, text = PAGE_TEXT) {
   return {
@@ -169,7 +171,7 @@ describe('live page reading in chat', () => {
     const messages = providerMessages(fetchMock);
     const grounding = messages.findLast(({ role }) => role === 'user')?.content ?? '';
     const system = messages.find(({ role }) => role === 'system')?.content ?? '';
-    expect(grounding).toContain('The page summarizes the Nimbus battery validation.');
+    expect(grounding).not.toContain('The page summarizes the Nimbus battery validation.');
     expect(grounding).toContain(PAGE_TEXT);
     expect(system).toContain(
       'Only claim you opened or read a source when its page text is included',
@@ -179,5 +181,52 @@ describe('live page reading in chat', () => {
       (event) => event.type === 'search' && event.status === 'synthesizing',
     );
     expect(JSON.stringify(streamedSearchEvent)).not.toContain(PAGE_TEXT);
+    expect(JSON.stringify(streamedSearchEvent)).not.toContain('FULL_PAGE_ONLY_SENTINEL');
+    const metadataSources = streamedSearchEvent?.sources as Array<{ snippet: string }>;
+    expect(metadataSources[0].snippet.length).toBeLessThanOrEqual(400);
+    expect(grounding).toContain('FULL_PAGE_ONLY_SENTINEL');
   });
+});
+
+describe('search precision safeguards', () => {
+  it.each([false, true])('preserves late shared URLs without opening attachment URLs (Web Search %s)', async (webSearch) => {
+    const fetchMock = vi.fn<typeof fetch>(async input => {
+      if (String(input).includes('api.openai.com')) return openAIStream('The report describes battery validation.');
+      throw new Error('No search should be needed for a shared URL');
+    });
+    await readEvents(createChatStream(chatRequest(`${Array.from({ length: 1000 }, (_, i) => `distincttopic${i}`).join(' ')} ${PAGE_URL} extraendtopic\n\nAttached context (private.txt):\nhttps://private.example.org/secret`, { webSearch }), { fetchImpl: fetchMock }));
+    expect(pageFetcher.fetchFullPage).toHaveBeenCalledWith(PAGE_URL, expect.anything());
+    expect(pageFetcher.fetchFullPage.mock.calls.some(call => String(call[0]).includes('private.example.org'))).toBe(false);
+    expect(fetchMock.mock.calls.some(([input]) => String(input).includes('api.tavily.com'))).toBe(false);
+  });
+  it('uses the read redirect target in search citations and grounding', async () => {
+    const finalUrl = 'https://example.org/verified-report';
+    pageFetcher.fetchFullPage.mockImplementation(async () => pageResult(finalUrl));
+    const fetchMock = vi.fn<typeof fetch>(async input => {
+      if (String(input).includes('api.tavily.com')) return tavilyResponse();
+      return openAIStream('The report describes battery validation.');
+    });
+    const events = await readEvents(createChatStream(chatRequest('Nimbus report redirect verification', { webSearch: true }), { fetchImpl: fetchMock }));
+    expect(events.find(event => event.type === 'search' && event.status === 'complete')).toMatchObject({ sources: [{ url: finalUrl, domain: 'example.org' }] });
+    const grounding = providerMessages(fetchMock).findLast(message => message.role === 'user')?.content ?? '';
+    expect(grounding).toContain(`URL: ${finalUrl}`);
+  });
+});
+it('keeps direct-read evidence when a redirect target is also a search result', async () => {
+  const target = 'https://example.org/collision-target';
+  pageFetcher.fetchFullPage.mockImplementation(async () => pageResult(target));
+  const fetchMock = vi.fn<typeof fetch>(async input => {
+    if (String(input).includes('api.tavily.com')) return Response.json({ results: [
+      { title: 'Alias report', url: PAGE_URL, content: 'Old alias snippet', published_date: '2020-01-01' },
+      { title: 'Target report', url: target, content: 'Unverified target snippet', published_date: '2021-01-01' },
+    ] });
+    return openAIStream('The report describes battery validation.');
+  });
+  const events = await readEvents(createChatStream(chatRequest('battery collision evidence report', { webSearch: true }), { fetchImpl: fetchMock }));
+  const complete = events.find(event => event.type === 'search' && event.status === 'complete');
+  expect(complete).toMatchObject({ sources: [{ url: target, snippet: expect.stringContaining('412 watt-hours') }] });
+  expect(JSON.stringify(complete)).not.toContain('FULL_PAGE_ONLY_SENTINEL');
+  const sources = complete?.sources as Array<{ publishedAt?: string }>;
+  expect(sources).toHaveLength(1);
+  expect(sources[0].publishedAt).toBeUndefined();
 });

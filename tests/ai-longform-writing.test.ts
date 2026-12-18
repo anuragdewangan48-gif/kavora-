@@ -247,7 +247,7 @@ describe('engine injection (mock upstream)', () => {
     const prompt = systemPromptOf(chatBody(fake));
     expect(prompt).toContain('Use emojis sparingly in casual written chat');
     expect(prompt).toContain('social or emotional turns');
-    expect(prompt).not.toContain('or emoji');
+    expect(prompt).toContain('unless the user explicitly asks for emojis');
   });
 
   it('withholds the contract for code requests', async () => {
@@ -265,5 +265,14 @@ describe('engine injection (mock upstream)', () => {
       ),
     );
     expect(systemPromptOf(chatBody(fake))).toContain(CONTRACT_MARKER);
+  });
+});
+
+describe('requested expressive preferences', () => {
+  it('permits explicit emoji requests without forcing emojis on formal answers', () => {
+    expect(KAVORA_RESPONSE_FORMATTING).toContain('When the user explicitly asks for emojis, include them');
+    expect(KAVORA_LONGFORM_WRITING_RULES).toContain('unless the user explicitly asks for emojis');
+    expect(KAVORA_RESPONSE_FORMATTING).toContain('Use emojis sparingly in casual written chat');
+    expect(KAVORA_SYSTEM_PROMPT).toContain('Do not claim training changes or comparative superiority without evidence');
   });
 });

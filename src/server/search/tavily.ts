@@ -4,10 +4,21 @@ import type { WebSearchErrorCode } from '@/types/web-search';
 export const TAVILY_SEARCH_ENDPOINT = 'https://api.tavily.com/search';
 export const DEFAULT_TAVILY_MAX_RESULTS = 6;
 export const DEFAULT_TAVILY_TIMEOUT_MS = 15_000;
-export const NEWS_TOPIC_QUERY_PATTERN = /\b(?:latest|today|news|scores?|prices?|weather)\b/i;
+export const NEWS_TOPIC_QUERY_PATTERN = /\b(?:news|headlines|breaking)\b/i;
+const EXPLICIT_HISTORICAL_QUERY = /\b(?:historical|history|archive|archived|(?:18|19|20)\d{2})\b/i;
 
 export function inferTavilyTopic(query: string): 'general' | 'news' {
-  return NEWS_TOPIC_QUERY_PATTERN.test(query) ? 'news' : 'general';
+  // Prices, weather, documentation, and historical facts are not necessarily news.
+  return (!EXPLICIT_HISTORICAL_QUERY.test(query) || inferTavilyTimeRange(query) !== undefined) && NEWS_TOPIC_QUERY_PATTERN.test(query) ? 'news' : 'general';
+}
+
+/** Filter only an explicit relative window; publication filters can hide updated reference pages. */
+export function inferTavilyTimeRange(query: string): 'day' | 'week' | 'month' | 'year' | undefined {
+  if (/\b(?:today|past 24 hours|last 24 hours|past day|last day)\b/i.test(query)) return 'day';
+  if (/\b(?:this week|past week|last week|past 7 days|last 7 days)\b/i.test(query)) return 'week';
+  if (/\b(?:this month|past month|last month|past 30 days|last 30 days)\b/i.test(query)) return 'month';
+  if (/\b(?:this year|past year|last year|past 12 months|last 12 months)\b/i.test(query)) return 'year';
+  return undefined;
 }
 
 /** A provider result before any validation. Fields are `unknown` on purpose. */
@@ -116,7 +127,7 @@ async function searchTavilyOnce(
   const includeRawContent = options.includeRawContent ?? false;
   const searchDepth = options.searchDepth ?? 'basic';
   const topic = options.topic ?? inferTavilyTopic(query);
-  const timeRange = options.timeRange ?? (topic === 'news' ? 'week' : undefined);
+  const timeRange = options.timeRange ?? inferTavilyTimeRange(query);
 
   let response: Response;
   try {

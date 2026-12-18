@@ -1,3 +1,4 @@
+import { canonicalUrlKey } from '@/server/search/url';
 import {
   KAVORA_LONGFORM_WRITING_RULES,
   KAVORA_SYSTEM_PROMPT,
@@ -59,6 +60,7 @@ import {
 import {
   buildSearchGrounding,
   queryFromUserContent,
+  userTextFromContent,
   runWebSearch,
 } from '@/server/search/web-search';
 import {
@@ -2203,8 +2205,9 @@ async function runWebSearchTurn(
   // Check the model first so no paid search runs when the answer cannot be written.
   if (!modelAvailable) return fail('model_unavailable');
 
-  const userPrompt = queryFromUserContent(getLatestUserPrompt(request.messages));
-  const sharedPageUrls = extractPageUrls(userPrompt);
+  const userText = userTextFromContent(getLatestUserPrompt(request.messages));
+  const userPrompt = queryFromUserContent(userText);
+  const sharedPageUrls = extractPageUrls(userText);
   const sourceKind = sharedPageUrls.length > 0 ? 'page' : 'search';
   emit({
     type: 'reasoning',
@@ -2257,6 +2260,16 @@ async function runWebSearchTurn(
     );
     if (signal.aborted) return { text: '', mode: 'live' };
     pageReadCount = pageBatch.pages.length;
+    // Keep citation URLs aligned with successfully read redirect targets, not stale search URLs.
+    const readPages = pageBatch.pages;
+    const resolvedUrls = new Map<string, string>(pageBatch.resolutions?.map(item => [item.requestedUrl, item.finalUrl] as const));
+    sources = [...new Map(sources.map(source => {
+      const finalUrl = resolvedUrls.get(source.url) ?? source.url;
+      const page = readPages.find(item => canonicalUrlKey(item.source.url) === canonicalUrlKey(finalUrl));
+      // Redirect targets carry their own evidence, not an old page's date or snippet.
+      const resolved = page ? { ...page.source } : source;
+      return [canonicalUrlKey(resolved.url), resolved] as const;
+    })).values()];
     evidenceText = [buildSearchGrounding(sources), buildPageReadGrounding(pageBatch)]
       .filter(Boolean)
       .join('\n\n');
@@ -2721,7 +2734,7 @@ export function createChatStream(
         const directPageUrls =
           options.headers?.get('x-kavora-private-chat') === '1' || request.webSearch
             ? []
-            : extractPageUrls(queryFromUserContent(getLatestUserPrompt(request.messages)));
+            : extractPageUrls(userTextFromContent(getLatestUserPrompt(request.messages)));
         let pageReadAttempted = false;
         let pageReadEvidence: string | undefined;
         let pageReadBatch: PageReadBatch | undefined;

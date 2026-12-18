@@ -58,7 +58,7 @@ describe('Persona prompt (src/config/persona.ts)', () => {
     expect(KAVORA_LONGFORM_WRITING_RULES).toContain(
       'formal or analytical long-form writing emoji-free by default',
     );
-    expect(KAVORA_LONGFORM_WRITING_RULES).not.toContain('or emoji');
+    expect(KAVORA_LONGFORM_WRITING_RULES).toContain('unless the user explicitly asks for emojis');
   });
 
   it('tailors tone and depth to what the user is actually asking', () => {

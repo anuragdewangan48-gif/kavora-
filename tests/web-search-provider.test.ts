@@ -195,7 +195,7 @@ describe('result normalization', () => {
     expect(sources.map((s) => s.url)).not.toContain('javascript:alert(1)');
     expect(sources.filter((s) => s.title.includes('Quantum')).length).toBe(1);
     expect(sources[0].title).toBe('Quantum computing basics');
-    const garden = sources.find((s) => s.domain === 'garden.example.net');
+    const [garden] = normalizeHits([hits[4]], 'gardening');
     expect(garden?.publishedAt).toBe('2026-01-02T00:00:00.000Z');
     expect(sources.find((s) => s.domain === 'dated.example.com')?.publishedAt).toBeUndefined();
   });
@@ -322,25 +322,24 @@ describe('Tavily adapter and runWebSearch', () => {
   });
 
   it.each([
-    'latest semiconductor regulations',
-    'weather in Tokyo',
-    'Bitcoin price USD',
-    'election news',
-    'NBA score',
-    'markets today',
-  ])('sends topic "news" and time_range "week" for temporal query %j', async (query) => {
+    ['latest semiconductor regulations', 'general', undefined],
+    ['weather in Tokyo', 'general', undefined],
+    ['Bitcoin price USD', 'general', undefined],
+    ['election news', 'news', undefined],
+    ['NBA score', 'general', undefined],
+    ['markets today', 'general', 'day'],
+    ['AI news this week', 'news', 'week'],
+    ['2026 election news this week', 'news', 'week'],
+    ['AI news last month', 'news', 'month'],
+    ['AI news past year', 'news', 'year'],
+    ['election news in 2016', 'general', undefined],
+  ])('respects the requested time scope for %j', async (query, topic, timeRange) => {
     const fetchImpl = vi.fn<typeof fetch>().mockResolvedValue(tavilyResponse([sampleResult()]));
-    const outcome = await runWebSearch(query, { apiKey: KEY, useCache: false, fetchImpl });
-
-    expect(outcome.ok).toBe(true);
-    const [, init] = fetchImpl.mock.calls[0];
-    expect(JSON.parse(String(init?.body))).toMatchObject({
-      topic: 'news',
-      time_range: 'week',
-      max_results: 6,
-      include_images: false,
-      search_depth: 'basic',
-    });
+    expect(await runWebSearch(query, { apiKey: KEY, useCache: false, fetchImpl })).toMatchObject({ ok: true });
+    const body = JSON.parse(String(fetchImpl.mock.calls[0][1]?.body));
+    expect(body.topic).toBe(topic);
+    if (timeRange) expect(body.time_range).toBe(timeRange);
+    else expect(body).not.toHaveProperty('time_range');
   });
 
   it('defines copy and explicit retryability for every WebSearchErrorCode', () => {
@@ -536,5 +535,28 @@ describe('long search prompts and transport recovery', () => {
     expect(await searchTavily('cancel', options)).toEqual({ ok: false, code: 'interrupted' });
     expect(await searchTavily('cancel', options)).toEqual({ ok: false, code: 'interrupted' });
     expect(fetchImpl).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('precision reranking', () => {
+  it('promotes matching entities over provider-first substring collisions', () => {
+    const sources = normalizeHits([
+      { rank: 0, title: 'Pineapple orchard', url: 'https://example.com/fruit', snippet: 'Orchard guide. '.repeat(10), pageDate: undefined },
+      { rank: 5, title: 'Apple M4 specifications', url: 'https://support.apple.com/m4', snippet: 'Apple M4 chip technical specifications.', pageDate: undefined },
+    ], 'Apple M4 specifications');
+    expect(sources[0].url).toBe('https://support.apple.com/m4');
+  });
+  it('selects independent domains before equally relevant same-domain pages', () => {
+    const hits = Array.from({ length: 5 }, (_, rank) => ({ rank, title: 'Nimbus battery validation', url: `https://vendor.example.com/report-${rank}`, snippet: 'Nimbus battery validation measured energy density.', pageDate: undefined }));
+    const sources = normalizeHits([...hits, { rank: 5, title: 'Nimbus battery validation', url: 'https://lab.example.org/report', snippet: 'Nimbus battery validation measured energy density independently.', pageDate: undefined }], 'Nimbus battery validation');
+    expect(sources.slice(0, 3).some(source => source.domain === 'lab.example.org')).toBe(true);
+  });
+  it('collapses exact syndicated snippets instead of counting them as corroboration', () => {
+    const snippet = 'Nimbus battery validation measured 412 watt-hours per kilogram during a controlled laboratory assessment with published test methods.';
+    const sources = normalizeHits([
+      { rank: 0, title: 'Nimbus validation report', url: 'https://example.com/report', snippet, pageDate: undefined },
+      { rank: 1, title: 'Nimbus validation copy', url: 'https://mirror.example.org/report', snippet, pageDate: undefined },
+    ], 'Nimbus validation');
+    expect(sources).toHaveLength(1);
   });
 });
