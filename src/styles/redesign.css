@@ -64,26 +64,6 @@ html .kv-sidebar .kv-wordmark {
   letter-spacing: -0.015em;
 }
 
-/* Monochrome product mark drawn in CSS so the header needs no new markup. */
-html .kv-sidebar .sidebar-header .kv-wordmark::before {
-  content: 'K';
-  display: inline-grid;
-  place-items: center;
-  width: 24px;
-  height: 24px;
-  border-radius: 7px;
-  background: var(--text);
-  color: var(--bg);
-  font-size: 13px;
-  font-weight: 700;
-  letter-spacing: 0;
-  line-height: 1;
-}
-
-html .kv-sidebar.is-collapsed .sidebar-header .kv-wordmark::before {
-  display: none;
-}
-
 html .kv-sidebar .action {
   border-radius: 10px;
   color: var(--text);
