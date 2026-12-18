@@ -2302,7 +2302,7 @@ async function runWebSearchTurn(
       let lastContextError: ContextBudgetError | undefined;
       const limits: Array<number | null> = pageBatch?.pages.length ? [null, 6000, 3000, 1500, 600, 256] : [null];
       for (const limit of limits) {
-        const candidateBatch = pageBatch && limit !== null ? {
+        const candidateBatch: PageReadBatch | undefined = pageBatch && limit !== null ? {
           ...pageBatch,
           pages: pageBatch.pages.map(page => ({
             ...page,
@@ -2310,12 +2310,12 @@ async function runWebSearchTurn(
             truncated: page.truncated || page.text.length > limit,
           })),
         } : pageBatch;
-        const candidateEvidence = limit === null ? evidenceText : [
+        const candidateEvidence: string = limit === null ? evidenceText : [
           sourceKind === 'search' ? buildSearchGrounding(sources) : '',
           candidateBatch ? buildPageReadGrounding(candidateBatch) : '',
         ].filter(Boolean).join('\n\n');
         try {
-          const result = buildProviderRequest({
+          const result: PreparedLiveRequest = buildProviderRequest({
             request,
             messages: options.messages,
             basePrompt: [basePrompt, THOUGHT_PROTOCOL_PROMPT, rules].join('\n\n'),
