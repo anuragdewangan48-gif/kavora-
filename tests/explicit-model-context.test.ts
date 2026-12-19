@@ -28,7 +28,7 @@ function context(modelId: SpeculationContext['modelId']): SpeculationContext {
 
 const ENV = {
   KAVORA_SERVER_PROVIDERS: 'on',
-  OPENROUTER_API_KEY: 'openrouter-test-key-0001',
+  TOKENROUTER_API_KEY: 'tokenrouter-test-key-0001',
   GEMINI_API_KEY: 'gemini-test-key-0001',
   GROQ_API_KEY: 'groq-test-key-0001',
 };
@@ -58,10 +58,10 @@ describe('speculative generation context isolation', () => {
 
     expect(gemini.joined).toBe(false);
     expect(connections.map((lane) => [lane.provider, lane.model])).toEqual([
-      ['openrouter', 'z-ai/glm-5.3:free'],
+      ['tokenrouter', 'z-ai/glm-5.3'],
       ['gemini', 'gemini-3.8-flash'],
     ]);
-    expect(glm.entry.firstChunk).toContain('z-ai/glm-5.3:free');
+    expect(glm.entry.firstChunk).toContain('z-ai/glm-5.3');
     expect(gemini.entry.firstChunk).toContain('gemini-3.8-flash');
   });
 
@@ -122,9 +122,9 @@ describe('Deep Research honors the explicit picker selection', () => {
 
     expect(lanes).toHaveLength(1);
     expect(lanes[0]).toMatchObject({
-      provider: 'openrouter',
-      model: 'z-ai/glm-5.3:free',
-      apiKey: 'openrouter-test-key-0001',
+      provider: 'tokenrouter',
+      model: 'z-ai/glm-5.3',
+      apiKey: 'tokenrouter-test-key-0001',
     });
   });
 
@@ -150,10 +150,10 @@ describe('Deep Research honors the explicit picker selection', () => {
     ).rejects.toMatchObject({ kind: 'authentication', status: 403 });
     expect(upstream).toHaveBeenCalledTimes(1);
     expect(String(upstream.mock.calls[0]?.[0])).toBe(
-      'https://openrouter.ai/api/v1/chat/completions',
+      'https://api.tokenrouter.com/v1/chat/completions',
     );
     expect(JSON.parse(String(upstream.mock.calls[0]?.[1]?.body))).toMatchObject({
-      model: 'z-ai/glm-5.3:free',
+      model: 'z-ai/glm-5.3',
     });
   });
 });

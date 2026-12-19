@@ -62,6 +62,12 @@ const CONTEXT_WINDOWS: Readonly<Record<string, number>> = {
   'openai/gpt-4.1-mini': 1_047_576,
   'anthropic/claude-sonnet-4.6': 200_000,
   'google/gemini-3.5-flash-lite': 1_048_576,
+  'z-ai/glm-5.3': 1_000_000,
+  'nvidia/nemotron-3-ultra-550b-a55b': 1_000_000,
+  'nvidia/nemotron-3.5-lightning': 1_000_000,
+  'nvidia/nemotron-3.5-super-vl': 1_000_000,
+  'recursive/flint-v1.1': 262_144,
+  'google/gemma-4-31b-it': 262_144,
 };
 
 const DEFAULT_CONTEXT_WINDOW = 128_000;
@@ -91,6 +97,13 @@ const LATENCY: Readonly<Record<string, { ttftMs: number; tokensPerSecond: number
   'claude-opus-4-6': { ttftMs: 1_800, tokensPerSecond: 45 },
   'openai/gpt-4.1-mini': { ttftMs: 950, tokensPerSecond: 85 },
   'anthropic/claude-sonnet-4.6': { ttftMs: 1_400, tokensPerSecond: 75 },
+  // Token Router gateway models (planning estimates, not measurements).
+  'z-ai/glm-5.3': { ttftMs: 900, tokensPerSecond: 85 },
+  'nvidia/nemotron-3-ultra-550b-a55b': { ttftMs: 1_500, tokensPerSecond: 55 },
+  'nvidia/nemotron-3.5-lightning': { ttftMs: 500, tokensPerSecond: 180 },
+  'nvidia/nemotron-3.5-super-vl': { ttftMs: 900, tokensPerSecond: 110 },
+  'recursive/flint-v1.1': { ttftMs: 800, tokensPerSecond: 120 },
+  'google/gemma-4-31b-it': { ttftMs: 850, tokensPerSecond: 100 },
 };
 
 const DEFAULT_LATENCY = { ttftMs: 1_000, tokensPerSecond: 60 };
@@ -117,6 +130,12 @@ const COST_BANDS: Readonly<Record<string, KirModelCapability['cost']>> = {
   'claude-sonnet-4-6': 'high',
   'anthropic/claude-sonnet-4.6': 'high',
   'claude-opus-4-6': 'high',
+  'z-ai/glm-5.3': 'medium',
+  'nvidia/nemotron-3-ultra-550b-a55b': 'high',
+  'nvidia/nemotron-3.5-lightning': 'low',
+  'nvidia/nemotron-3.5-super-vl': 'medium',
+  'recursive/flint-v1.1': 'low',
+  'google/gemma-4-31b-it': 'low',
 };
 
 /**
@@ -141,6 +160,12 @@ const TASK_AFFINITY: Readonly<Record<string, readonly KirIntent['category'][]>> 
   'meta/llama-3.3-70b-instruct': ['reasoning', 'general_knowledge', 'research'],
   'meta/llama-3.1-8b-instruct': ['conversation', 'general_knowledge'],
   'nvidia/nemotron-3.5-lightning-30b-a3b': ['reasoning', 'coding', 'general_knowledge'],
+  'z-ai/glm-5.3': ['reasoning', 'coding', 'research', 'multi_step', 'structured_data'],
+  'nvidia/nemotron-3-ultra-550b-a55b': ['reasoning', 'coding', 'research', 'multi_step'],
+  'nvidia/nemotron-3.5-lightning': ['conversation', 'general_knowledge', 'current_information'],
+  'nvidia/nemotron-3.5-super-vl': ['image_analysis', 'document_analysis', 'general_knowledge'],
+  'recursive/flint-v1.1': ['coding', 'structured_data'],
+  'google/gemma-4-31b-it': ['general_knowledge', 'coding', 'conversation'],
 };
 
 /**
@@ -153,9 +178,15 @@ const QUALITY_RANK: Readonly<Record<string, number>> = {
   'claude-opus-4-6': 100,
   'claude-sonnet-4-6': 92,
   'anthropic/claude-sonnet-4.6': 90,
+  'z-ai/glm-5.3': 94,
+  'nvidia/nemotron-3-ultra-550b-a55b': 91,
   'gpt-4.1': 88,
   'gemini-3.8-flash': 80,
   'nvidia/nemotron-3.5-lightning-30b-a3b': 70,
+  'nvidia/nemotron-3.5-super-vl': 78,
+  'recursive/flint-v1.1': 64,
+  'google/gemma-4-31b-it': 46,
+  'nvidia/nemotron-3.5-lightning': 44,
   'meta/llama-3.3-70b-instruct': 68,
   'openai/gpt-oss-120b': 66,
   'gpt-4.1-mini': 60,
@@ -185,6 +216,9 @@ function supportsReasoning(provider: Provider, model: string): boolean {
  * OpenAI-compatible families with documented function calling are listed.
  */
 const DOCUMENTED_TOOL_MODELS: Readonly<Record<Provider, readonly string[]>> = {
+  // Token Router forwards OpenAI-style function calling for the GLM and
+  // Nemotron chat families; the vision/lightning lanes stay text-only here.
+  tokenrouter: ['z-ai/glm-5.3', 'nvidia/nemotron-3-ultra-550b-a55b'],
   nvidia: [],
   openai: ['gpt-4.1-mini', 'gpt-4.1'],
   anthropic: ['claude-sonnet-4-6', 'claude-opus-4-6', 'claude-haiku-4-5'],
@@ -195,6 +229,7 @@ const DOCUMENTED_TOOL_MODELS: Readonly<Record<Provider, readonly string[]>> = {
 
 /** Families that accept `response_format`-style JSON mode. */
 const STRUCTURED_OUTPUT_MODELS: Readonly<Record<Provider, readonly string[]>> = {
+  tokenrouter: ['z-ai/glm-5.3', 'nvidia/nemotron-3-ultra-550b-a55b'],
   nvidia: [],
   openai: ['gpt-4.1-mini', 'gpt-4.1'],
   anthropic: [],

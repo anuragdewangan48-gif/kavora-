@@ -1,10 +1,29 @@
 import { MODELS, type ModelProvider } from '@/lib/models';
 
 export const providers = {
-  // Default server provider: NVIDIA NIM's hosted, OpenAI-compatible API. Listed
-  // first so the fallback order also prefers it when KAVORA_PRIMARY_PROVIDER is
-  // unset. Model IDs follow NVIDIA's published catalogue (publisher/model); the
-  // catalogue changes often, so verify them against GET /v1/models when rotating.
+  // Default server provider and model gateway: Token Router's hosted,
+  // OpenAI-compatible API. Listed first so the fallback order also prefers it
+  // when KAVORA_PRIMARY_PROVIDER is unset. Model IDs follow the gateway's
+  // published catalogue (vendor/model), e.g. `z-ai/glm-5.3`; the catalogue
+  // changes often, so verify it against GET /v1/models when rotating keys.
+  tokenrouter: {
+    name: 'Token Router',
+    env: 'TOKENROUTER_API_KEY',
+    base: 'https://api.tokenrouter.com/v1',
+    // Ordered by product tier: flagship reasoning first, the low-latency lane
+    // at index 2 (used by the fast tier), then the remaining catalog models.
+    models: [
+      'z-ai/glm-5.3',
+      'nvidia/nemotron-3-ultra-550b-a55b',
+      'nvidia/nemotron-3.5-lightning',
+      'nvidia/nemotron-3.5-super-vl',
+      'recursive/flint-v1.1',
+      'google/gemma-4-31b-it',
+    ],
+  },
+  // NVIDIA NIM's hosted, OpenAI-compatible API. Model IDs follow NVIDIA's
+  // published catalogue (publisher/model); the catalogue changes often, so
+  // verify them against GET /v1/models when rotating.
   nvidia: {
     name: 'NVIDIA NIM',
     env: 'NVIDIA_API_KEY',
@@ -178,6 +197,36 @@ export function providerApiKeys(
 export type Provider = keyof typeof providers;
 export type Connection = { provider: Provider; model: string; apiKey: string };
 
+/**
+ * Which server provider leads this deployment.
+ *
+ * Order of preference:
+ * 1. `KAVORA_PRIMARY_PROVIDER`, but only when that provider's key is present
+ *    (a name without a credential cannot serve a turn).
+ * 2. Token Router, whenever `TOKENROUTER_API_KEY` is configured. It is the
+ *    OpenAI-compatible gateway that serves the flagship catalogue, so every
+ *    automatic turn (kavora / kavora-pro / kavora-light) is answered there
+ *    first instead of being split across vendor keys.
+ * 3. NVIDIA NIM, then Gemini, preserving the historical default order.
+ */
+export function preferredServerProvider(
+  env: Record<string, string | undefined> = process.env,
+): Provider | undefined {
+  const configured = env.KAVORA_PRIMARY_PROVIDER?.trim();
+  if (
+    configured &&
+    Object.hasOwn(providers, configured) &&
+    env[providers[configured as Provider].env]?.trim()
+  ) {
+    return configured as Provider;
+  }
+  if (env.TOKENROUTER_API_KEY?.trim()) return 'tokenrouter';
+  if (env.NVIDIA_API_KEY?.trim()) return 'nvidia';
+  if (env.GEMINI_API_KEY?.trim()) return 'gemini';
+  return undefined;
+}
+
+
 function pickerModel(provider: Provider, model: string): (typeof MODELS)[number] | undefined {
   const modelProvider: ModelProvider | Provider = provider === 'gemini' ? 'google' : provider;
   return MODELS.find((entry) => entry.provider === modelProvider && entry.apiModelId === model);
@@ -189,6 +238,14 @@ function pickerModel(provider: Provider, model: string): (typeof MODELS)[number]
  * Providers/models absent here fail closed whenever Deep Reasoning is requested.
  */
 const DOCUMENTED_REASONING_MODELS: Record<Provider, readonly string[]> = {
+  // Token Router speaks the OpenAI-compatible `reasoning` object used by the
+  // gateway's upstreams; only the reasoning families are listed, so Deep
+  // Reasoning fails closed elsewhere instead of guessing.
+  tokenrouter: [
+    'z-ai/glm-5.3',
+    'nvidia/nemotron-3-ultra-550b-a55b',
+    'nvidia/nemotron-3.5-super-vl',
+  ],
   // No NIM model has a documented reasoning-effort contract here yet, so Deep
   // Reasoning fails closed on this provider.
   nvidia: [],
@@ -223,6 +280,9 @@ export function documentedReasoningModel(provider: Provider): string | undefined
  * Flash family; OpenRouter passes through the underlying model's vision support.
  */
 const DOCUMENTED_VISION_MODELS: Record<Provider, readonly string[]> = {
+  // Token Router forwards image parts to the vision models only; every
+  // text-only gateway model stays out of this list.
+  tokenrouter: ['nvidia/nemotron-3.5-super-vl', 'google/gemma-4-31b-it'],
   // NIM's hosted Llama/Nemotron chat catalogue is text-only for Kavora's models.
   nvidia: [],
   openai: ['gpt-4.1-mini', 'gpt-4.1'],
@@ -285,6 +345,9 @@ function reasoningRequestFields(
       // with `include_reasoning` (they are mutually exclusive).
       return { reasoning_effort: 'high', include_reasoning: false };
     case 'openrouter':
+    case 'tokenrouter':
+      // The gateway accepts the OpenRouter-style `reasoning` object and returns
+      // the reasoning channel separately, which Kavora does not replay.
       return { reasoning: { effort: 'high', exclude: true } };
     case 'openai':
     case 'nvidia':

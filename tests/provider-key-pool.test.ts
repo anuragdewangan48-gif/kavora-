@@ -59,13 +59,13 @@ describe('providerApiKeys', () => {
 
 describe('key pools as failover lanes', () => {
   it('keeps the pinned model and rotates only the credential', () => {
-    vi.stubEnv('OPENROUTER_API_KEY', 'openrouter-key-a');
-    vi.stubEnv('OPENROUTER_API_KEY_2', 'openrouter-key-b');
+    vi.stubEnv('TOKENROUTER_API_KEY', 'tokenrouter-key-a');
+    vi.stubEnv('TOKENROUTER_API_KEY_2', 'tokenrouter-key-b');
     const input = request('glm-5.3', true);
 
     expect(resolveProviderChain(input, speedPlan(input), true)).toEqual([
-      { provider: 'openrouter', apiKey: 'openrouter-key-a', model: 'z-ai/glm-5.3:free' },
-      { provider: 'openrouter', apiKey: 'openrouter-key-b', model: 'z-ai/glm-5.3:free' },
+      { provider: 'tokenrouter', apiKey: 'tokenrouter-key-a', model: 'z-ai/glm-5.3' },
+      { provider: 'tokenrouter', apiKey: 'tokenrouter-key-b', model: 'z-ai/glm-5.3' },
     ]);
   });
 

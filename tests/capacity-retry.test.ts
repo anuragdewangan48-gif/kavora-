@@ -41,9 +41,9 @@ const textOf = (events: Record<string, unknown>[]) =>
     .join('');
 
 const CONNECTION = {
-  provider: 'openrouter' as const,
-  apiKey: 'openrouter-capacity-test-0001',
-  model: 'z-ai/glm-5.3:free',
+  provider: 'tokenrouter' as const,
+  apiKey: 'tokenrouter-capacity-test-0001',
+  model: 'z-ai/glm-5.3',
 };
 
 function pinnedGlmRequest(): ValidatedChatRequest & { pinSelectedModel: boolean } {
@@ -172,7 +172,7 @@ describe('a busy model is waited out, not surfaced', () => {
 
   it('answers a flagship picker model through a 429 burst with no error frame', async () => {
     vi.useFakeTimers();
-    vi.stubEnv('OPENROUTER_API_KEY', 'openrouter-capacity-key-0001');
+    vi.stubEnv('TOKENROUTER_API_KEY', 'tokenrouter-capacity-key-0001');
     const upstream = vi
       .fn<typeof fetch>()
       .mockResolvedValueOnce(busy())
@@ -193,19 +193,19 @@ describe('a busy model is waited out, not surfaced', () => {
     expect(upstream).toHaveBeenCalledTimes(3);
     // The selected model never changes: every attempt hits the same upstream.
     expect(upstream.mock.calls.map(([url]) => String(url))).toEqual([
-      'https://openrouter.ai/api/v1/chat/completions',
-      'https://openrouter.ai/api/v1/chat/completions',
-      'https://openrouter.ai/api/v1/chat/completions',
+      'https://api.tokenrouter.com/v1/chat/completions',
+      'https://api.tokenrouter.com/v1/chat/completions',
+      'https://api.tokenrouter.com/v1/chat/completions',
     ]);
     expect(JSON.parse(String(upstream.mock.calls[2]?.[1]?.body))).toMatchObject({
-      model: 'z-ai/glm-5.3:free',
+      model: 'z-ai/glm-5.3',
     });
     expect(events.at(-1)?.type).toBe('done');
   });
 
   it('surfaces the capacity error only when the budget is explicitly disabled', async () => {
     vi.stubEnv('KAVORA_CAPACITY_RETRY_BUDGET_MS', '0');
-    vi.stubEnv('OPENROUTER_API_KEY', 'openrouter-capacity-key-0001');
+    vi.stubEnv('TOKENROUTER_API_KEY', 'tokenrouter-capacity-key-0001');
     const upstream = vi.fn<typeof fetch>(async () => busy());
 
     const events = await drain(

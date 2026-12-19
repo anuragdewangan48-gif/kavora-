@@ -19,7 +19,7 @@ Kavora brings model routing, research, and connected services into one workspace
 | Area                 | Stack                                                                                                                                                     |
 | -------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Web application      | Next.js App Router, React, TypeScript, Tailwind CSS                                                                                                       |
-| AI providers         | NVIDIA NIM as the default server provider when configured; configured Groq and Gemini lanes can be used for failover, alongside other supported providers |
+| AI providers         | Token Router (`https://api.tokenrouter.com/v1`, GLM 5.3 and the other flagship models) as the default gateway when `TOKENROUTER_API_KEY` is configured; NVIDIA NIM, Groq, Gemini and OpenRouter lanes are optional failover |
 | Search               | Tavily Web Search                                                                                                                                         |
 | Auth and persistence | Supabase Auth and PostgREST, with PostgreSQL Row Level Security                                                                                           |
 | Hosting              | Vercel                                                                                                                                                    |
@@ -166,7 +166,7 @@ Add the credentials for the features you plan to use:
 
 | Feature                                        | Variables to configure                                                                                                                                                                         |
 | ---------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Model responses                                | `NVIDIA_API_KEY` for NVIDIA NIM, or the provider keys you use (for example `GROQ_API_KEY` or `GEMINI_API_KEY`). Set `KAVORA_PRIMARY_PROVIDER` only if you want to override provider selection. |
+| Model responses                                | `TOKENROUTER_API_KEY` for the Token Router gateway (`https://api.tokenrouter.com/v1`), or the provider keys you use (for example `NVIDIA_API_KEY`, `GROQ_API_KEY` or `GEMINI_API_KEY`). Set `KAVORA_PRIMARY_PROVIDER` only if you want to override provider selection. |
 | Grounded Web Search                            | `TAVILY_SEARCH_API_KEY`                                                                                                                                                                        |
 | Verified accounts and durable Supabase storage | `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`, and server-only `SUPABASE_SERVICE_ROLE_KEY`                                                                                       |
 | Plugin OAuth connections                       | `KAVORA_PLUGIN_ENCRYPTION_KEY`, `KAVORA_PLUGIN_OAUTH_BASE_URL`, and the OAuth client ID/secret for each provider you enable                                                                    |

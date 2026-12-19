@@ -1,6 +1,11 @@
 import { MODELS } from '@/lib/models';
 import { getEngineMode, resolveProviderConnection } from '@/lib/ai/engine';
-import { isBuiltInLiveEnabled, providers, type Provider } from '@/lib/ai/provider-client';
+import {
+  isBuiltInLiveEnabled,
+  preferredServerProvider,
+  providers,
+  type Provider,
+} from '@/lib/ai/provider-client';
 import {
   checkRateLimit,
   checkRateLimitAsync,
@@ -13,17 +18,11 @@ import { evaluateProductionReadiness } from '@/server/config/prod-env-check';
 
 async function buildProbeResponse(): Promise<Response> {
   const connection = resolveProviderConnection('kavora');
-  const configuredPrimary = process.env.KAVORA_PRIMARY_PROVIDER?.trim();
   const fallbackProvider: Provider =
-    configuredPrimary && Object.hasOwn(providers, configuredPrimary)
-      ? (configuredPrimary as Provider)
-      : process.env.NVIDIA_API_KEY?.trim()
-        ? 'nvidia'
-        : process.env.GEMINI_API_KEY?.trim()
-          ? 'gemini'
-          : ((Object.keys(providers) as Provider[]).find((candidate) =>
-              Boolean(process.env[providers[candidate].env]?.trim()),
-            ) ?? 'gemini');
+    preferredServerProvider() ??
+    ((Object.keys(providers) as Provider[]).find((candidate) =>
+      Boolean(process.env[providers[candidate].env]?.trim()),
+    ) ?? 'gemini');
   const provider = connection?.provider ?? fallbackProvider;
   const model = connection?.model ?? providers[provider].models[0];
   let status: 'ok' | 'auth' | 'model_not_found' | 'quota' | 'network' = 'network';

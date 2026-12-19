@@ -18,10 +18,10 @@ import {
   documentedReasoningModel,
   describeProviderFailure,
   isBuiltInLiveEnabled,
-  isProvider,
   ProviderHttpError,
   PROVIDER_FAILOVER_DEADLINE_MS,
   capacityRetryBudgetMs,
+  preferredServerProvider,
   providerApiKeys,
   providers,
   ReasoningUnavailableError,
@@ -351,6 +351,8 @@ const LEGACY_MODEL_INDEX: Record<
   Provider,
   Record<'kavora' | 'kavora-pro' | 'kavora-light', number>
 > = {
+  // Token Router: flagship reasoning for Kavora/Pro, the low-latency lane for Light.
+  tokenrouter: { kavora: 0, 'kavora-pro': 0, 'kavora-light': 2 },
   nvidia: { kavora: 1, 'kavora-pro': 1, 'kavora-light': 0 },
   openai: { kavora: 1, 'kavora-pro': 1, 'kavora-light': 0 },
   anthropic: { kavora: 0, 'kavora-pro': 1, 'kavora-light': 2 },
@@ -440,16 +442,7 @@ export function resolveProviderConnection(
 
   if (!allowServerProviders) return undefined;
 
-  const configuredPrimary = process.env.KAVORA_PRIMARY_PROVIDER?.trim();
-  const primary =
-    configuredPrimary && Object.hasOwn(providers, configuredPrimary)
-      ? (configuredPrimary as Provider)
-      : process.env.NVIDIA_API_KEY?.trim()
-        ? 'nvidia'
-        : process.env.GEMINI_API_KEY?.trim()
-          ? 'gemini'
-          : undefined;
-  const preferred = config?.provider ?? primary;
+  const preferred = config?.provider ?? preferredServerProvider();
   const candidates = preferred
     ? [preferred, ...providerNames.filter((provider) => provider !== preferred)]
     : providerNames;
@@ -517,11 +510,12 @@ async function buildPdfTextFallbackRequest(
 
 /** Provider order: latency-first for Light, quality-first for Kavora and Pro. */
 const SPEED_LANE_ORDER: Record<'fast' | 'balanced' | 'deep', Provider[]> = {
-  // Groq and Gemini lead the fast tier: a hung NVIDIA lane is the common stall,
-  // so it must not sit in front of the quick lanes.
-  fast: ['groq', 'gemini', 'nvidia', 'openai', 'openrouter', 'anthropic'],
-  balanced: ['nvidia', 'gemini', 'anthropic', 'openai', 'groq', 'openrouter'],
-  deep: ['nvidia', 'gemini', 'anthropic', 'openai', 'groq', 'openrouter'],
+  // Token Router leads every tier: it is the configured gateway for the flagship
+  // catalogue, so a deployment with only TOKENROUTER_API_KEY answers every turn
+  // there. Native vendor keys stay behind it purely as failover lanes.
+  fast: ['tokenrouter', 'groq', 'gemini', 'nvidia', 'openai', 'openrouter', 'anthropic'],
+  balanced: ['tokenrouter', 'nvidia', 'gemini', 'anthropic', 'openai', 'groq', 'openrouter'],
+  deep: ['tokenrouter', 'nvidia', 'gemini', 'anthropic', 'openai', 'groq', 'openrouter'],
 };
 
 /**
@@ -591,6 +585,24 @@ export function resolveProviderChain(
         .map((id) => MODELS.find((model) => model.id === id)!),
     ];
     const chain: ProviderLane[] = [];
+    // Direct engine callers that name a catalog model without the server-derived
+    // pin flag keep automatic failover. A Token Router deployment still leads
+    // with the gateway so such a turn is not reported as "no vendor key".
+    if (preferredServerProvider() === 'tokenrouter' && registryModel.provider !== 'tokenrouter') {
+      const gatewayModel = needsVision
+        ? documentedVisionModel('tokenrouter')
+        : providers.tokenrouter.models[0];
+      if (
+        gatewayModel &&
+        (!needsVision || supportsDocumentedVision('tokenrouter', gatewayModel)) &&
+        (!request.extendedThinking ||
+          supportsDocumentedReasoning('tokenrouter', gatewayModel))
+      ) {
+        for (const apiKey of providerApiKeys(providers.tokenrouter.env)) {
+          chain.push({ provider: 'tokenrouter', apiKey, model: gatewayModel });
+        }
+      }
+    }
     for (const model of candidates) {
       const provider: Provider = model.provider === 'google' ? 'gemini' : model.provider;
       if (needsVision && !supportsDocumentedVision(provider, model.apiModelId)) continue;
@@ -642,13 +654,13 @@ export function resolveProviderChain(
   // `llama-3.1-8b-instant`), which used to fail every grounded answer.
   const tier = request.webSearch ? 'deep' : plan.tier;
   let order = [...SPEED_LANE_ORDER[tier]];
+  // A configured primary (Token Router by default, or KAVORA_PRIMARY_PROVIDER)
+  // is moved to the front of the quality tiers. The fast tier keeps its
+  // latency-first order, where Token Router already leads and a slow vendor
+  // lane must not sit in front of the quick ones.
   if (tier !== 'fast') {
-    const configuredPrimary = process.env.KAVORA_PRIMARY_PROVIDER?.trim();
-    if (
-      configuredPrimary &&
-      isProvider(configuredPrimary) &&
-      process.env[providers[configuredPrimary].env]?.trim()
-    ) {
+    const configuredPrimary = preferredServerProvider();
+    if (configuredPrimary) {
       order = [configuredPrimary, ...order.filter((provider) => provider !== configuredPrimary)];
     }
   }

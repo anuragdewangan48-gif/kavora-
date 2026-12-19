@@ -31,7 +31,8 @@ function kirInput(modelId: string, overrides: Partial<KirTurnInput> = {}): KirTu
     hasPdf: false,
     hasConnectedAppTurn: false,
     latestUserText: messages[0].content,
-    env: (key) => (key === 'OPENROUTER_API_KEY' || key === 'GROQ_API_KEY' ? 'test-key' : undefined),
+    env: (key) =>
+      key === 'TOKENROUTER_API_KEY' || key === 'GROQ_API_KEY' ? 'test-key' : undefined,
     allowServerProviders: true,
     searchConfigured: false,
     ...overrides,
@@ -52,8 +53,8 @@ function telemetryWithLanes(lanes: string[]): KirTelemetry {
     },
     route: {
       strategy: 'direct',
-      model: 'z-ai/glm-5.3:free',
-      provider: 'openrouter',
+      model: 'z-ai/glm-5.3',
+      provider: 'tokenrouter',
       lanes,
       tools: [],
       fallbacks: 0,
@@ -178,10 +179,10 @@ describe('pinned KIR lanes obey hard capabilities and credential scope', () => {
     const input = kirInput('glm-5.3', {
       env: () => undefined,
       allowServerProviders: false,
-      providerConfig: { provider: 'openrouter', byok: true },
+      providerConfig: { provider: 'tokenrouter', byok: true },
     } as Partial<KirTurnInput>);
     const route = selectRoute({ intent: understandTurn(input), input });
-    expect(route.lanes.map((lane) => lane.model)).toEqual(['z-ai/glm-5.3:free']);
+    expect(route.lanes.map((lane) => lane.model)).toEqual(['z-ai/glm-5.3']);
   });
 
   it('rejects a conflicting caller-owned provider for a pinned model', () => {
@@ -196,7 +197,7 @@ describe('pinned KIR lanes obey hard capabilities and credential scope', () => {
   it('rejects conflicting provider hints even when no BYOK key is present', () => {
     for (const providerConfig of [
       { provider: 'gemini', byok: false },
-      { provider: 'openrouter', byok: false, upstreamModel: 'z-ai/another-model' },
+      { provider: 'tokenrouter', byok: false, upstreamModel: 'z-ai/another-model' },
     ] as const) {
       const input = kirInput('glm-5.3', { providerConfig } as Partial<KirTurnInput>);
       const route = selectRoute({ intent: understandTurn(input), input });
@@ -213,8 +214,8 @@ describe('catalog capability metadata', () => {
     expect(supportsDocumentedReasoning('gemini', 'gemini-3.6-flash')).toBe(true);
     expect(supportsDocumentedReasoning('gemini', 'gemini-3.5-flash-lite')).toBe(true);
     expect(supportsDocumentedVision('groq', 'qwen/qwen3.8-27b')).toBe(true);
-    expect(supportsDocumentedVision('openrouter', 'nvidia/nemotron-3.5-super-vl:free')).toBe(true);
-    expect(supportsDocumentedVision('openrouter', 'google/gemma-4-31b-it:free')).toBe(true);
+    expect(supportsDocumentedVision('tokenrouter', 'nvidia/nemotron-3.5-super-vl')).toBe(true);
+    expect(supportsDocumentedVision('tokenrouter', 'google/gemma-4-31b-it')).toBe(true);
     expect(supportsDocumentedVision('gemini', 'gemini-3.6-flash')).toBe(true);
   });
 
@@ -231,19 +232,21 @@ describe('catalog capability metadata', () => {
   it('keeps unknown upstream models fail-closed', () => {
     expect(supportsDocumentedReasoning('openrouter', 'example/unknown-model')).toBe(false);
     expect(supportsDocumentedVision('openrouter', 'example/unknown-model')).toBe(false);
+    expect(supportsDocumentedReasoning('tokenrouter', 'example/unknown-model')).toBe(false);
+    expect(supportsDocumentedVision('tokenrouter', 'example/unknown-model')).toBe(false);
   });
 });
 
 describe('KIR telemetry registry-aware identifiers', () => {
   it('preserves registered slash-containing lane and model IDs but drops hostile IDs', () => {
     const sanitized = sanitizeTelemetry(telemetryWithLanes([
-      'openrouter:z-ai/glm-5.3:free',
-      'openrouter:../../etc/passwd',
+      'tokenrouter:z-ai/glm-5.3',
+      'tokenrouter:../../etc/passwd',
       'not-registered',
     ]));
     expect(sanitized.route).toMatchObject({
-      model: 'z-ai/glm-5.3:free',
-      lanes: ['openrouter:z-ai/glm-5.3:free'],
+      model: 'z-ai/glm-5.3',
+      lanes: ['tokenrouter:z-ai/glm-5.3'],
     });
     expect(JSON.stringify(sanitized)).not.toContain('passwd');
     expect(JSON.stringify(sanitized)).not.toContain('not-registered');

@@ -5,7 +5,7 @@ import { useSpeculativeInput, type SpeculationHit } from '@/hooks/useSpeculative
 const DRAFT = 'Explain the practical trade offs of distributed consensus systems in detail.';
 
 function summary(modelId: string) {
-  const model = modelId === 'glm-5.3' ? 'z-ai/glm-5.3:free' : 'gemini-3.8-flash';
+  const model = modelId === 'glm-5.3' ? 'z-ai/glm-5.3' : 'gemini-3.8-flash';
   const provider = modelId === 'glm-5.3' ? 'openrouter' : 'gemini';
   return {
     status: 'ready',
@@ -55,7 +55,7 @@ describe('speculative input context', () => {
 
     act(() => result.current.updateDraft(DRAFT));
     await waitFor(() => expect(result.current.status).toBe('ready'));
-    expect(result.current.result?.firstChunk).toContain('z-ai/glm-5.3:free');
+    expect(result.current.result?.firstChunk).toContain('z-ai/glm-5.3');
     expect(fetchImpl).toHaveBeenCalledTimes(1);
 
     rerender({ modelId: 'gemini-3.8-flash' });

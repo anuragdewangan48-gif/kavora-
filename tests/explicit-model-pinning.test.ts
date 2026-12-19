@@ -12,18 +12,18 @@ import { validateChatRequest, type ValidatedChatRequest } from '@/lib/ai/validat
 import { MODELS } from '@/lib/models';
 
 const MODEL_CASES = [
-  ['glm-5.3', 'openrouter', 'z-ai/glm-5.3:free'],
-  ['nemotron-3-ultra', 'openrouter', 'nvidia/nemotron-3-ultra-550b-a55b:free'],
+  ['glm-5.3', 'tokenrouter', 'z-ai/glm-5.3'],
+  ['nemotron-3-ultra', 'tokenrouter', 'nvidia/nemotron-3-ultra-550b-a55b'],
   ['gpt-oss-120b', 'groq', 'openai/gpt-oss-120b'],
   ['gemini-3.8-flash', 'gemini', 'gemini-3.8-flash'],
-  ['nemotron-3.5-super-vl', 'openrouter', 'nvidia/nemotron-3.5-super-vl:free'],
+  ['nemotron-3.5-super-vl', 'tokenrouter', 'nvidia/nemotron-3.5-super-vl'],
   ['gpt-oss-20b', 'groq', 'openai/gpt-oss-20b'],
   ['gemini-3.6-flash', 'gemini', 'gemini-3.6-flash'],
   ['gemini-3.5-flash-lite', 'gemini', 'gemini-3.5-flash-lite'],
-  ['nemotron-3.5-lightning', 'openrouter', 'nvidia/nemotron-3.5-lightning:free'],
+  ['nemotron-3.5-lightning', 'tokenrouter', 'nvidia/nemotron-3.5-lightning'],
   ['qwen-3.8-27b', 'groq', 'qwen/qwen3.8-27b'],
-  ['flint-1.1', 'openrouter', 'recursive/flint-v1.1:free'],
-  ['gemma-4-31b', 'openrouter', 'google/gemma-4-31b-it:free'],
+  ['flint-1.1', 'tokenrouter', 'recursive/flint-v1.1'],
+  ['gemma-4-31b', 'tokenrouter', 'google/gemma-4-31b-it'],
   ['llama-3.3-70b', 'groq', 'llama-3.3-70b-versatile'],
   ['openrouter-auto-free', 'openrouter', 'openrouter/free'],
 ] as const satisfies readonly (readonly [ModelId, Provider, string])[];
@@ -121,7 +121,7 @@ describe('visible model selections are exact and real-provider only', () => {
   });
 
   it('rejects a conflicting provider hint instead of using the selected server key', () => {
-    vi.stubEnv('OPENROUTER_API_KEY', 'openrouter-test-key-0001');
+    vi.stubEnv('TOKENROUTER_API_KEY', 'tokenrouter-test-key-0001');
     vi.stubEnv('GEMINI_API_KEY', 'gemini-test-key-0001');
     const request: PinnedRequest = {
       ...pinnedRequest('glm-5.3'),
@@ -219,8 +219,8 @@ describe('visible model selections are exact and real-provider only', () => {
     const decision = decideTurn(input);
     expect(decision.route.lanes).toHaveLength(1);
     expect(decision.route.lanes[0]).toMatchObject({
-      provider: 'openrouter',
-      model: 'z-ai/glm-5.3:free',
+      provider: 'tokenrouter',
+      model: 'z-ai/glm-5.3',
     });
     expect(decision.route.allowBuiltInLane).toBe(false);
     expect(decision.telemetry.route.fallbacks).toBe(0);
@@ -241,22 +241,22 @@ describe('visible model selections are exact and real-provider only', () => {
     });
     expect(decision.targets).toHaveLength(1);
     expect(decision.primary).toMatchObject({
-      provider: 'openrouter',
-      model: 'z-ai/glm-5.3:free',
+      provider: 'tokenrouter',
+      model: 'z-ai/glm-5.3',
     });
     expect(lanes).toEqual([
       {
-        provider: 'openrouter',
-        apiKey: 'openrouter-test-key-0001',
-        model: 'z-ai/glm-5.3:free',
+        provider: 'tokenrouter',
+        apiKey: 'tokenrouter-test-key-0001',
+        model: 'z-ai/glm-5.3',
       },
     ]);
   });
 });
 
 describe('pinned model failures are terminal', () => {
-  it('surfaces the selected OpenRouter auth error without calling another provider or built-in lane', async () => {
-    vi.stubEnv('OPENROUTER_API_KEY', 'openrouter-test-key-0001');
+  it('surfaces the selected Token Router auth error without calling another provider or built-in lane', async () => {
+    vi.stubEnv('TOKENROUTER_API_KEY', 'tokenrouter-test-key-0001');
     vi.stubEnv('GEMINI_API_KEY', 'gemini-test-key-0001');
     vi.stubEnv('GROQ_API_KEY', 'groq-test-key-0001');
     const upstream = vi.fn<typeof fetch>(async () => new Response('denied', { status: 403 }));
@@ -272,13 +272,13 @@ describe('pinned model failures are terminal', () => {
 
     expect(upstream).toHaveBeenCalledTimes(1);
     expect(String(upstream.mock.calls[0]?.[0])).toBe(
-      'https://openrouter.ai/api/v1/chat/completions',
+      'https://api.tokenrouter.com/v1/chat/completions',
     );
     expect(JSON.parse(String(upstream.mock.calls[0]?.[1]?.body))).toMatchObject({
-      model: 'z-ai/glm-5.3:free',
+      model: 'z-ai/glm-5.3',
     });
     expect(events).toEqual([
-      { type: 'error', code: 'provider_auth', message: 'OpenRouter rejected the API key.' },
+      { type: 'error', code: 'provider_auth', message: 'Token Router rejected the API key.' },
       { type: 'done' },
     ]);
   });
@@ -305,7 +305,7 @@ describe('pinned model failures are terminal', () => {
       {
         type: 'error',
         code: 'provider_unavailable',
-        message: 'GLM 5.3 is unavailable through OpenRouter. Configure its provider key and try again; no fallback model was used.',
+        message: 'GLM 5.3 is unavailable through Token Router. Configure its provider key and try again; no fallback model was used.',
       },
       { type: 'done' },
     ]);
