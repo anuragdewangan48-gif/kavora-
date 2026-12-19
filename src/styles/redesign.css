@@ -123,9 +123,10 @@ html .kv-sidebar .footer {
 }
 
 .kv-shell .kv-topbar :is(h1, h2, [class*='title']) {
-  font-size: 14px;
-  font-weight: 550;
-  letter-spacing: -0.005em;
+  font-size: 13px;
+  font-weight: 500;
+  letter-spacing: -0.003em;
+  color: var(--text-muted);
 }
 
 /* ---------- Conversation ---------- */
@@ -385,16 +386,32 @@ html .kv-sidebar .sidebar-plugin-link.active svg {
 
 /* ---------------- Composer surface ---------------- */
 
-.kv-shell .kv-composer-root { padding: 0; transform: none; }
+.kv-shell .kv-composer-root {
+  padding: 0;
+  transform: none;
+}
 
-.kv-shell .kv-composer-root .kv-composer-box,
-.kv-shell .kv-composer-root .kv-composer-box:hover,
-.kv-shell .kv-composer-root .kv-composer-box:focus-within {
-  background: transparent;
+.kv-shell .kv-composer-root .kv-composer-box {
+  background: var(--surface);
   border: 0;
-  border-radius: var(--radius-composer);
-  box-shadow: none;
+  border-radius: 20px;
+  box-shadow:
+    0 0 0 1px color-mix(in srgb, var(--text) 9%, transparent),
+    var(--shadow-card);
   backdrop-filter: none;
+  transition: box-shadow var(--duration-fast) var(--ease-standard);
+}
+
+.kv-shell .kv-composer-root .kv-composer-box:hover {
+  box-shadow:
+    0 0 0 1px color-mix(in srgb, var(--text) 15%, transparent),
+    var(--shadow-card);
+}
+
+.kv-shell .kv-composer-root .kv-composer-box:focus-within {
+  box-shadow:
+    0 0 0 1px color-mix(in srgb, var(--text) 22%, transparent),
+    var(--shadow-card);
 }
 
 /* ---------------- Composer toolbar ---------------- */
@@ -433,8 +450,14 @@ html .kv-sidebar .sidebar-plugin-link.active svg {
   box-shadow: none;
   font-weight: 600;
 }
-.kv-shell .kv-composer-pill[data-mode][aria-pressed='true'] svg { color: currentColor; }
-.kv-shell .kv-composer-selected-check { width: 14px; height: 14px; flex-shrink: 0; }
+.kv-shell .kv-composer-pill[data-mode][aria-pressed='true'] svg {
+  color: currentColor;
+}
+.kv-shell .kv-composer-selected-check {
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+}
 
 /* Distinctive but accessible focus state. */
 
@@ -661,15 +684,33 @@ html .kv-sidebar .sidebar-plugin-link.active svg {
 }
 
 /* Center the empty composer; preserve the same dock after the first turn. */
-.kv-shell .chat-main.is-empty > .kv-welcome { justify-content:center; gap:24px; padding-block:24px; }
-.kv-shell .chat-main.is-empty .kv-welcome-inner { flex:0 0 auto; padding-block:0; order:0; }
-.kv-shell .chat-main.is-empty > .kv-welcome > .kv-dock { flex:0 0 auto; margin-top:0; order:1; }
-.kv-shell .chat-main.has-messages > .kv-chat-column > .kv-dock { margin-top:auto; }
+.kv-shell .chat-main.is-empty > .kv-welcome {
+  justify-content: center;
+  gap: 24px;
+  padding-block: 24px;
+}
+.kv-shell .chat-main.is-empty .kv-welcome-inner {
+  flex: 0 0 auto;
+  padding-block: 0;
+  order: 0;
+}
+.kv-shell .chat-main.is-empty > .kv-welcome > .kv-dock {
+  flex: 0 0 auto;
+  margin-top: 0;
+  order: 1;
+}
+.kv-shell .chat-main.has-messages > .kv-chat-column > .kv-dock {
+  margin-top: auto;
+}
 
 /* Give the empty-chat greeting breathing room without moving the active dock. */
-.kv-shell .chat-main.is-empty > .kv-welcome { gap: 40px; }
+.kv-shell .chat-main.is-empty > .kv-welcome {
+  gap: 40px;
+}
 @media (max-width: 767px) {
-  .kv-shell .chat-main.is-empty > .kv-welcome { gap: 32px; }
+  .kv-shell .chat-main.is-empty > .kv-welcome {
+    gap: 32px;
+  }
 }
 
 /* Keep the entire welcome border/halo inside its scrolling clip at every width.
@@ -681,5 +722,7 @@ html .kv-sidebar .sidebar-plugin-link.active svg {
   box-sizing: border-box;
   padding-inline: 16px;
   padding-top: 14px;
-  padding-bottom: calc(20px + env(safe-area-inset-bottom, 0px) + var(--kavora-keyboard-offset, 0px));
+  padding-bottom: calc(
+    20px + env(safe-area-inset-bottom, 0px) + var(--kavora-keyboard-offset, 0px)
+  );
 }

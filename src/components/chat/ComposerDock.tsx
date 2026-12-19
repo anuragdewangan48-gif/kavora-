@@ -1,6 +1,5 @@
 'use client';
 import '@/styles/composer.css';
-import Image from 'next/image';
 import '@/lib/ai/model-picker.css';
 import { memo, useCallback, useEffect, useRef, useState } from 'react';
 import {
@@ -13,6 +12,7 @@ import {
   Paperclip,
   Plug,
   Plus,
+  Search,
   Square,
   X,
 } from 'lucide-react';
@@ -21,8 +21,9 @@ import { DropdownMenu, MenuItem } from '@/components/ui';
 import { AttachmentTray } from './AttachmentTray';
 import { AnimatedComposerTextarea } from './AnimatedPromptPlaceholder';
 import type { ProcessedAttachment } from '@/features/attachments/contracts';
-import { automaticModels, models } from '@/config/models';
+import { models } from '@/config/models';
 import {
+  isAutomaticModelId,
   MODELS,
   MODEL_CATEGORIES,
   normalizeModelSelectionId,
@@ -58,6 +59,21 @@ const DESKTOP_TEXTAREA_MAX_HEIGHT = 192;
 const MOBILE_TEXTAREA_MAX_HEIGHT = 120;
 const MOBILE_BREAKPOINT = 768;
 const VOICE_ENABLED = process.env.NEXT_PUBLIC_KAVORA_VOICE === 'on';
+const PROVIDER_LABELS: Record<string, string> = {
+  google: 'Google',
+  groq: 'Groq',
+  openrouter: 'OpenRouter',
+};
+
+/** Compact, factual context-window label (1M / 262K / 131K). */
+function formatContextWindow(tokens: number): string {
+  if (tokens >= 1_000_000) {
+    const millions = tokens / 1_000_000;
+    return `${Number.isInteger(millions) ? millions : millions.toFixed(1)}M context`;
+  }
+  return `${Math.round(tokens / 1_000)}K context`;
+}
+
 const WEB_SEARCH_HINT_ID = 'composer-web-search-hint';
 const DEEP_RESEARCH_HINT_ID = 'composer-deep-research-hint';
 
@@ -443,7 +459,10 @@ export const ComposerDock = memo(function ComposerDock({
 
   const normalizedModelId = normalizeModelSelectionId(modelId) ?? modelId;
   const selectedModel = models.find((model) => model.id === normalizedModelId);
-  const modelUnavailable = !selectedModel;
+  // Automatic routing stays the silent default: it is not a picker entry and
+  // therefore has no "unavailable" warning of its own.
+  const automaticDefault = isAutomaticModelId(normalizedModelId);
+  const modelUnavailable = !selectedModel && !automaticDefault;
 
   const canSend =
     !modelUnavailable &&
@@ -522,7 +541,11 @@ export const ComposerDock = memo(function ComposerDock({
   }, []);
 
   const handleSelectModel = useCallback((id: string) => {
-    try { localStorage.setItem('kavora.selected-model.v1', id); } catch { /* workspace storage remains authoritative */ }
+    try {
+      localStorage.setItem('kavora.selected-model.v1', id);
+    } catch {
+      /* workspace storage remains authoritative */
+    }
     setModelSearch('');
     onSelectModelRef.current?.(id);
   }, []);
@@ -537,22 +560,35 @@ export const ComposerDock = memo(function ComposerDock({
   // The welcome ring stays while drafting and disappears when a turn is sent.
   const welcomeEffects = showPromptSuggestions && !privateMode && !streaming;
   // Suggestions are independent: never animate over focused or nonempty input.
-  const suggestionsAllowed = welcomeEffects && !inputFocused && !menuOpen && !pluginPickerOpen &&
-    draft.length === 0 && !isComposing && attachments.length === 0 &&
-    dictation.status !== 'listening' && dictation.status !== 'transcribing';
+  const suggestionsAllowed =
+    welcomeEffects &&
+    !inputFocused &&
+    !menuOpen &&
+    !pluginPickerOpen &&
+    draft.length === 0 &&
+    !isComposing &&
+    attachments.length === 0 &&
+    dictation.status !== 'listening' &&
+    dictation.status !== 'transcribing';
 
   const [modelSearch, setModelSearch] = useState('');
-  const activeModelName = selectedModel?.name ?? `${modelId} (unavailable)`;
+  const activeModelName =
+    selectedModel?.name ?? (automaticDefault ? 'Kavora' : `${modelId} (unavailable)`);
   const modelQuery = modelSearch.trim().toLowerCase();
-  const filteredAutomaticModels = automaticModels.filter((model) =>
-    `${model.name} ${model.badge} ${model.description}`.toLowerCase().includes(modelQuery),
-  );
   const filteredModels = MODELS.filter((model) =>
-    `${model.label} ${model.badge}`.toLowerCase().includes(modelQuery),
+    `${model.label} ${model.badge} ${model.provider} ${model.category}`
+      .toLowerCase()
+      .includes(modelQuery),
   );
+  const activeCatalogModel = MODELS.find((model) => model.id === normalizedModelId);
+  const activeModelLogo = activeCatalogModel?.logo ?? 'kavora';
 
   return (
-    <div ref={wrapRef} className="kv-composer-root" data-welcome-effects={welcomeEffects ? 'true' : 'false'}>
+    <div
+      ref={wrapRef}
+      className="kv-composer-root"
+      data-welcome-effects={welcomeEffects ? 'true' : 'false'}
+    >
       {(dictation.status === 'listening' || dictation.status === 'transcribing') && (
         <DictationBar
           interim={dictation.interim}
@@ -660,19 +696,20 @@ export const ComposerDock = memo(function ComposerDock({
               }
             }}
           />
-
         </div>
-        {!privateMode && <div className="kv-composer-attachments">
-          <AttachmentTray
-            attachments={attachments}
-            onChange={setAttachments}
-            onBusyChange={setAttachmentsBusy}
-            onBlockedChange={setAttachmentsBlocked}
-            resetSignal={attachmentReset}
-            openSignal={attachSignal}
-            disabled={streaming}
-          />
-        </div>}
+        {!privateMode && (
+          <div className="kv-composer-attachments">
+            <AttachmentTray
+              attachments={attachments}
+              onChange={setAttachments}
+              onBusyChange={setAttachmentsBusy}
+              onBlockedChange={setAttachmentsBlocked}
+              resetSignal={attachmentReset}
+              openSignal={attachSignal}
+              disabled={streaming}
+            />
+          </div>
+        )}
         <div className="kv-composer-rail" data-testid="composer-rail">
           <div className="kv-composer-rail-group">
             <span ref={menuRef} className="kv-composer-more">
@@ -801,13 +838,9 @@ export const ComposerDock = memo(function ComposerDock({
                     disabled={streaming}
                     className="kv-composer-model-btn"
                   >
-                    <Image
-                      width={16}
-                      height={16}
-                      unoptimized
-                      className="kv-model-logo-trigger"
-                      src={`/model-logos/${MODELS.find((model) => model.id === normalizedModelId)?.logo ?? 'gemini'}.svg`}
-                      alt=""
+                    <span
+                      className="kv-model-mark kv-composer-model-mark"
+                      data-logo={activeModelLogo}
                       aria-hidden="true"
                     />
                     <span id="kv-composer-active-model" className="kv-composer-model-name">
@@ -822,78 +855,72 @@ export const ComposerDock = memo(function ComposerDock({
                   </button>
                 }
               >
-                <input
-                  type="search"
-                  aria-label="Search models"
-                  placeholder={`Search ${models.length} models…`}
-                  value={modelSearch}
-                  onChange={(event) => setModelSearch(event.target.value)}
-                  onKeyDown={(event) => event.stopPropagation()}
-                  className="kv-model-search"
-                />
-                {filteredAutomaticModels.length > 0 && (
-                  <div className="kv-model-category" data-model-group="automatic">
-                    <div className="kv-model-category-title">Automatic Kavora profiles</div>
-                    {filteredAutomaticModels.map((model) => (
-                      <MenuItem
-                        key={model.id}
-                        className="kv-model-menu-item"
-                        selected={model.id === normalizedModelId}
-                        onSelect={() => handleSelectModel(model.id)}
-                      >
-                        <span className="kv-model-option">
-                          <span className="kv-model-name">{model.name}</span>
-                          <small className="kv-model-badge">{model.badge}</small>
-                          <small className="kv-model-description">{model.description}</small>
-                        </span>
-                        {model.id === normalizedModelId && (
-                          <Check className="kv-model-check h-4 w-4 shrink-0" aria-label="Selected" />
-                        )}
-                      </MenuItem>
-                    ))}
-                  </div>
-                )}
+                <div className="kv-model-head">
+                  <Search className="kv-model-search-icon" aria-hidden="true" focusable="false" />
+                  <input
+                    type="search"
+                    aria-label="Search models"
+                    placeholder={`Search ${MODELS.length} models`}
+                    value={modelSearch}
+                    onChange={(event) => setModelSearch(event.target.value)}
+                    onKeyDown={(event) => event.stopPropagation()}
+                    className="kv-model-search"
+                  />
+                </div>
                 {MODEL_CATEGORIES.map((category) => {
-                  const categoryModels = filteredModels.filter((model) => model.category === category);
+                  const categoryModels = filteredModels.filter(
+                    (model) => model.category === category,
+                  );
                   if (!categoryModels.length) return null;
                   return (
                     <div key={category} className="kv-model-category">
                       <div className="kv-model-category-title">{category}</div>
-                      {categoryModels.map((model) => (
-                        <MenuItem
-                          key={model.id}
-                          className="kv-model-menu-item"
-                          selected={model.id === normalizedModelId}
-                          onSelect={() => handleSelectModel(model.id)}
-                        >
-                          <Image
-                            width={24}
-                            height={24}
-                            unoptimized
-                            className="kv-model-logo"
-                            src={`/model-logos/${model.logo}.svg`}
-                            alt=""
-                            aria-hidden="true"
-                          />
-                          <span className="kv-model-option">
-                            <span className="kv-model-name">{model.label}</span>
-                            <small className="kv-model-badge">{model.badge}</small>
-                          </span>
-                          {model.id === normalizedModelId && (
-                            <Check className="kv-model-check h-4 w-4 shrink-0" aria-label="Selected" />
-                          )}
-                        </MenuItem>
-                      ))}
+                      {categoryModels.map((model) => {
+                        const selected = model.id === normalizedModelId;
+                        return (
+                          <MenuItem
+                            key={model.id}
+                            className="kv-model-menu-item"
+                            selected={selected}
+                            onSelect={() => handleSelectModel(model.id)}
+                          >
+                            <span className="kv-model-mark-tile" aria-hidden="true">
+                              <span className="kv-model-mark" data-logo={model.logo} />
+                            </span>
+                            <span className="kv-model-option">
+                              <span className="kv-model-name">{model.label}</span>
+                              <small className="kv-model-meta">
+                                {PROVIDER_LABELS[model.provider]} ·{' '}
+                                {formatContextWindow(model.contextWindow)}
+                              </small>
+                            </span>
+                            <span className="kv-model-tail">
+                              {selected ? (
+                                <Check
+                                  className="kv-model-check"
+                                  aria-label="Selected"
+                                  strokeWidth={2.25}
+                                />
+                              ) : (
+                                <small className="kv-model-badge">{model.badge}</small>
+                              )}
+                            </span>
+                          </MenuItem>
+                        );
+                      })}
                     </div>
                   );
                 })}
-                {!filteredModels.length && !filteredAutomaticModels.length && (
-                  <div className="kv-model-empty">No models found</div>
+                {!filteredModels.length && (
+                  <div className="kv-model-empty">No models match “{modelSearch.trim()}”.</div>
                 )}
+                {/* Softens a row that is half-scrolled out of the list. */}
+                <div className="kv-model-fade" aria-hidden="true" />
               </DropdownMenu>
               {modelUnavailable && (
                 <span role="status" className="kv-model-unavailable">
-                  This saved model is unavailable. Select another model to send; history is preserved.
+                  This saved model is unavailable. Select another model to send; history is
+                  preserved.
                 </span>
               )}
             </span>

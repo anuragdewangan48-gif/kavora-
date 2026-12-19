@@ -60,24 +60,41 @@ export function SearchStatusLine({
 }
 
 /** Concise failure notice with a retry action. The user's prompt stays in the thread. */
+/**
+ * Human headings for assistant-stream failures. The raw backend code stays out
+ * of the transcript: a visitor sees what happened in plain language.
+ */
+const STREAM_ERROR_TITLES: Record<string, string> = {
+  provider_quota: 'Model at capacity',
+  provider_auth: 'Model access denied',
+  provider_model: 'Model unavailable',
+  provider_unavailable: 'Connection issue',
+  provider_error: 'Something went wrong',
+  timeout: 'No response in time',
+  gemini_pdf_timeout: 'PDF reading timed out',
+  empty: 'Empty response',
+  reasoning_unavailable: 'Deep Reasoning unavailable',
+};
+
 export function SearchErrorNotice({
   error,
   busy,
   onRetry,
-  showCode = false,
+  showHeading = false,
 }: {
   error: { code: string; message: string };
   busy: boolean;
   /** Omitted when the failure cannot be fixed by retrying (for example, an invalid query). */
   onRetry?: () => void;
-  /** Show backend codes for assistant-stream errors without changing search notices. */
-  showCode?: boolean;
+  /** Show a plain-language heading for assistant-stream errors. */
+  showHeading?: boolean;
 }) {
-  const hint = showCode ? undefined : ERROR_HINTS[error.code as WebSearchErrorCode];
+  const hint = showHeading ? undefined : ERROR_HINTS[error.code as WebSearchErrorCode];
+  const heading = showHeading ? (STREAM_ERROR_TITLES[error.code] ?? 'Something went wrong') : '';
   return (
     <div className="search-error kv-src-error" role="alert">
       <div className="search-error-copy">
-        {showCode && <code className="kv-src-error-code">{error.code}</code>}
+        {heading && <p className="kv-src-error-title">{heading}</p>}
         <p className="kv-src-error-text">{error.message}</p>
         {hint && <p className="search-error-hint kv-src-error-hint">{hint}</p>}
       </div>

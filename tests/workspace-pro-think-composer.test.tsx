@@ -1,13 +1,14 @@
 /**
  * Deterministic twin of `scripts/verify-pro-think-playwright.mjs`.
  *
- * The Playwright script drives a real browser (picker → "Kavora Pro", "+" menu →
- * "Think longer", send) and fails when the turn does not start a stream. A
+ * The Playwright script drives a real browser (picker → a real catalog model,
+ * "+" menu → "Think longer", send) and fails when the turn does not start a
+ * stream. A
  * browser is not always available (CI installs Chromium separately, and agent
  * sandboxes often cannot download one), so the same interaction sequence is
  * pinned here against the real shell and the real `useWorkspace` fetch path:
  * after those three clicks the outgoing `/api/chat` body must be
- * `{ modelId: 'kavora-pro', extendedThinking: true }` and the streamed answer must
+ * `{ modelId: 'gpt-oss-120b', extendedThinking: true }` and the streamed answer must
  * render. If this test fails, the e2e selectors no longer describe the app.
  */
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
@@ -44,8 +45,8 @@ afterEach(() => {
   localStorage.clear();
 });
 
-describe('Kavora Pro + Think longer through the real composer', () => {
-  it('sends the canonical automatic Pro profile with extendedThinking and renders the stream', async () => {
+describe('Model + Think longer through the real composer', () => {
+  it('sends the pinned catalog model with extendedThinking and renders the stream', async () => {
     // The composer only streams over SSE in the browser runtime.
     vi.stubEnv('NODE_ENV', 'production');
     vi.stubEnv('VITEST', '');
@@ -68,14 +69,14 @@ describe('Kavora Pro + Think longer through the real composer', () => {
 
     render(<WorkspaceShell />);
 
-    // 1. Model picker -> Kavora Pro (the menu opens on pointerdown, like a browser).
+    // 1. Model picker -> GPT-OSS 120B (the menu opens on pointerdown, like a browser).
     fireEvent.pointerDown(screen.getByTestId('composer-model-picker'), {
       button: 0,
       ctrlKey: false,
     });
-    fireEvent.click(await screen.findByRole('menuitem', { name: /Kavora Pro/ }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: /GPT-OSS 120B/ }));
     await waitFor(() =>
-      expect(screen.getByTestId('composer-model-picker')).toHaveTextContent('Kavora Pro'),
+      expect(screen.getByTestId('composer-model-picker')).toHaveTextContent('GPT-OSS 120B'),
     );
 
     // 2. "+" menu -> Think longer.
@@ -96,7 +97,7 @@ describe('Kavora Pro + Think longer through the real composer', () => {
 
     await waitFor(() => expect(chatBodies.length).toBeGreaterThan(0));
     expect(chatBodies[0]).toMatchObject({
-      modelId: 'kavora-pro',
+      modelId: 'gpt-oss-120b',
       extendedThinking: true,
       messages: expect.arrayContaining([
         expect.objectContaining({ role: 'user', content: 'Design a multi-region payment system.' }),

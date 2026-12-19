@@ -21,6 +21,7 @@ import {
   isProvider,
   ProviderHttpError,
   PROVIDER_FAILOVER_DEADLINE_MS,
+  providerApiKeys,
   providers,
   ReasoningUnavailableError,
   documentedVisionModel,
@@ -345,7 +346,10 @@ const MARKDOWN_FENCE = '`'.repeat(3);
  * Anthropic/OpenAI/Groq catalogues use different orderings. Keep the choices
  * explicit and let modelAt() safely fall back if a provider catalogue shrinks.
  */
-const LEGACY_MODEL_INDEX: Record<Provider, Record<'kavora' | 'kavora-pro' | 'kavora-light', number>> = {
+const LEGACY_MODEL_INDEX: Record<
+  Provider,
+  Record<'kavora' | 'kavora-pro' | 'kavora-light', number>
+> = {
   nvidia: { kavora: 1, 'kavora-pro': 1, 'kavora-light': 0 },
   openai: { kavora: 1, 'kavora-pro': 1, 'kavora-light': 0 },
   anthropic: { kavora: 0, 'kavora-pro': 1, 'kavora-light': 2 },
@@ -354,10 +358,13 @@ const LEGACY_MODEL_INDEX: Record<Provider, Record<'kavora' | 'kavora-pro' | 'kav
   openrouter: { kavora: 1, 'kavora-pro': 1, 'kavora-light': 2 },
 };
 const MODEL_INDEX_BY_PROVIDER = Object.fromEntries(
-  (Object.keys(LEGACY_MODEL_INDEX) as Provider[]).map((provider) => [provider, {
-    ...LEGACY_MODEL_INDEX[provider],
-    ...Object.fromEntries(MODELS.map((model, index) => [model.id, index])),
-  }]),
+  (Object.keys(LEGACY_MODEL_INDEX) as Provider[]).map((provider) => [
+    provider,
+    {
+      ...LEGACY_MODEL_INDEX[provider],
+      ...Object.fromEntries(MODELS.map((model, index) => [model.id, index])),
+    },
+  ]),
 ) as Record<Provider, Record<ModelId, number>>;
 
 /** Safely index into a provider's model catalogue, falling back to index 0. */
@@ -565,18 +572,30 @@ export function resolveProviderChain(
     ) {
       return [];
     }
-    return [connection];
+    // The pinned model never changes, but every configured key is a separate
+    // lane: an exhausted key rotates to the next one for the same model.
+    const byok = request.providerConfig?.apiKey?.trim();
+    const keys = byok ? [byok] : providerApiKeys(providers[connection.provider].env);
+    return (keys.length ? keys : [connection.apiKey]).map((apiKey) => ({
+      provider: connection.provider,
+      apiKey,
+      model: connection.model,
+    }));
   }
   if (registryModel && !request.providerConfig?.apiKey?.trim() && allowServerProviders) {
-    const candidates = [registryModel, ...['gemini-3.8-flash', 'gpt-oss-120b', 'openrouter-auto-free']
-      .filter((id) => id !== registryModel.id)
-      .map((id) => MODELS.find((model) => model.id === id)!)];
+    const candidates = [
+      registryModel,
+      ...['gemini-3.8-flash', 'gpt-oss-120b', 'openrouter-auto-free']
+        .filter((id) => id !== registryModel.id)
+        .map((id) => MODELS.find((model) => model.id === id)!),
+    ];
     const chain: ProviderLane[] = [];
     for (const model of candidates) {
       const provider: Provider = model.provider === 'google' ? 'gemini' : model.provider;
-      const apiKey = process.env[providers[provider].env]?.trim();
-      if (!apiKey || (needsVision && !supportsDocumentedVision(provider, model.apiModelId))) continue;
-      chain.push({ provider, apiKey, model: model.apiModelId });
+      if (needsVision && !supportsDocumentedVision(provider, model.apiModelId)) continue;
+      for (const apiKey of providerApiKeys(providers[provider].env)) {
+        chain.push({ provider, apiKey, model: model.apiModelId });
+      }
     }
     return chain;
   }
@@ -636,19 +655,27 @@ export function resolveProviderChain(
   const chain: ProviderLane[] = [];
   const degraded: ProviderLane[] = [];
   for (const provider of order) {
-    const apiKey = process.env[providers[provider].env]?.trim();
-    if (!apiKey) continue;
+    // Each configured key is its own lane. A single-key deployment behaves
+    // exactly as before; a key pool survives one exhausted free tier.
+    const keys = providerApiKeys(providers[provider].env);
+    if (!keys.length) continue;
     if (request.extendedThinking) {
       const model = documentedReasoningModel(provider);
       // A photo turn only keeps lanes whose complete image set can be sent.
-      if (model && (!needsVision || supportsDocumentedVision(provider, model))) {
-        chain.push({ provider, apiKey, model });
-      }
+      const reasoningModel =
+        model && (!needsVision || supportsDocumentedVision(provider, model)) ? model : undefined;
       // Every keyed provider also offers a general lane, so a rejected or broken
       // reasoning request degrades instead of failing the turn outright.
-      const fallbackModel = degradedReasoningModel(provider, request.modelId, model);
-      if (fallbackModel && (!needsVision || supportsDocumentedVision(provider, fallbackModel))) {
-        degraded.push({ provider, apiKey, model: fallbackModel, degradedReasoning: true });
+      const fallbackModel = degradedReasoningModel(provider, request.modelId, reasoningModel);
+      const generalModel =
+        fallbackModel && (!needsVision || supportsDocumentedVision(provider, fallbackModel))
+          ? fallbackModel
+          : undefined;
+      for (const apiKey of keys) {
+        if (reasoningModel) chain.push({ provider, apiKey, model: reasoningModel });
+        if (generalModel) {
+          degraded.push({ provider, apiKey, model: generalModel, degradedReasoning: true });
+        }
       }
       continue;
     }
@@ -662,10 +689,10 @@ export function resolveProviderChain(
     if (needsVision && !supportsDocumentedVision(provider, model)) {
       const visionModel = documentedVisionModel(provider);
       if (!visionModel) continue;
-      chain.push({ provider, apiKey, model: visionModel });
+      for (const apiKey of keys) chain.push({ provider, apiKey, model: visionModel });
       continue;
     }
-    chain.push({ provider, apiKey, model });
+    for (const apiKey of keys) chain.push({ provider, apiKey, model });
   }
   return [...chain, ...degraded];
 }
@@ -1969,13 +1996,14 @@ function providerError(error: unknown, connection?: Connection, empty = false): 
       };
     }
     if (error.status === 429) {
+      // Name the model the user chose, never the billing dashboard: the copy
+      // is the only thing a visitor sees, and "provider quota reached" reads
+      // like an operator error rather than a busy model.
+      const label = MODELS.find((entry) => entry.apiModelId === connection?.model)?.label ?? name;
       return {
         type: 'error',
         code: 'provider_quota',
-        message:
-          provider === 'gemini'
-            ? 'Gemini quota reached. Try again in a minute.'
-            : `${name} quota reached. Try again in a minute.`,
+        message: `${label} is at capacity right now. Try again in a moment, or switch models.`,
       };
     }
   }
@@ -2351,14 +2379,22 @@ async function runWebSearchTurn(
     pageReadCount = pageBatch.pages.length;
     // Keep citation URLs aligned with successfully read redirect targets, not stale search URLs.
     const readPages = pageBatch.pages;
-    const resolvedUrls = new Map<string, string>(pageBatch.resolutions?.map(item => [item.requestedUrl, item.finalUrl] as const));
-    sources = [...new Map(sources.map(source => {
-      const finalUrl = resolvedUrls.get(source.url) ?? source.url;
-      const page = readPages.find(item => canonicalUrlKey(item.source.url) === canonicalUrlKey(finalUrl));
-      // Redirect targets carry their own evidence, not an old page's date or snippet.
-      const resolved = page ? { ...page.source } : source;
-      return [canonicalUrlKey(resolved.url), resolved] as const;
-    })).values()];
+    const resolvedUrls = new Map<string, string>(
+      pageBatch.resolutions?.map((item) => [item.requestedUrl, item.finalUrl] as const),
+    );
+    sources = [
+      ...new Map(
+        sources.map((source) => {
+          const finalUrl = resolvedUrls.get(source.url) ?? source.url;
+          const page = readPages.find(
+            (item) => canonicalUrlKey(item.source.url) === canonicalUrlKey(finalUrl),
+          );
+          // Redirect targets carry their own evidence, not an old page's date or snippet.
+          const resolved = page ? { ...page.source } : source;
+          return [canonicalUrlKey(resolved.url), resolved] as const;
+        }),
+      ).values(),
+    ];
     evidenceText = [buildSearchGrounding(sources), buildPageReadGrounding(pageBatch)]
       .filter(Boolean)
       .join('\n\n');
@@ -2389,20 +2425,30 @@ async function runWebSearchTurn(
     // system instructions, the latest user message, or citation URLs.
     prepared = (() => {
       let lastContextError: ContextBudgetError | undefined;
-      const limits: Array<number | null> = pageBatch?.pages.length ? [null, 6000, 3000, 1500, 600, 256] : [null];
+      const limits: Array<number | null> = pageBatch?.pages.length
+        ? [null, 6000, 3000, 1500, 600, 256]
+        : [null];
       for (const limit of limits) {
-        const candidateBatch: PageReadBatch | undefined = pageBatch && limit !== null ? {
-          ...pageBatch,
-          pages: pageBatch.pages.map(page => ({
-            ...page,
-            text: page.text.slice(0, limit),
-            truncated: page.truncated || page.text.length > limit,
-          })),
-        } : pageBatch;
-        const candidateEvidence: string = limit === null ? evidenceText : [
-          sourceKind === 'search' ? buildSearchGrounding(sources) : '',
-          candidateBatch ? buildPageReadGrounding(candidateBatch) : '',
-        ].filter(Boolean).join('\n\n');
+        const candidateBatch: PageReadBatch | undefined =
+          pageBatch && limit !== null
+            ? {
+                ...pageBatch,
+                pages: pageBatch.pages.map((page) => ({
+                  ...page,
+                  text: page.text.slice(0, limit),
+                  truncated: page.truncated || page.text.length > limit,
+                })),
+              }
+            : pageBatch;
+        const candidateEvidence: string =
+          limit === null
+            ? evidenceText
+            : [
+                sourceKind === 'search' ? buildSearchGrounding(sources) : '',
+                candidateBatch ? buildPageReadGrounding(candidateBatch) : '',
+              ]
+                .filter(Boolean)
+                .join('\n\n');
         try {
           const result: PreparedLiveRequest = buildProviderRequest({
             request,
@@ -2413,7 +2459,11 @@ async function runWebSearchTurn(
           });
           evidenceText = candidateEvidence;
           pageBatch = candidateBatch;
-          if (limit !== null) emit({ type: 'reasoning', step: 'Using shorter source excerpts to fit the answer context; citation links and your full question were kept.' });
+          if (limit !== null)
+            emit({
+              type: 'reasoning',
+              step: 'Using shorter source excerpts to fit the answer context; citation links and your full question were kept.',
+            });
           return result;
         } catch (error) {
           if (!(error instanceof ContextBudgetError)) throw error;

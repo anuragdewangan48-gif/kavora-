@@ -9,7 +9,7 @@
  *
  * Two layers are checked against the real server (nothing is intercepted):
  *
- *   1. API contract: the exact payload the composer sends (`modelId: 'kavora-pro'`,
+ *   1. API contract: the exact payload the composer sends (`modelId: 'gpt-oss-120b'`,
  *      `extendedThinking: true`) must answer 200 with an SSE body that starts
  *      with a frame. A 500, an HTML error page, or an empty body fails here.
  *   2. UI flow: the picker + "+" menu really produce that payload, the browser
@@ -74,7 +74,7 @@ try {
     },
     data: {
       messages: [{ role: 'user', content: PROMPT }],
-      modelId: 'kavora-pro',
+      modelId: 'gpt-oss-120b',
       extendedThinking: true,
     },
     // The route answers immediately; a provider-backed turn can take a while.
@@ -117,12 +117,12 @@ try {
 
   await page.goto(`${baseUrl}/chat`, { waitUntil: 'domcontentloaded' });
 
-  // Model picker -> Kavora Pro.
+  // Model picker -> GPT-OSS 120B.
   await page.getByTestId('composer-model-picker').click();
-  await page.getByRole('menuitem', { name: /Kavora Pro/ }).click();
+  await page.getByRole('menuitem', { name: /GPT-OSS 120B/ }).click();
   await page
     .getByTestId('composer-model-picker')
-    .getByText('Kavora Pro')
+    .getByText('GPT-OSS 120B')
     .first()
     .waitFor({ timeout: 10_000 });
 
@@ -164,8 +164,8 @@ try {
   const payload = chatRequest.postDataJSON();
   assert.equal(
     payload.modelId,
-    'kavora-pro',
-    'The composer must send the canonical automatic Pro profile id',
+    'gpt-oss-120b',
+    'The composer must send the selected catalog model id',
   );
   assert.equal(payload.extendedThinking, true, 'The composer must send the think-longer flag');
   assert.doesNotMatch(

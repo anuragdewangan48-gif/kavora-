@@ -93,7 +93,7 @@ describe('MessageTurn thinking indicator', () => {
     );
 
     const notice = screen.getByRole('alert');
-    expect(notice).toHaveTextContent('timeout');
+    expect(notice).toHaveTextContent('No response in time');
     expect(notice).not.toHaveTextContent('The provider was slow');
   });
 
@@ -110,7 +110,8 @@ describe('MessageTurn thinking indicator', () => {
     );
 
     const notice = screen.getByRole('alert');
-    expect(notice).toHaveTextContent('gemini_pdf_timeout');
+    expect(notice).toHaveTextContent('PDF reading timed out');
+    expect(notice).not.toHaveTextContent('gemini_pdf_timeout');
     expect(notice).toHaveTextContent('Gemini took too long to read the PDF.');
     expect(notice).not.toHaveTextContent('The provider was slow');
   });

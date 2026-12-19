@@ -382,6 +382,12 @@ describe('verified-account plugin authentication', () => {
         user: { id: 'user-a', email: 'alice@example.com' },
       });
       expect(getStoredSessionStatus()).toBe('expired');
+      // The refresh endpoint rejects the dead refresh token; assert it fails
+      // closed instead of leaving a rejected refresh request hanging.
+      vi.stubGlobal(
+        'fetch',
+        vi.fn().mockResolvedValue(jsonResponse({ error: 'invalid_grant' }, 401)),
+      );
       await expect(getValidAccessToken()).resolves.toBeNull();
       expect(readStoredSession()?.user.id).toBe('user-a');
     });

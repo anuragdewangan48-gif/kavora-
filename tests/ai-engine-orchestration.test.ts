@@ -79,7 +79,7 @@ describe('configured provider selection and surfaced failures', () => {
     [401, 'provider_auth', 'Gemini rejected the API key.'],
     [403, 'provider_auth', 'Gemini rejected the API key.'],
     [404, 'provider_model', 'The model gemini-3.8-flash is not available for this key.'],
-    [429, 'provider_quota', 'Gemini quota reached. Try again in a minute.'],
+    [429, 'provider_quota', 'Gemini 3.8 Flash is at capacity right now. Try again in a moment, or switch models.'],
   ] as const)(
     'maps Gemini HTTP %s to a safe error without synthesizing',
     async (status, code, message) => {

@@ -993,24 +993,24 @@
    -------------------------------------------------------------------------- */
 .search-error.kv-src-error {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   justify-content: space-between;
-  gap: 12px;
-  margin: 16px 0 0;
-  padding: 12px 14px;
+  gap: 16px;
+  margin: 18px 0 0;
+  padding: 14px 14px 14px 16px;
   border: 1px solid var(--hairline);
-  border-left: 2px solid color-mix(in srgb, var(--danger) 65%, transparent);
-  border-radius: 12px;
-  background: color-mix(in srgb, var(--danger) 4%, transparent);
+  border-radius: 14px;
+  background: var(--surface);
 }
 
-.kv-src-error-code {
-  display: inline-block;
-  margin: 0 0 4px;
+.kv-src-error-title {
+  margin: 0 0 3px;
   color: var(--text-muted);
-  font-family: var(--font-mono), monospace;
   font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.075em;
   line-height: 16px;
+  text-transform: uppercase;
 }
 
 .kv-src-error-text {

@@ -28,17 +28,28 @@ describe('workspace shell', () => {
   it('enters an empty private workspace and restores normal history on exit', async () => {
     render(<WorkspaceShell />);
     await screen.findByRole('button', { name: 'Start private chat' });
-    fireEvent.change(screen.getByRole('textbox', { name: 'Message Kavora' }), { target: { value: 'Normal unsent draft' } });
+    fireEvent.change(screen.getByRole('textbox', { name: 'Message Kavora' }), {
+      target: { value: 'Normal unsent draft' },
+    });
     fireEvent.click(screen.getByRole('button', { name: 'Start private chat' }));
-    expect(screen.getByRole('button', { name: 'Exit private chat' })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByRole('button', { name: 'Exit private chat' })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
     expect(screen.getByText(/Not saved to history or synced/)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'More options' })).toBeDisabled();
     expect(screen.getByRole('button', { name: 'Web Search' })).toBeDisabled();
     expect(screen.queryByRole('button', { name: 'Product launch roadmap' })).toBeNull();
-    fireEvent.change(screen.getByRole('textbox', { name: 'Message Kavora' }), { target: { value: 'Unsent secret' } });
+    fireEvent.change(screen.getByRole('textbox', { name: 'Message Kavora' }), {
+      target: { value: 'Unsent secret' },
+    });
     fireEvent.click(screen.getByRole('button', { name: 'Exit private chat' }));
-    expect(screen.getByRole('textbox', { name: 'Message Kavora' })).toHaveValue('Normal unsent draft');
-    expect(await screen.findByRole('button', { name: 'Product launch roadmap' })).toBeInTheDocument();
+    expect(screen.getByRole('textbox', { name: 'Message Kavora' })).toHaveValue(
+      'Normal unsent draft',
+    );
+    expect(
+      await screen.findByRole('button', { name: 'Product launch roadmap' }),
+    ).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Start private chat' }));
     expect(screen.getByRole('textbox', { name: 'Message Kavora' })).toHaveValue('');
     fireEvent(window, new Event('pagehide'));
@@ -61,8 +72,10 @@ describe('workspace shell', () => {
   it('switches models through the custom dropdown', async () => {
     render(<WorkspaceShell />);
     openMenu('Select model');
-    fireEvent.click(await screen.findByRole('menuitem', { name: /Kavora Light/ }));
-    expect(screen.getByRole('button', { name: 'Select model' })).toHaveTextContent('Kavora Light');
+    fireEvent.click(await screen.findByRole('menuitem', { name: /Gemini 3.6 Flash/ }));
+    expect(screen.getByRole('button', { name: 'Select model' })).toHaveTextContent(
+      'Gemini 3.6 Flash',
+    );
   });
   it('searches threads and selects a result with the keyboard', async () => {
     render(<WorkspaceShell />);

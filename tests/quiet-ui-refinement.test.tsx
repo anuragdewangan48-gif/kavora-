@@ -85,11 +85,11 @@ describe('quiet workspace refinement', () => {
     expect(base).toContain('background: transparent;');
     expect(base).toContain('box-shadow: none;');
     expect(composer).toMatch(
-      /\.kv-composer-pill\[aria-pressed='true'\][\s\S]*?background:\s*var\(--accent-subtle\)/,
+      /\.kv-composer-pill\[aria-pressed='true'][\s\S]*?background:\s*color-mix\(in srgb, var\(--text\) 9%, transparent\)/,
     );
     expect(composer).not.toContain('kv-composer-aurora');
-    expect(composer).toContain("[data-welcome-effects='true']::before");
-    expect(composer).toContain('mask-composite: exclude');
+    expect(composer).not.toContain("[data-welcome-effects='true']");
+    expect(composer).not.toContain('mask-composite');
     expect(existsSync('src/styles/composer-flagship.css')).toBe(false);
     expect(read('src/components/chat/ComposerDock.tsx')).not.toContain('kv-composer-aurora');
     expect(premium).not.toMatch(/\.kv-composer-(?:box|rail|pill|send|icon-btn)/);

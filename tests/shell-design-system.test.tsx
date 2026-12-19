@@ -220,7 +220,7 @@ describe('shell components', () => {
     render(
       createElement(TopBar, {
         collapsed: true,
-        modelId: 'kavora',
+        modelId: 'gemini-3.8-flash',
         toggle: noop,
         selectModel: noop,
         messages,
@@ -229,32 +229,17 @@ describe('shell components', () => {
     const trigger = screen.getByRole('button', { name: 'Select model' });
     expect(trigger.className).toContain('kv-model-picker');
     fireEvent.pointerDown(trigger, { button: 0, ctrlKey: false });
-    const item = await screen.findByRole('menuitem', { name: /Kavora Pro/ });
-    expect(item.textContent).toContain('Deeper reasoning');
+    const item = await screen.findByRole('menuitem', { name: /GLM 5.3/ });
+    expect(item.textContent).toContain('Flagship');
     expect(item.querySelector('.kv-model-option')).toBeTruthy();
-    const selected = screen.getByRole('menuitem', { name: /Fast everyday answers/ });
+    const selected = screen.getByRole('menuitem', { name: /Gemini 3.8 Flash/ });
     expect(selected.querySelector('[aria-label="Selected"]')).toBeTruthy();
   });
 
-  it('uses canonical automatic profiles and exposes every exact registry model', () => {
-    expect(models.slice(0, 3).map((m) => m.id)).toEqual([
-      'kavora',
-      'kavora-pro',
-      'kavora-light',
-    ]);
-    expect(models.slice(0, 3).map((m) => m.name)).toEqual([
-      'Kavora',
-      'Kavora Pro',
-      'Kavora Light',
-    ]);
-    expect(models.slice(0, 3).map((m) => m.description)).toEqual([
-      'Fast everyday answers · automatic failover',
-      'Deeper reasoning · automatic failover',
-      'Lowest latency · automatic failover',
-    ]);
-    expect(models.slice(3).map((m) => ({ id: m.id, name: m.name }))).toEqual(
-      MODELS.map((model) => ({ id: model.id, name: model.label })),
-    );
+  it('lists only exact registry models, never the retired automatic profiles', () => {
+    expect(models.map((m) => m.id)).toEqual(MODELS.map((model) => model.id));
+    expect(models.map((m) => m.name)).toEqual(MODELS.map((model) => model.label));
+    expect(models.some((m) => m.id === 'kavora' || m.id === 'kavora-pro')).toBe(false);
   });
 });
 

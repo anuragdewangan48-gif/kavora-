@@ -21,7 +21,6 @@ import {
 } from '@/server/attachments/storage';
 import { getOwner, withOwnerCookie } from '@/server/identity/owner';
 import { providers, resolveBuiltInLiveModel } from '@/lib/ai/provider-client';
-import { MODELS } from '@/lib/models';
 import {
   chatRateLimiter,
   contentLengthExceeds,
@@ -58,21 +57,6 @@ const GITHUB_REVIEW_INSTRUCTIONS =
   'Use the GitHub tools for more detail. Base suggestions on those findings, state any evidence limits and never ask the user to paste files, a directory tree or issues.';
 
 const SPECULATION_ID_PATTERN = /^[A-Za-z0-9_-]{8,64}$/;
-
-/**
- * Human label for the lane a turn is about to run on, used only in the fixed
- * pre-first-token status copy. Catalog labels come from `MODELS`; the automatic
- * profiles are not catalog entries and get their product names instead. An
- * unknown/BYOK id falls back to the product name rather than echoing a
- * caller-supplied string.
- */
-function waitingLaneLabel(modelId: string): string {
-  const catalog = MODELS.find((model) => model.id === modelId);
-  if (catalog) return catalog.label;
-  if (modelId === 'kavora-pro') return 'Kavora Pro';
-  if (modelId === 'kavora-light') return 'Kavora Lite';
-  return 'Kavora';
-}
 
 /**
  * Feature flag for the Kavora Intelligence Runtime.
@@ -491,8 +475,6 @@ export async function POST(request: Request): Promise<Response> {
     flushToolFramesNow?.();
   };
   let streamReader: ReadableStreamDefaultReader<Uint8Array> | undefined;
-  /** Clears the pre-first-token status timers; also called from `cancel`. */
-  let settleStatusNow: (() => void) | undefined;
   /** First real model content, for the one-line turn-latency trace. */
   let firstContentAt: number | null = null;
   let keepAliveTimer: ReturnType<typeof setInterval>;
@@ -518,55 +500,8 @@ export async function POST(request: Request): Promise<Response> {
       // plugin discovery, visual lookup, or LLM provider call so Vercel opens
       // the streaming connection right away without buffering.
       controller.enqueue(encoder.encode(': ready\n\n'));
-      // Name the wait instead of leaving a bare sweep. The first status frame
-      // shares the same enqueue turn as `: ready`, so it cannot be buffered
-      // behind plugin discovery or the provider call, and the escalations ride
-      // the same plan the engine uses for failover (target, then hard budget),
-      // so the copy never contradicts what the turn is actually doing. Copy is
-      // fixed and model-named: no prompt, provider or credential text.
-      const laneLabel = waitingLaneLabel(validation.data.modelId);
-      const statusStartedAt = Date.now();
-      let statusSettled = false;
-      const statusTimers: ReturnType<typeof setTimeout>[] = [];
-      const emitStatus = (phase: 'waiting' | 'still-waiting' | 'slow', message: string) => {
-        if (cancelled || statusSettled) return;
-        try {
-          controller.enqueue(
-            encoder.encode(
-              `data: ${JSON.stringify({
-                type: 'status',
-                phase,
-                message,
-                elapsedMs: Math.max(0, Date.now() - statusStartedAt),
-              })}\n\n`,
-            ),
-          );
-        } catch {
-          cancelled = true;
-        }
-      };
-      const settleStatus = () => {
-        if (statusSettled) return;
-        statusSettled = true;
-        for (const timer of statusTimers) clearTimeout(timer);
-        statusTimers.length = 0;
-      };
-      settleStatusNow = settleStatus;
-      // PDF ingestion and Web Search already own the turn's status slot with
-      // their own progress copy, so they never get the generic wait line.
-      if (!hasPdfAttachment && !validation.data.webSearch) {
-        emitStatus('waiting', `Waiting for ${laneLabel}…`);
-        statusTimers.push(
-          scheduleRouteBudget(
-            () => emitStatus('still-waiting', `Still waiting for ${laneLabel}…`),
-            plan.firstTokenTargetMs,
-          ),
-          scheduleRouteBudget(
-            () => emitStatus('slow', `${laneLabel} has not answered yet. You can stop and retry.`),
-            plan.firstTokenMs,
-          ),
-        );
-      }
+      // The pre-first-token status copy was removed: the turn now shows only
+      // its own neutral activity indicator, never a model-named "waiting" line.
       const pluginContextPromise = pluginMayRun
         ? runChatPluginContext(request, latestUserText, workSignal, {
             onToolActivity: streamToolActivity,
@@ -774,10 +709,9 @@ export async function POST(request: Request): Promise<Response> {
             if (!cancelled) {
               if (chunkHasModelContent(value)) {
                 clearPdfReadTimer();
-                // Real output arrived: the named wait has done its job, and the
-                // turn's first-content mark is what the latency trace reports.
+                // Real output arrived: this is the first-content mark the
+                // latency trace reports.
                 if (firstContentAt === null) firstContentAt = Date.now();
-                settleStatus();
               }
               const rewritten = thoughtStream.push(value);
               if (rewritten.byteLength > 0) controller.enqueue(rewritten);
@@ -844,7 +778,6 @@ export async function POST(request: Request): Promise<Response> {
           clearPdfReadTimer();
           releaseBudgetRace?.();
           clearInterval(keepAliveTimer);
-          settleStatus();
           // One credential-free line per turn so a latency regression is
           // attributable to the wait (TTFT) or the decode (total), without a
           // tracing dependency. Numbers and fixed ids only.
@@ -867,7 +800,6 @@ export async function POST(request: Request): Promise<Response> {
       if (budgetTimer !== undefined) clearTimeout(budgetTimer);
       clearPdfReadTimer();
       clearInterval(keepAliveTimer);
-      settleStatusNow?.();
       workAbortController.abort(reason);
       // A client that disconnects (Stop, navigation, a dropped tab) can cancel a
       // stream whose upstream reader has already closed. `cancel()` then throws

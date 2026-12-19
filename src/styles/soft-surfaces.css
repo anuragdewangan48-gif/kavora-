@@ -121,16 +121,12 @@
   transform: translateY(-1px);
 }
 
-/* Composer: no permanent edge, hover ring, or outlined selected mode. */
+/* Composer: a hairline-free edge with one soft surface tone. The ring itself
+   is owned by redesign.css so hover and focus can deepen it in one place. */
 .kv-shell .kv-composer-box,
 .kv-shell .kv-composer-box:hover,
 .kv-shell .kv-composer-box:focus-within {
   border: 0;
-  box-shadow: none;
-}
-
-.kv-shell .kv-composer-box:hover {
-  background: color-mix(in srgb, var(--surface) 46%, transparent);
 }
 
 .kv-shell .kv-composer-pill[aria-pressed='true'],

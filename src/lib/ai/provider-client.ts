@@ -111,14 +111,40 @@ export const STREAM_RETRYABLE_STATUSES: ReadonlySet<number> = new Set([429, 502,
 export const BUILT_IN_LIVE_MAX_CHARACTERS = 200_000;
 export const DEFAULT_LIVE_HEADER = 'x-kavora-default-live';
 
+/**
+ * Ordered, deduplicated API keys for one provider.
+ *
+ * A deployment can supply a pool instead of a single secret:
+ * - comma- or whitespace-separated values inside the primary variable, e.g.
+ *   `OPENROUTER_API_KEY=key-a,key-b`
+ * - numbered variables, e.g. `OPENROUTER_API_KEY_2` through `_5`
+ *
+ * Every key becomes its own failover lane, so one free tier hitting its quota
+ * no longer ends the turn while another configured key can still answer.
+ * Secrets are read from the server environment only; nothing is logged.
+ */
+export function providerApiKeys(
+  envName: string,
+  env: Record<string, string | undefined> = process.env,
+): string[] {
+  const raw: string[] = [];
+  const collect = (value: string | undefined) => {
+    if (!value) return;
+    for (const part of value.split(/[,\s]+/)) {
+      if (part.trim()) raw.push(part.trim());
+    }
+  };
+  collect(env[envName]);
+  for (let index = 2; index <= 5; index += 1) collect(env[`${envName}_${index}`]);
+  return [...new Set(raw)];
+}
+
 export type Provider = keyof typeof providers;
 export type Connection = { provider: Provider; model: string; apiKey: string };
 
 function pickerModel(provider: Provider, model: string): (typeof MODELS)[number] | undefined {
   const modelProvider: ModelProvider | Provider = provider === 'gemini' ? 'google' : provider;
-  return MODELS.find(
-    (entry) => entry.provider === modelProvider && entry.apiModelId === model,
-  );
+  return MODELS.find((entry) => entry.provider === modelProvider && entry.apiModelId === model);
 }
 
 /**
@@ -169,7 +195,11 @@ const DOCUMENTED_VISION_MODELS: Record<Provider, readonly string[]> = {
   // The automatic Groq catalog is text-only. Exact picker/BYOK models are
   // checked independently through supportsDocumentedVision below.
   groq: [],
-  openrouter: ['openai/gpt-4.1-mini', 'anthropic/claude-sonnet-4.6', 'google/gemini-3.5-flash-lite'],
+  openrouter: [
+    'openai/gpt-4.1-mini',
+    'anthropic/claude-sonnet-4.6',
+    'google/gemini-3.5-flash-lite',
+  ],
 };
 
 /** True only when official docs confirm this exact provider/model pair reads images. */
@@ -482,7 +512,10 @@ export function parseBuiltInLiveModel(entry: unknown): BuiltInLiveModel | null {
   const inputs = stringList(record.input_modalities);
   const supportsVision =
     inputs?.includes('image') === true ||
-    capabilities?.some((capability) => capability === 'vision' || capability === 'image' || capability === 'multimodal') === true;
+    capabilities?.some(
+      (capability) =>
+        capability === 'vision' || capability === 'image' || capability === 'multimodal',
+    ) === true;
 
   const health = record.health;
   const rawHealth =
@@ -924,7 +957,10 @@ function sanitizeGeminiErrorBody(
   safeBody = safeBody
     .replace(/\bAIza[0-9A-Za-z_-]{16,}\b/g, '[REDACTED_API_KEY]')
     .replace(/\b(?:sk-ant|sk|nvapi|gsk|sk-or)-[A-Za-z0-9_-]{8,}\b/g, '[REDACTED_API_KEY]')
-    .replace(/((?:api[_-]?key|authorization|access[_-]?token|token|secret)[\"']?\s*[:=]\s*[\"']?)[^\"',\s}]+/gi, '$1[REDACTED]')
+    .replace(
+      /((?:api[_-]?key|authorization|access[_-]?token|token|secret)[\"']?\s*[:=]\s*[\"']?)[^\"',\s}]+/gi,
+      '$1[REDACTED]',
+    )
     .replace(/data:[^,;\s]+;base64,[A-Za-z0-9+/=]+/gi, '[REDACTED_DATA_URL]')
     .replace(/[A-Za-z0-9+/]{100,}={0,2}/g, '[REDACTED_BASE64]');
   return safeBody;
@@ -1055,7 +1091,10 @@ export async function* iterateCompletionStream(
         } catch {
           continue;
         }
-        const finish = extractFinishReason('openai', parsed as Parameters<typeof extractFinishReason>[1]);
+        const finish = extractFinishReason(
+          'openai',
+          parsed as Parameters<typeof extractFinishReason>[1],
+        );
         if (finish) onFinish?.(finish);
         onFrame?.(parsed);
         const text = extractStreamText(parsed);
@@ -1190,7 +1229,10 @@ export async function* streamBuiltInFreeProvider(
   // Every turn gets exactly the requested first-chunk window (floored at 1s):
   // there is no 60-second step-timeout floor, so a hung lane surfaces quickly
   // and the engine can fail over instead of stalling the whole message.
-  const builtInFirstChunkMs = Math.max(1_000, options.firstChunkMs ?? STREAM_FIRST_CHUNK_TIMEOUT_MS);
+  const builtInFirstChunkMs = Math.max(
+    1_000,
+    options.firstChunkMs ?? STREAM_FIRST_CHUNK_TIMEOUT_MS,
+  );
   const watchdog = createStreamWatchdog(
     signal,
     Math.max(options.timeoutMs ?? STREAM_IDLE_TIMEOUT_MS, STREAM_STEP_TIMEOUT_MS),
@@ -1199,8 +1241,7 @@ export async function* streamBuiltInFreeProvider(
   );
   // Tools are only proposed to a model whose live catalogue entry advertises
   // function calling; anything else keeps the previous tool-free request.
-  const tools =
-    options.tools?.length && discovered.supportsTools ? options.tools : undefined;
+  const tools = options.tools?.length && discovered.supportsTools ? options.tools : undefined;
   const wantStructuredJson = Boolean(options.structuredOutput && !tools);
   const send = (withTools: boolean, withJsonFormat: boolean): Promise<Response> =>
     fetchUpstreamWithRetry(
@@ -1442,10 +1483,7 @@ export class ProviderToolCallBuffer {
     if (seed.id && !call.id) call.id = seed.id;
     if (seed.name && !call.name) call.name = seed.name;
     if (seed.arguments) {
-      call.arguments = (call.arguments + seed.arguments).slice(
-        0,
-        MAX_PROVIDER_TOOL_ARGUMENT_CHARS,
-      );
+      call.arguments = (call.arguments + seed.arguments).slice(0, MAX_PROVIDER_TOOL_ARGUMENT_CHARS);
     }
   }
 
@@ -1497,8 +1535,7 @@ export class ProviderToolCallBuffer {
       for (const part of parts) {
         const call = part?.functionCall;
         if (!call || typeof call.name !== 'string' || !call.name) continue;
-        const args =
-          call.args && typeof call.args === 'object' ? JSON.stringify(call.args) : '{}';
+        const args = call.args && typeof call.args === 'object' ? JSON.stringify(call.args) : '{}';
         this.slot(`part:${this.calls.size}`, { name: call.name, arguments: args });
       }
       return;
@@ -1560,9 +1597,7 @@ export function anthropicTools(
     name: tool.name,
     description: tool.description,
     input_schema: tool.parameters,
-    ...(cacheLast && index === tools.length - 1
-      ? { cache_control: { type: 'ephemeral' } }
-      : {}),
+    ...(cacheLast && index === tools.length - 1 ? { cache_control: { type: 'ephemeral' } } : {}),
   }));
 }
 
@@ -1603,14 +1638,15 @@ function geminiSchema(value: unknown): unknown {
   const out: Record<string, unknown> = {};
   for (const [key, entry] of Object.entries(value as Record<string, unknown>)) {
     if (!GEMINI_SCHEMA_KEYS.has(key)) continue;
-    out[key] = key === 'properties' && entry && typeof entry === 'object'
-      ? Object.fromEntries(
-          Object.entries(entry as Record<string, unknown>).map(([name, schema]) => [
-            name,
-            geminiSchema(schema),
-          ]),
-        )
-      : geminiSchema(entry);
+    out[key] =
+      key === 'properties' && entry && typeof entry === 'object'
+        ? Object.fromEntries(
+            Object.entries(entry as Record<string, unknown>).map(([name, schema]) => [
+              name,
+              geminiSchema(schema),
+            ]),
+          )
+        : geminiSchema(entry);
   }
   return out;
 }
@@ -1839,7 +1875,10 @@ export async function* streamProvider(
   const fetchImpl = options.fetchImpl ?? globalThis.fetch;
   // Photo turns only ever reach a provider/model pair whose image input is
   // documented. A text-only fallback would answer about photos it never saw.
-  if (messages.some((message) => message.images?.length) && !supportsDocumentedVision(provider, model)) {
+  if (
+    messages.some((message) => message.images?.length) &&
+    !supportsDocumentedVision(provider, model)
+  ) {
     throw new VisionUnsupportedError();
   }
   const system = messages
@@ -1948,7 +1987,10 @@ export async function* streamProvider(
   // floored at 1s. The old 60s step-timeout floor kept a hung lane alive long
   // enough to show the user a timeout error; gaps after the first chunk still
   // use the 60s idle window below.
-  const effectiveFirstChunkMs = Math.max(1_000, options.firstChunkMs ?? STREAM_FIRST_CHUNK_TIMEOUT_MS);
+  const effectiveFirstChunkMs = Math.max(
+    1_000,
+    options.firstChunkMs ?? STREAM_FIRST_CHUNK_TIMEOUT_MS,
+  );
   const watchdog = createStreamWatchdog(
     signal,
     STREAM_IDLE_TIMEOUT_MS,
@@ -1958,10 +2000,17 @@ export async function* streamProvider(
   try {
     const extraHeaders: Record<string, string> = {
       ...(anthropicPromptCaching ? { 'anthropic-beta': 'prompt-caching-2024-07-31' } : {}),
-      ...(provider === 'openrouter' ? {
-        'HTTP-Referer': process.env.KAVORA_APP_BASE_URL?.trim() || process.env.NEXT_PUBLIC_SITE_URL?.trim() || (process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL}` : 'http://localhost:3000'),
-        'X-Title': 'Kavora',
-      } : {}),
+      ...(provider === 'openrouter'
+        ? {
+            'HTTP-Referer':
+              process.env.KAVORA_APP_BASE_URL?.trim() ||
+              process.env.NEXT_PUBLIC_SITE_URL?.trim() ||
+              (process.env.VERCEL_URL
+                ? `https://${process.env.VERCEL_URL}`
+                : 'http://localhost:3000'),
+            'X-Title': 'Kavora',
+          }
+        : {}),
     };
     const makeRequest = (requestBody: object) => ({
       method: 'POST',

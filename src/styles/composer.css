@@ -307,17 +307,17 @@
 
 .kv-composer-pill[aria-pressed='true'],
 .kv-composer-pill-web[aria-pressed='true'] {
-  color: var(--accent);
-  background: var(--accent-subtle);
-  border-color: color-mix(in srgb, var(--accent) 48%, var(--border));
+  color: var(--text);
+  background: color-mix(in srgb, var(--text) 9%, transparent);
+  border-color: transparent;
   font-weight: 600;
 }
 
 .kv-composer-pill[aria-pressed='true']:hover:not(:disabled),
 .kv-composer-pill-web[aria-pressed='true']:hover:not(:disabled) {
-  color: var(--accent);
-  background: var(--accent-subtle);
-  border-color: var(--accent);
+  color: var(--text);
+  background: color-mix(in srgb, var(--text) 13%, transparent);
+  border-color: transparent;
 }
 
 .kv-composer-model-wrap {
@@ -364,6 +364,13 @@
 .kv-composer-model-btn:disabled {
   opacity: 0.45;
   cursor: default;
+}
+
+.kv-composer-model-mark {
+  width: 17px;
+  height: 17px;
+  flex: none;
+  color: currentColor;
 }
 
 .kv-composer-model-name {
@@ -810,51 +817,8 @@
 .kv-composer-input-wrap .kv-composer-input { padding-inline: 12px; }
 .kv-composer-input-wrap .kv-composer-input::placeholder { color: var(--text-muted); }
 
-/* Welcome aura: rainbow light travels around the perimeter, never under the text. */
-@property --kv-composer-angle {
-  syntax: '<angle>';
-  initial-value: 0deg;
-  inherits: false;
-}
-
-.kv-composer-root { position: relative; isolation: isolate; }
-
-/* Without cut-out mask support, keep the composer plain instead of filling it. */
-@supports (mask-composite: exclude) or (-webkit-mask-composite: xor) {
-  .kv-composer-root[data-welcome-effects='true']::before,
-  .kv-composer-root[data-welcome-effects='true']::after {
-    content: '';
-    position: absolute;
-    z-index: -1;
-    inset: 0;
-    padding: 1.5px;
-    border-radius: var(--radius-composer);
-    pointer-events: none;
-    background: conic-gradient(from var(--kv-composer-angle), #4F46E5, #06B6D4, #8B5CF6, #EC4899, #F59E0B, #10B981, #4F46E5);
-    -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
-    -webkit-mask-composite: xor;
-    mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
-    mask-composite: exclude;
-    opacity: .65;
-    animation: kv-composer-border-orbit 9s linear infinite;
-  }
-
-  /* A centered halo follows the same flat, complete perimeter. */
-  .kv-composer-root[data-welcome-effects='true']::after {
-    inset: -2px;
-    padding: 3px;
-    border-radius: calc(var(--radius-composer) + 2px);
-    opacity: .3;
-    filter: blur(3px);
-    transform: none;
-  }
-}
-
-@keyframes kv-composer-border-orbit { to { --kv-composer-angle: 360deg; } }
-
-@media (prefers-reduced-motion: reduce) {
-  .kv-composer-root::before, .kv-composer-root::after { animation: none !important; transform: none; }
-}
+/* The composer is a plain, quiet card: one hairline ring and a surface tone.
+   The decorative rainbow perimeter was removed on purpose. */
 
 /* Prevent native placeholder wrapping from resizing an otherwise empty field. */
 .kv-composer-input:placeholder-shown { field-sizing: fixed; height: 48px; min-height: 48px; }

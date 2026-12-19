@@ -6,10 +6,23 @@ const composer = readFileSync('src/styles/composer.css', 'utf8');
 const shell = readFileSync('src/styles/redesign.css', 'utf8');
 const dark = tokens.slice(tokens.indexOf(':root {'), tokens.indexOf("[data-theme='light']"));
 const light = tokens.slice(tokens.indexOf("[data-theme='light']"));
-const token = (block: string, name: string) => new RegExp(`--${name}:\\s*([^;]+);`).exec(block)?.[1].trim();
+const token = (block: string, name: string) =>
+  new RegExp(`--${name}:\\s*([^;]+);`).exec(block)?.[1].trim();
 
 describe('neutral app themes', () => {
-  it.each(['bg', 'surface', 'elevated', 'border', 'control-border', 'hairline', 'text', 'text-muted', 'text-faint', 'brand', 'selection'])('keeps --%s achromatic in both themes', (name) => {
+  it.each([
+    'bg',
+    'surface',
+    'elevated',
+    'border',
+    'control-border',
+    'hairline',
+    'text',
+    'text-muted',
+    'text-faint',
+    'brand',
+    'selection',
+  ])('keeps --%s achromatic in both themes', (name) => {
     for (const block of [dark, light]) {
       const value = token(block, name);
       expect(value).toMatch(/^#[0-9a-f]{6}$/i);
@@ -24,42 +37,47 @@ describe('neutral app themes', () => {
   });
 });
 
-describe('welcome-only ambient color', () => {
-  it('creates glow only under the explicit welcome state', () => {
-    expect(composer).toContain("[data-welcome-effects='true']::before");
-    expect(composer).toContain("[data-welcome-effects='true']::after");
-    expect(composer).toContain('pointer-events: none');
-    expect(composer).toContain('conic-gradient(from var(--kv-composer-angle)');
-    expect(composer).toContain('@property --kv-composer-angle');
-  });
-  it('keeps the actual form borderless and canvas-matched', () => {
+describe('neutral composer surface', () => {
+  it('draws one solid canvas panel instead of a rotating gradient halo', () => {
+    expect(composer).not.toContain('conic-gradient');
+    expect(composer).not.toContain('@property --kv-composer-angle');
+    expect(composer).not.toContain('mask-composite');
+    expect(composer).not.toContain("[data-welcome-effects='true']");
+
     const start = shell.indexOf('/* ---------------- Composer surface');
     const end = shell.indexOf('/* ---------------- Composer toolbar', start);
     const surface = shell.slice(start, end);
-    expect(surface).toContain('background: transparent');
+    expect(surface).toContain('background: var(--surface)');
     expect(surface).toContain('border: 0');
-    expect(surface).toContain('box-shadow: none');
+    expect(surface).toContain('border-radius: 20px');
     expect(surface).not.toContain('!important');
+    expect(surface).not.toContain('backdrop-filter: blur');
   });
-  it('removes the typing-area box and masks color out of the center', () => {
+
+  it('keeps the typing area borderless and canvas-matched', () => {
     const start = composer.indexOf('.kv-composer-input-wrap {');
     const inputSurface = composer.slice(start, composer.indexOf('}', start));
     expect(inputSurface).toContain('background: transparent');
     expect(inputSurface).toContain('box-shadow: none');
     expect(inputSurface).not.toContain('inset 0 0');
-    expect(composer).toContain('mask-composite: exclude');
-    expect(composer).toContain('-webkit-mask-composite: xor');
-    expect(composer).toContain('@supports (mask-composite: exclude)');
     expect(composer).not.toContain('perspective(');
     expect(composer).not.toContain('rotateX(');
-    expect(composer).not.toContain('translate3d(0, 3px, 0)');
-    const ringStart = composer.indexOf(".kv-composer-root[data-welcome-effects='true']::after {");
-    const ring = composer.slice(ringStart, composer.indexOf('}', ringStart));
-    expect(ring).toContain('inset: 0;');
-    expect(composer).toContain('filter: blur(3px)');
     expect(composer).not.toContain('caret-color: transparent');
   });
-  it('reserves welcome-only clearance for the complete halo on every side', () => {
+
+  it('separates the panel from the canvas with a hairline ring, brighter on focus', () => {
+    const surface = shell.slice(
+      shell.indexOf('/* ---------------- Composer surface'),
+      shell.indexOf('/* ---------------- Composer toolbar'),
+    );
+    expect(surface).toContain('0 0 0 1px color-mix(in srgb, var(--text) 9%, transparent)');
+    expect(surface).toContain(':hover');
+    expect(surface).toContain('var(--text) 15%, transparent');
+    expect(surface).toContain(':focus-within');
+    expect(surface).toContain('var(--text) 22%, transparent');
+  });
+
+  it('reserves welcome-only clearance for the complete panel on every side', () => {
     const marker = shell.indexOf('/* Keep the entire welcome border/halo');
     const clearance = shell.slice(marker);
     expect(clearance).toContain('max-width: calc(var(--content-width) + 32px)');
@@ -71,10 +89,11 @@ describe('welcome-only ambient color', () => {
     expect(clearance).not.toContain('overflow: visible');
   });
 
-  it('keeps reduced-motion borders static and preserves keyboard focus', () => {
-    expect(composer).toContain('animation: none !important; transform: none;');
+  it('drops motion on the panel when the reader asks for reduced motion', () => {
+    const reduced = shell.slice(shell.indexOf('@media (prefers-reduced-motion: reduce)'));
+    expect(reduced).toContain('.kv-shell .kv-composer-box');
+    expect(reduced).toContain('transition: none');
+    expect(reduced).toContain('transform: none');
     expect(composer).not.toContain('.kv-composer-root:has(.kv-composer-input:focus-visible)');
-    expect(composer).not.toContain('.kv-composer-input-wrap:has(.kv-composer-input:focus-visible)::after');
-    expect(composer).toContain('pointer-events: none');
   });
 });

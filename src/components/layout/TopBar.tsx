@@ -2,7 +2,7 @@ import { memo } from 'react';
 import { Check, ChevronDown, PanelLeftOpen, Shield } from 'lucide-react';
 import { Button, DropdownMenu, MenuItem, Tooltip } from '@/components/ui';
 import { models } from '@/config/models';
-import { normalizeModelSelectionId } from '@/lib/models';
+import { isAutomaticModelId, normalizeModelSelectionId } from '@/lib/models';
 import type { Message } from '@/types/workspace';
 
 type TopBarProps = {
@@ -49,7 +49,9 @@ export const TopBar = memo(function TopBar({
 }: TopBarProps) {
   const normalizedModelId = normalizeModelSelectionId(modelId) ?? modelId;
   const selectedModel = models.find((model) => model.id === normalizedModelId);
-  const activeModelName = selectedModel?.name ?? `${modelId} (unavailable)`;
+  const automaticDefault = isAutomaticModelId(normalizedModelId);
+  const activeModelName =
+    selectedModel?.name ?? (automaticDefault ? 'Kavora' : `${modelId} (unavailable)`);
   return (
     <header
       className="topbar kv-topbar flex min-w-0 shrink-0 items-center justify-between gap-2 bg-[var(--bg)] pt-[env(safe-area-inset-top)]"
@@ -90,7 +92,7 @@ export const TopBar = memo(function TopBar({
             ))}
           </DropdownMenu>
         )}
-        {!selectedModel && (
+        {!selectedModel && !automaticDefault && (
           <span role="status" className="kv-model-unavailable">
             Saved model unavailable; select another model to send.
           </span>
@@ -98,7 +100,7 @@ export const TopBar = memo(function TopBar({
       </div>
       {threadTitle && (
         <span
-          className="topbar-title min-w-0 flex-1 truncate text-center text-sm font-medium text-[var(--text)]"
+          className="topbar-title min-w-0 flex-1 truncate text-center"
           data-testid="topbar-thread-title"
         >
           {threadTitle}

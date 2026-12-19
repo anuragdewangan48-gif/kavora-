@@ -83,8 +83,7 @@ describe('POST /api/chat', () => {
     // initial SSE flush arrives immediately on the response stream.
     const first = await reader.read();
     const firstChunk = new TextDecoder().decode(first.value);
-    // The ready comment is still the very first thing on the wire; the named
-    // wait frame shares that flush or follows it immediately.
+    // The ready comment is still the very first thing on the wire.
     expect(firstChunk.startsWith(': ready\n\n')).toBe(true);
     expect(upstreamCalled).toHaveBeenCalledTimes(1);
 
@@ -93,8 +92,8 @@ describe('POST /api/chat', () => {
         `data: ${JSON.stringify({ choices: [{ delta: { content: '<thought>Check.</thought>Done.' } }] })}\n\ndata: [DONE]\n\n`,
       ),
     );
-    // The answer may arrive after the named-wait frame, so collect frames until
-    // the text shows up instead of assuming it is the very next chunk.
+    // Collect frames until the text shows up instead of assuming it is the
+    // very next chunk.
     let delivered = firstChunk;
     for (let read = 0; read < 4 && !delivered.includes('Done.'); read += 1) {
       const { value, done } = await reader.read();
@@ -103,7 +102,7 @@ describe('POST /api/chat', () => {
     }
     expect(delivered).toContain('Done.');
     expect(delivered).not.toContain('Check.');
-    expect(delivered).toContain('"phase":"waiting"');
+    expect(delivered).not.toContain('"type":"status"');
     await reader.cancel();
   });
 
@@ -155,12 +154,9 @@ describe('POST /api/chat', () => {
         ),
       ),
     );
-    // The turn names its wait before the engine rejects the lane; that progress
-    // frame is the only addition — the failure contract itself is unchanged.
-    expect(events.filter((event) => event.type === 'status')).toEqual([
-      expect.objectContaining({ phase: 'waiting', type: 'status' }),
-    ]);
-    expect(events.filter((event) => event.type !== 'status')).toEqual([
+    // No pre-first-token status frames are emitted: the failed lane reports
+    // only the typed error and the closing done frame.
+    expect(events).toEqual([
       {
         type: 'error',
         code: 'reasoning_unavailable',
@@ -174,7 +170,8 @@ describe('POST /api/chat', () => {
 
   it('uses BYOK headers, forwards user preferences, and streams the live answer', async () => {
     const key = 'unit-test-runtime-key';
-    const answer = '## Example\n\n- Use **exactly** `value`.\n\n> The indentation matters.\n\n---\n\n~~~ts\n  export const value = 42;\n~~~';
+    const answer =
+      '## Example\n\n- Use **exactly** `value`.\n\n> The indentation matters.\n\n---\n\n~~~ts\n  export const value = 42;\n~~~';
     const upstream = mockOpenAIStream(answer);
     vi.stubEnv('OPENAI_API_KEY', 'unused-server-key');
     const events = await readEvents(
@@ -348,9 +345,19 @@ describe('GET /api/health', () => {
     expect(body.status).toBe('ok');
     expect(body.mode).toBe('synthesizer');
     expect(body.models.map((model) => model.id)).toEqual([
-      'glm-5.3', 'nemotron-3-ultra', 'gpt-oss-120b', 'gemini-3.8-flash', 'nemotron-3.5-super-vl',
-      'gpt-oss-20b', 'gemini-3.6-flash', 'gemini-3.5-flash-lite',
-      'nemotron-3.5-lightning', 'qwen-3.8-27b', 'flint-1.1', 'gemma-4-31b', 'llama-3.3-70b',
+      'glm-5.3',
+      'nemotron-3-ultra',
+      'gpt-oss-120b',
+      'gemini-3.8-flash',
+      'nemotron-3.5-super-vl',
+      'gpt-oss-20b',
+      'gemini-3.6-flash',
+      'gemini-3.5-flash-lite',
+      'nemotron-3.5-lightning',
+      'qwen-3.8-27b',
+      'flint-1.1',
+      'gemma-4-31b',
+      'llama-3.3-70b',
       'openrouter-auto-free',
     ]);
     expect(body.models.every((model) => model.contextWindow > 0)).toBe(true);

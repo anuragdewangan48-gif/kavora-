@@ -22,15 +22,17 @@ function readSource(relativePath: string): string {
   return readFileSync(join(process.cwd(), relativePath), 'utf8');
 }
 
-function renderDock(overrides: {
-  streaming?: boolean;
-  extended?: boolean;
-  webSearch?: boolean;
-  onSend?: Mock;
-  onExtendedChange?: Mock;
-  onWebSearchChange?: Mock;
-  onVoiceTranscript?: Mock;
-} = {}) {
+function renderDock(
+  overrides: {
+    streaming?: boolean;
+    extended?: boolean;
+    webSearch?: boolean;
+    onSend?: Mock;
+    onExtendedChange?: Mock;
+    onWebSearchChange?: Mock;
+    onVoiceTranscript?: Mock;
+  } = {},
+) {
   const onSend = overrides.onSend ?? vi.fn(() => true);
   const onExtendedChange = overrides.onExtendedChange ?? vi.fn();
   const onWebSearchChange = overrides.onWebSearchChange ?? vi.fn();
@@ -179,7 +181,9 @@ describe('ComposerDock removed controls stay removed', () => {
     expect(box.textContent).not.toContain('Message Kavora'.repeat(1) + 'Message Kavora');
     // Glow is a decorative pseudo-element, never a card/rim DOM layer.
     expect(container.querySelector('.kv-composer-root')?.children).toHaveLength(1);
-    expect(container.querySelectorAll('.kv-prism-halo, .kv-prism-plasma, .kv-prism-rim')).toHaveLength(0);
+    expect(
+      container.querySelectorAll('.kv-prism-halo, .kv-prism-plasma, .kv-prism-rim'),
+    ).toHaveLength(0);
   });
 });
 
@@ -257,10 +261,14 @@ describe('high-craft contract (curated prism palette, no emojis, scoped classes)
       const source = readSource(file);
       const marker = source.indexOf('/* Welcome aura:');
       const legacy = marker < 0 ? source : source.slice(0, marker);
-      expect(FORBIDDEN_COLOR_PATTERN.test(legacy.replace(/#56b8a8/gi, '').replace(/#d9ae62/gi, '')), file).toBe(false);
+      expect(
+        FORBIDDEN_COLOR_PATTERN.test(legacy.replace(/#56b8a8/gi, '').replace(/#d9ae62/gi, '')),
+        file,
+      ).toBe(false);
       if (marker >= 0) {
         const optics = source.slice(marker);
-        for (const color of optics.match(/#[0-9a-f]{6}/gi) ?? []) expect(palette).toContain(color.toUpperCase());
+        for (const color of optics.match(/#[0-9a-f]{6}/gi) ?? [])
+          expect(palette).toContain(color.toUpperCase());
         for (const color of palette) expect(optics).toContain(color);
       }
     }
@@ -276,13 +284,13 @@ describe('high-craft contract (curated prism palette, no emojis, scoped classes)
     }
   });
 
-  it('uses a transparent typing area with color confined to the welcome perimeter', () => {
+  it('keeps the typing area flat and the surface colourless', () => {
     const css = readSource('src/styles/composer.css');
-    expect(css).toContain("[data-welcome-effects='true']::before");
     expect(css).toContain('background: transparent');
     expect(css).toContain('box-shadow: none');
-    expect(css).toContain('conic-gradient(from var(--kv-composer-angle)');
-    expect(css).toContain('mask-composite: exclude');
+    expect(css).not.toContain('conic-gradient');
+    expect(css).not.toContain('mask-composite');
+    expect(css).not.toContain("[data-welcome-effects='true']");
     expect(css).not.toContain('.kv-prism-rim');
   });
 

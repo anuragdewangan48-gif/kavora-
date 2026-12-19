@@ -23,15 +23,16 @@ export const automaticModels: ModelOption[] = [
   },
 ];
 
-/** Display adapter for legacy surfaces; exact routing uses the central registry. */
-export const models: ModelOption[] = [
-  ...automaticModels,
-  ...MODELS.map((model) => ({
-    id: model.id,
-    name: model.label,
-    badge: model.badge,
-    description: `${model.provider} · ${model.category}`,
-  })),
-];
+/**
+ * Display adapter for the model surfaces. Only the exact registry models are
+ * listed: the retired automatic profiles stay out of every picker so the list
+ * never advertises several "Auto" rows.
+ */
+export const models: ModelOption[] = MODELS.map((model) => ({
+  id: model.id,
+  name: model.label,
+  badge: model.badge,
+  description: `${model.provider} · ${model.category}`,
+}));
 
 export { DEFAULT_MODEL_ID };

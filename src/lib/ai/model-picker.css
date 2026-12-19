@@ -1,1 +1,338 @@
-.kv-model-menu{box-sizing:border-box;width:min(360px,calc(100vw - 24px));min-width:0;max-height:min(74dvh,var(--radix-dropdown-menu-content-available-height,74dvh));overflow-x:hidden;overflow-y:auto;overscroll-behavior:contain;scrollbar-gutter:stable;padding:7px;background:var(--elevated);-webkit-overflow-scrolling:touch;touch-action:pan-y}.kv-model-search{position:sticky;top:-7px;z-index:3;display:block;box-sizing:border-box;width:100%;margin:0 0 7px;padding:10px 12px;border:1px solid var(--hairline);border-radius:10px;background:var(--elevated);color:var(--text);font:inherit;font-size:13px;outline:none;box-shadow:0 4px 12px rgba(0,0,0,.08)}.kv-model-search::placeholder{color:var(--text-faint)}.kv-model-search:focus{border-color:var(--accent);box-shadow:0 0 0 3px color-mix(in srgb,var(--accent) 16%,transparent)}.kv-model-category+.kv-model-category{margin-top:5px;padding-top:5px;border-top:1px solid var(--hairline)}.kv-model-category-title{padding:7px 9px 5px;color:var(--text-faint);font-size:10px;font-weight:650;letter-spacing:.075em;text-transform:uppercase}.kv-model-menu .kv-model-menu-item{display:grid;grid-template-columns:30px minmax(0,1fr) 18px;align-items:center;gap:10px;height:auto;min-height:47px;padding:7px 9px;border-radius:9px;transition:background-color 140ms ease,transform 140ms cubic-bezier(.2,.8,.2,1),box-shadow 140ms ease}.kv-model-menu .kv-model-menu-item:active{transform:scale(.985)}.kv-model-menu .kv-model-menu-item[data-selected=true]{background:color-mix(in srgb,var(--accent) 10%,transparent)}.kv-model-option{display:flex;flex-direction:row;align-items:center;justify-content:space-between;gap:8px;min-width:0}.kv-model-name{overflow:hidden;color:var(--text);font-size:13px;font-weight:520;line-height:18px;text-overflow:ellipsis;white-space:nowrap}.kv-model-badge{display:inline-flex;flex-shrink:0;padding:2px 7px;border:1px solid color-mix(in srgb,var(--hairline) 70%,transparent);border-radius:999px;background:color-mix(in srgb,var(--text) 4%,transparent);color:var(--text-faint);font-size:10px;font-weight:550;line-height:15px;white-space:nowrap}.kv-model-logo,.kv-model-logo-trigger{display:block;width:24px;height:24px;object-fit:contain;flex:none;filter:drop-shadow(0 1px 2px rgba(0,0,0,.5))}[data-theme='light'] .kv-model-logo,[data-theme='light'] .kv-model-logo-trigger,.light .kv-model-logo,.light .kv-model-logo-trigger{filter:drop-shadow(0 1px 1px rgba(0,0,0,.14))}.kv-model-logo-trigger{width:18px;height:18px;opacity:1}.kv-model-menu .kv-model-check{width:16px;height:16px;color:var(--accent)}.kv-model-empty{padding:18px 12px;color:var(--text-faint);font-size:13px;text-align:center}@media(max-width:480px){.kv-model-menu{width:min(360px,calc(100vw - 20px));max-height:min(72dvh,var(--radix-dropdown-menu-content-available-height,72dvh));padding:6px}.kv-model-menu .kv-model-menu-item{min-height:50px}.kv-model-category-title{padding-top:8px}}@media(prefers-reduced-motion:reduce){.kv-model-menu .kv-model-menu-item{transition:none}.kv-model-menu .kv-model-menu-item:active{transform:none}}
+/*
+ * Model picker — a quiet, monochrome list of real models.
+ *
+ * Rules live here (not inline) so the menu keeps one visual language with the
+ * composer: real brand marks drawn as masks, one meta line per row, no
+ * gradients and no decorative colour. Widths are overridden at the
+ * `.kv-menu.kv-model-menu` level because the shell's shared menu sets a
+ * narrower default for command menus.
+ */
+
+.kv-menu.kv-model-menu {
+  box-sizing: border-box;
+  width: 384px;
+  min-width: 0;
+  max-width: calc(100vw - 24px);
+  max-height: min(74dvh, var(--radix-dropdown-menu-content-available-height, 74dvh));
+  padding: 8px;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border: 1px solid var(--hairline);
+  border-radius: 16px;
+  background: var(--elevated);
+  box-shadow: var(--shadow-menu);
+  scrollbar-gutter: stable;
+  -webkit-overflow-scrolling: touch;
+  touch-action: pan-y;
+}
+
+/* Rows scrolling under the pinned search field fade instead of being sliced. */
+.kv-model-head::after {
+  content: '';
+  position: absolute;
+  inset: auto 0 -16px;
+  height: 16px;
+  pointer-events: none;
+  background: linear-gradient(to bottom, var(--elevated), transparent);
+}
+
+/* A short row can sit half outside the scrollport; this keeps the cut soft
+   instead of slicing the next model name in half. It is inert and sticky, so
+   it rests below the last row once the list reaches its end. */
+.kv-model-fade {
+  position: sticky;
+  bottom: -8px;
+  z-index: 2;
+  height: 52px;
+  margin: 0 -8px -8px;
+  pointer-events: none;
+  background: linear-gradient(
+    to bottom,
+    transparent 0%,
+    color-mix(in srgb, var(--elevated) 62%, transparent) 32%,
+    var(--elevated) 82%
+  );
+}
+
+/* Search stays pinned while the catalogue scrolls under it. */
+.kv-model-head {
+  position: sticky;
+  top: -8px;
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: -8px -8px 6px;
+  padding: 10px 10px 9px;
+  border-bottom: 1px solid var(--hairline);
+  border-radius: 16px 16px 0 0;
+  background: var(--elevated);
+}
+
+.kv-model-search-icon {
+  width: 15px;
+  height: 15px;
+  flex: none;
+  color: var(--text-faint);
+  stroke-width: 1.9;
+}
+
+.kv-model-search {
+  box-sizing: border-box;
+  width: 100%;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  outline: none;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+  line-height: 22px;
+  box-shadow: none;
+  appearance: none;
+}
+
+.kv-model-search::placeholder {
+  color: var(--text-faint);
+}
+
+.kv-model-search:focus,
+.kv-model-search:focus-visible {
+  border: 0;
+  outline: none;
+  box-shadow: none;
+}
+
+.kv-model-search::-webkit-search-cancel-button {
+  -webkit-appearance: none;
+  appearance: none;
+}
+
+.kv-model-head:focus-within {
+  border-bottom-color: color-mix(in srgb, var(--text) 18%, var(--hairline));
+}
+
+/* Category groups */
+.kv-model-category + .kv-model-category {
+  margin-top: 6px;
+  padding-top: 2px;
+}
+
+.kv-model-category-title {
+  padding: 8px 8px 4px;
+  color: var(--text-faint);
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.085em;
+  line-height: 16px;
+  text-transform: uppercase;
+}
+
+/* Rows */
+.kv-menu.kv-model-menu .kv-model-menu-item {
+  display: grid;
+  grid-template-columns: 32px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  height: auto;
+  min-height: 54px;
+  padding: 7px 8px;
+  border-radius: 10px;
+  cursor: pointer;
+  transition:
+    background-color 140ms ease,
+    transform 140ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+.kv-menu.kv-model-menu .kv-model-menu-item:hover,
+.kv-menu.kv-model-menu .kv-model-menu-item[data-highlighted] {
+  background: color-mix(in srgb, var(--text) 6%, transparent);
+}
+
+.kv-menu.kv-model-menu .kv-model-menu-item:active {
+  transform: scale(0.99);
+}
+
+.kv-menu.kv-model-menu .kv-model-menu-item[data-selected='true'] {
+  background: color-mix(in srgb, var(--text) 4%, transparent);
+}
+
+.kv-menu.kv-model-menu .kv-model-menu-item[data-selected='true'] .kv-model-name {
+  font-weight: 620;
+}
+
+/* Brand marks are drawn as a mask so one file works in both themes. */
+.kv-model-mark {
+  display: block;
+  width: 100%;
+  height: 100%;
+  background-color: currentColor;
+  -webkit-mask-position: center;
+  mask-position: center;
+  -webkit-mask-repeat: no-repeat;
+  mask-repeat: no-repeat;
+  -webkit-mask-size: contain;
+  mask-size: contain;
+}
+
+.kv-model-mark[data-logo='openai'] {
+  -webkit-mask-image: url('/model-logos/openai.svg');
+  mask-image: url('/model-logos/openai.svg');
+}
+.kv-model-mark[data-logo='gemini'] {
+  -webkit-mask-image: url('/model-logos/gemini.svg');
+  mask-image: url('/model-logos/gemini.svg');
+}
+.kv-model-mark[data-logo='gemma'] {
+  -webkit-mask-image: url('/model-logos/gemma.svg');
+  mask-image: url('/model-logos/gemma.svg');
+}
+.kv-model-mark[data-logo='groq'] {
+  -webkit-mask-image: url('/model-logos/groq.svg');
+  mask-image: url('/model-logos/groq.svg');
+}
+.kv-model-mark[data-logo='meta'] {
+  -webkit-mask-image: url('/model-logos/meta.svg');
+  mask-image: url('/model-logos/meta.svg');
+}
+.kv-model-mark[data-logo='nvidia'] {
+  -webkit-mask-image: url('/model-logos/nvidia.svg');
+  mask-image: url('/model-logos/nvidia.svg');
+}
+.kv-model-mark[data-logo='openrouter'] {
+  -webkit-mask-image: url('/model-logos/openrouter.svg');
+  mask-image: url('/model-logos/openrouter.svg');
+}
+.kv-model-mark[data-logo='qwen'] {
+  -webkit-mask-image: url('/model-logos/qwen.svg');
+  mask-image: url('/model-logos/qwen.svg');
+}
+.kv-model-mark[data-logo='zai'] {
+  -webkit-mask-image: url('/model-logos/zai.svg');
+  mask-image: url('/model-logos/zai.svg');
+}
+.kv-model-mark[data-logo='kavora'] {
+  -webkit-mask-image: url('/model-logos/kavora.svg');
+  mask-image: url('/model-logos/kavora.svg');
+}
+
+.kv-model-mark-tile {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  flex: none;
+  border: 1px solid var(--hairline);
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--text) 5%, transparent);
+  color: var(--text);
+}
+
+.kv-model-mark-tile .kv-model-mark {
+  width: 17px;
+  height: 17px;
+}
+
+/* The composer trigger is the same mark at the same optical size; the
+   two-class selector beats the generic `width: 100%` mask rule. */
+.kv-model-mark.kv-composer-model-mark {
+  width: 17px;
+  height: 17px;
+}
+
+.kv-model-option {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.kv-model-name {
+  overflow: hidden;
+  color: var(--text);
+  font-size: 13.5px;
+  font-weight: 520;
+  letter-spacing: -0.005em;
+  line-height: 19px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.kv-model-meta {
+  overflow: hidden;
+  color: var(--text-muted);
+  font-size: 11.5px;
+  font-weight: 450;
+  line-height: 16px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.kv-model-tail {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  min-width: 18px;
+}
+
+.kv-model-badge {
+  display: inline-flex;
+  flex-shrink: 0;
+  padding: 2px 7px;
+  border: 1px solid var(--hairline);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--text-faint);
+  font-size: 10.5px;
+  font-weight: 550;
+  letter-spacing: 0.01em;
+  line-height: 15px;
+  white-space: nowrap;
+}
+
+.kv-menu.kv-model-menu .kv-model-check {
+  width: 16px;
+  height: 16px;
+  flex: none;
+  color: var(--text);
+}
+
+.kv-model-empty {
+  padding: 22px 12px;
+  color: var(--text-faint);
+  font-size: 13px;
+  text-align: center;
+}
+
+@media (max-width: 480px) {
+  .kv-menu.kv-model-menu {
+    width: min(384px, calc(100vw - 16px));
+    max-height: min(70dvh, var(--radix-dropdown-menu-content-available-height, 70dvh));
+    padding: 6px;
+  }
+
+  .kv-model-head {
+    top: -6px;
+    margin: -6px -6px 6px;
+    padding: 10px 10px 8px;
+    border-radius: 14px 14px 0 0;
+  }
+
+  .kv-menu.kv-model-menu .kv-model-menu-item {
+    min-height: 56px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .kv-menu.kv-model-menu .kv-model-menu-item {
+    transition: none;
+  }
+
+  .kv-menu.kv-model-menu .kv-model-menu-item:active {
+    transform: none;
+  }
+}
