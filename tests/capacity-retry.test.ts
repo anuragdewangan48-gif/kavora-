@@ -212,7 +212,8 @@ describe('a busy model is waited out, not surfaced', () => {
       createChatStream(pinnedGlmRequest(), { fetchImpl: upstream }),
     );
 
-    expect(upstream).toHaveBeenCalledTimes(2);
+    // Pinned models do not replay the whole chain after a terminal 429.
+    expect(upstream).toHaveBeenCalledTimes(1);
     expect(events).toContainEqual(
       expect.objectContaining({ type: 'error', code: 'provider_quota' }),
     );

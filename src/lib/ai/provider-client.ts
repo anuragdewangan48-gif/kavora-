@@ -1839,6 +1839,8 @@ export interface ProviderStreamOptions {
   structuredOutput?: boolean;
   thinkingLevel?: 'minimal' | 'low' | 'high';
   firstChunkMs?: number;
+  /** Absolute first-answer deadline shared across retries; raw SSE pings cannot extend it. */
+  firstVisibleDeadline?: number;
   noRetry?: boolean;
   /**
    * Total time this attempt may spend waiting out capacity (HTTP 429) before
@@ -2003,7 +2005,43 @@ export function extractFinishReason(
   return 'other';
 }
 
+/** Bound selected-model startup independently of upstream heartbeats and retry waits. */
 export async function* streamProvider(
+  connection: Connection,
+  messages: Message[],
+  signal?: AbortSignal,
+  options: ProviderStreamOptions = {},
+): AsyncGenerator<string> {
+  if (options.firstVisibleDeadline === undefined) {
+    yield* streamProviderAttempt(connection, messages, signal, options);
+    return;
+  }
+  const remaining = options.firstVisibleDeadline - Date.now();
+  if (remaining <= 0) {
+    throw new DOMException('The selected model did not start answering in time.', 'TimeoutError');
+  }
+  const deadline = new AbortController();
+  const combined = signal ? AbortSignal.any([signal, deadline.signal]) : deadline.signal;
+  const timer = setTimeout(() => {
+    deadline.abort(new DOMException('The selected model did not start answering in time.', 'TimeoutError'));
+  }, remaining);
+  try {
+    for await (const chunk of streamProviderAttempt(connection, messages, combined, {
+      ...options,
+      onToolCall: (calls) => {
+        if (calls.length > 0) clearTimeout(timer);
+        options.onToolCall?.(calls);
+      },
+    })) {
+      if (chunk.trim()) clearTimeout(timer);
+      yield chunk;
+    }
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function* streamProviderAttempt(
   connection: Connection,
   messages: Message[],
   signal?: AbortSignal,

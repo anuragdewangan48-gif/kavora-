@@ -34,6 +34,26 @@ function createSseStream(chunks: string[], delayMs = 0) {
 }
 
 describe('Network & runtime reliability hardening', () => {
+  it.each(['glm-5.3', 'gemini-3.6-flash'])('does not silently resubmit a terminal failure for %s', async (modelId) => {
+    const errors: WorkspaceError[] = [];
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async () =>
+      new Response(createSseStream([
+        'data: {"type":"error","code":"timeout","message":"The selected model did not start answering in time."}\n\n',
+        'data: {"type":"done"}\n\n',
+      ]), { status: 200, headers: { 'Content-Type': 'text/event-stream' } }),
+    );
+    const { result } = renderHook(() => useWorkspace({ transport: 'sse', sync: false, onError: (error) => errors.push(error) }));
+    await waitFor(() => expect(result.current.ready).toBe(true));
+    act(() => { result.current.setState((state) => ({ ...state, modelId })); });
+    await act(async () => { expect(result.current.send('Hello', false)).toBe(true); });
+    await waitFor(() => expect(result.current.streaming).toBe(false));
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(errors).toHaveLength(1);
+    const last = result.current.state.conversations[result.current.state.activeId!]?.at(-1);
+    expect(last?.status).toBe('error');
+    expect(last?.error?.code).toBe('timeout');
+  });
+
   afterEach(() => {
     vi.useRealTimers();
     vi.unstubAllEnvs();

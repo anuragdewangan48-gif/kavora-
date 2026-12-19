@@ -422,7 +422,7 @@ export function resolveProviderConnection(
     if (config?.upstreamModel && config.upstreamModel !== selected.apiModelId) return undefined;
     if (byok) return { provider, apiKey: byok, model: selected.apiModelId };
     if (!allowServerProviders) return undefined;
-    const apiKey = process.env[providers[provider].env]?.trim();
+    const apiKey = providerApiKeys(providers[provider].env)[0];
     return apiKey ? { provider, apiKey, model: selected.apiModelId } : undefined;
   }
   if (selected && !config?.apiKey?.trim() && allowServerProviders) {
@@ -3209,7 +3209,21 @@ export function createChatStream(
                 const firstChunkMs = passHasNativePdf
                   ? PDF_FIRST_CHUNK_TIMEOUT_MS
                   : plan.firstTokenMs;
+                // Share a wall-clock startup budget across credentials for this
+                // exact model. Research, attachments and connected tools retain
+                // their dedicated budgets. Pings and hidden thinking do not
+                // count as an answer.
+                const firstVisibleDeadline =
+                  pinnedModel &&
+                  !request.webSearch &&
+                  !kirPromotedSearch &&
+                  !request.attachments?.length &&
+                  !requiredPlugin &&
+                  !options.pluginTools?.length
+                    ? Date.now() + (request.extendedThinking ? 90_000 : 30_000)
+                    : undefined;
                 const speedOptions = {
+                  firstVisibleDeadline,
                   thinkingLevel: plan.thinkingLevel,
                   firstChunkMs,
                   noRetry: plan.tier === 'fast',
@@ -3581,6 +3595,7 @@ export function createChatStream(
                   if (
                     outcome.status === 'failed' &&
                     outcome.retryChain &&
+                    !pinnedModel &&
                     !passHasNativePdf &&
                     !abortController.signal.aborted
                   ) {

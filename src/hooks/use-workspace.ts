@@ -11,6 +11,7 @@ import { estimateMessagesTokens, estimateTokens } from '@/lib/token-estimator';
 import {
   DEFAULT_AUTOMATIC_MODEL_ID,
   isModelSelectionAvailable,
+  isExplicitCatalogModelId,
   normalizeModelSelectionId,
 } from '@/lib/models';
 import {
@@ -1469,6 +1470,8 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
       // once, and only a second failure surfaces the retryable error card.
       let pendingSilentRetry = false;
       const canSilentRetry = () =>
+        // The server already exhausted this selected model's retry budget.
+        !isExplicitCatalogModelId(modelId) &&
         !isSilentRetry &&
         !webSearch &&
         !deepResearch &&
