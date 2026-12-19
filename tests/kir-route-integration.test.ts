@@ -128,7 +128,8 @@ describe('KIR in normal chat', () => {
     const fetchMock = vi.fn<typeof fetch>(async (input) => {
       const url = String(input);
       if (url.startsWith(TAVILY)) throw new Error('search must not run');
-      if (url.includes('api.openai.com')) return sseAnswer('A salt is random data added before hashing.');
+      if (url.includes('api.openai.com'))
+        return sseAnswer('A salt is random data added before hashing.');
       throw new Error(`Unexpected outbound request: ${url}`);
     });
     vi.stubGlobal('fetch', fetchMock);
@@ -158,18 +159,24 @@ describe('KIR in normal chat', () => {
     vi.stubGlobal('fetch', fetchMock);
 
     const events = await readEvents(
-      await POST(chatRequest({ messages: [{ role: 'user', content: 'Is Java better?' }], modelId: 'kavora' })),
+      await POST(
+        chatRequest({
+          messages: [{ role: 'user', content: 'Is Java better?' }],
+          modelId: 'kavora',
+        }),
+      ),
     );
     const text = events
       .filter((event) => event.type === 'delta' || event.type === 'text_delta')
       .map((event) => event.content ?? '')
       .join('');
     expect(text.length).toBeGreaterThan(20);
-    expect(text).toMatch(/one detail|which option|use case|constraint/i);
+    expect(text).toMatch(/which criteria/i);
     expect(
       fetchMock.mock.calls.filter(
         ([url]) =>
-          !String(url).startsWith('http://127.0.0.1') && !String(url).startsWith('http://localhost'),
+          !String(url).startsWith('http://127.0.0.1') &&
+          !String(url).startsWith('http://localhost'),
       ),
     ).toHaveLength(0);
     expect(events.at(-1)?.type).toBe('done');
@@ -188,7 +195,12 @@ describe('KIR in normal chat', () => {
     vi.stubGlobal('fetch', fetchMock);
 
     await readEvents(
-      await POST(chatRequest({ messages: [{ role: 'user', content: 'What is 18.5% of 240?' }], modelId: 'kavora' })),
+      await POST(
+        chatRequest({
+          messages: [{ role: 'user', content: 'What is 18.5% of 240?' }],
+          modelId: 'kavora',
+        }),
+      ),
     );
     // The verified calculator output is present in the model's grounding.
     expect(upstreamBody).toContain('44.4');
@@ -255,7 +267,8 @@ describe('KIR in normal chat', () => {
     const fetchMock = vi.fn<typeof fetch>(async (input) => {
       const url = String(input);
       if (url.startsWith(TAVILY)) throw new Error('search must not run for a repository review');
-      if (url.includes('api.openai.com')) return sseAnswer('No connected repository was accessible.');
+      if (url.includes('api.openai.com'))
+        return sseAnswer('No connected repository was accessible.');
       if (url.includes('api.github.com')) {
         return new Response('{}', { status: 401, headers: { 'content-type': 'application/json' } });
       }

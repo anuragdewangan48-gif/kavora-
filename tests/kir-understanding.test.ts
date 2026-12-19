@@ -74,9 +74,7 @@ describe('KIR Engine 1 — understanding', () => {
     // they already sent, and it answered with a clarifying question instead of
     // reading it. An attachment-bearing turn is never clarified on deixis alone.
     for (const text of ['What is on this whiteboard?', 'What does this show?']) {
-      const intent = understandTurn(
-        input({ text, hasAttachments: true, hasImages: true }),
-      );
+      const intent = understandTurn(input({ text, hasAttachments: true, hasImages: true }));
       expect(intent.ambiguity).not.toBe('needs_clarification');
       expect(intent.needsVision).toBe(true);
     }
@@ -84,6 +82,36 @@ describe('KIR Engine 1 — understanding', () => {
     expect(understandTurn(input({ text: 'What does this show?' })).ambiguity).toBe(
       'needs_clarification',
     );
+  });
+
+  it('asks what to help with on a first, targetless action turn', () => {
+    const intent = understandTurn(input({ text: 'help me' }));
+    expect(intent.ambiguity).toBe('needs_clarification');
+    expect(intent.ambiguityReason).toBe('action');
+  });
+
+  it('continues an existing thread instead of clarifying a short follow-up', () => {
+    // The reported bug: "Plz help me" after an exchange was answered with a
+    // fixed question that ignored the thread ("which option, use case or
+    // constraint should I optimise for?"). With history the model answers.
+    for (const text of ['Plz help me', 'fix it', 'review this', 'check it']) {
+      const intent = understandTurn(
+        input({
+          text,
+          messages: [
+            { role: 'user', content: 'Hi' },
+            { role: 'assistant', content: 'Hello! How can I help you today?' },
+            { role: 'user', content: text },
+          ],
+        }),
+      );
+      expect(intent.ambiguity, text).not.toBe('needs_clarification');
+    }
+  });
+
+  it('names the reason a clarification is needed', () => {
+    expect(understandTurn(input({ text: 'Is Java better?' })).ambiguityReason).toBe('comparison');
+    expect(understandTurn(input({ text: 'What does this show?' })).ambiguityReason).toBe('deixis');
   });
 
   it('does not plan retrieval for stable knowledge or conversation', () => {
@@ -137,8 +165,9 @@ describe('KIR Engine 1 — understanding', () => {
         .category,
     ).toBe('document_analysis');
     expect(
-      understandTurn(input({ text: 'What is in this picture?', hasAttachments: true, hasImages: true }))
-        .category,
+      understandTurn(
+        input({ text: 'What is in this picture?', hasAttachments: true, hasImages: true }),
+      ).category,
     ).toBe('image_analysis');
   });
 });
@@ -151,7 +180,9 @@ describe('KIR Engine 2 — capability registry', () => {
     );
     expect(MODEL_CAPABILITIES).toHaveLength(expected);
     // No duplicated capability id, so telemetry is unambiguous.
-    expect(new Set(MODEL_CAPABILITIES.map((entry) => entry.id)).size).toBe(MODEL_CAPABILITIES.length);
+    expect(new Set(MODEL_CAPABILITIES.map((entry) => entry.id)).size).toBe(
+      MODEL_CAPABILITIES.length,
+    );
   });
 
   it('encodes vision and reasoning exactly as the provider client documents them', () => {
@@ -165,7 +196,9 @@ describe('KIR Engine 2 — capability registry', () => {
   });
 
   it('refuses to satisfy a requirement the lane does not document', () => {
-    const groq = MODEL_CAPABILITIES.find((lane) => lane.provider === 'groq' && !lane.supportsVision)!;
+    const groq = MODEL_CAPABILITIES.find(
+      (lane) => lane.provider === 'groq' && !lane.supportsVision,
+    )!;
     expect(
       laneSatisfiesRequirements(groq, {
         vision: true,
@@ -206,7 +239,10 @@ describe('KIR Engine 2 — capability registry', () => {
     const turn = input({
       text: 'Prove that every finite integral domain is a field.',
       extendedThinking: true,
-      env: (key) => (key === 'OPENAI_API_KEY' || key === 'ANTHROPIC_API_KEY' || key === 'GEMINI_API_KEY' ? 'x' : undefined),
+      env: (key) =>
+        key === 'OPENAI_API_KEY' || key === 'ANTHROPIC_API_KEY' || key === 'GEMINI_API_KEY'
+          ? 'x'
+          : undefined,
     });
     const route = selectRoute({
       intent: understandTurn(turn),
@@ -287,14 +323,20 @@ describe('KIR Engine 3 — planning bounds', () => {
         searchConfigured: true,
       },
     });
-    const plan = buildPlan({ intent, route, tools: route.tools.filter((tool) => tool.tool !== 'query_knowledge_index') });
+    const plan = buildPlan({
+      intent,
+      route,
+      tools: route.tools.filter((tool) => tool.tool !== 'query_knowledge_index'),
+    });
     expect(plan.strategy).toBe('direct');
     expect(plan.steps.every((step) => step.tool === undefined)).toBe(true);
     expect(plan.budget.maxToolCalls).toBe(0);
   });
 
   it('bounds every plan: step ceiling, tool ceiling and a wall clock', () => {
-    const turn = input({ text: 'Research the latest AI regulation news and compare US, EU and India positions.' });
+    const turn = input({
+      text: 'Research the latest AI regulation news and compare US, EU and India positions.',
+    });
     const intent = understandTurn(turn);
     const route = selectRoute({
       intent,

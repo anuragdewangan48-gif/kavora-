@@ -67,6 +67,9 @@ export type KirAmbiguity =
   /** Cannot be answered without the user choosing what they meant. */
   | 'needs_clarification';
 
+/** What a clarification turn is missing; drives which fixed question is asked. */
+export type KirClarificationReason = 'deixis' | 'comparison' | 'action';
+
 /** Whether the answer depends on information outside the model. */
 export type KirEvidenceNeed = 'none' | 'optional' | 'required';
 
@@ -81,6 +84,8 @@ export interface KirIntent {
   ambiguity: KirAmbiguity;
   /** Short, user-safe note naming what is missing (only for underspecified turns). */
   ambiguityNote?: string;
+  /** Which fixed clarification the runtime may ask, when it decides to ask one. */
+  ambiguityReason?: KirClarificationReason;
   evidenceNeed: KirEvidenceNeed;
   /** The information may have changed since training — freshness matters. */
   needsFreshness: boolean;
@@ -194,7 +199,9 @@ export type KirExecutionState =
   | 'CANCELLED';
 
 /** Legal lifecycle edges. Every transition is validated against this table. */
-export const KIR_STATE_TRANSITIONS: Readonly<Record<KirExecutionState, readonly KirExecutionState[]>> = {
+export const KIR_STATE_TRANSITIONS: Readonly<
+  Record<KirExecutionState, readonly KirExecutionState[]>
+> = {
   RECEIVED: ['UNDERSTOOD', 'FAILED', 'CANCELLED'],
   UNDERSTOOD: ['ROUTED', 'FAILED', 'CANCELLED'],
   ROUTED: ['PLANNED', 'FAILED', 'CANCELLED'],
@@ -278,7 +285,14 @@ export interface KirEvidenceSource {
   /** When the runtime retrieved it. */
   retrievedAt: string;
   /** Authority tier from the existing evidence-quality scorer. */
-  authority: 'primary-official' | 'academic-dataset' | 'standards-body' | 'reputable-technical' | 'encyclopedic' | 'community' | 'unknown';
+  authority:
+    | 'primary-official'
+    | 'academic-dataset'
+    | 'standards-body'
+    | 'reputable-technical'
+    | 'encyclopedic'
+    | 'community'
+    | 'unknown';
   /** 0..1 relevance to the query. */
   relevance: number;
   /** 0..1 freshness for this turn's freshness requirement. */
@@ -442,9 +456,19 @@ export const KIR_PROGRESS_TEXT: Readonly<Record<KirProgressStage, string>> = Obj
   composing: 'Preparing your answer',
 });
 
-/** Fixed, question-free clarifications the runtime may ask. */
-export const KIR_CLARIFICATION_FALLBACK =
-  'I can answer that, but one detail changes the answer materially: which option, use case or constraint should I optimise for?';
+/**
+ * Fixed clarifications the runtime may ask instead of guessing.
+ *
+ * One sentence per reason: a pronoun with no referent, a comparison with no
+ * criterion, and an action verb with no target are different problems, and the
+ * same generic question reads as a non-answer to all three.
+ */
+export const KIR_CLARIFICATIONS: Readonly<Record<KirClarificationReason, string>> = Object.freeze({
+  deixis:
+    "Which one do you mean? Share the name or a line of context and I'll continue from there.",
+  comparison: 'Which criteria should decide it - speed, cost, quality, or something else?',
+  action: 'What would you like help with? A short description or the text itself is enough.',
+});
 
 /** Narrow an unknown stage name to the fixed vocabulary. */
 export function isKirProgressStage(value: unknown): value is KirProgressStage {
@@ -458,7 +482,9 @@ export interface KirRunOptions {
   /** Injected page reader, matching the engine's testing seam. */
   pageReader?: import('@/server/search/page-reader').PageReader;
   /** Injected search runner; defaults to the real Tavily-backed search. */
-  search?: (query: string) => Promise<{ ok: true; sources: WebSource[] } | { ok: false; code: string }>;
+  search?: (
+    query: string,
+  ) => Promise<{ ok: true; sources: WebSource[] } | { ok: false; code: string }>;
 }
 
 export interface KirExecutionOutcome {

@@ -17,6 +17,7 @@ import type {
   KirComplexity,
   KirEvidenceNeed,
   KirIntent,
+  KirClarificationReason,
   KirOutputShape,
   KirTaskCategory,
   KirTurnInput,
@@ -46,7 +47,8 @@ const COMPARISON_PATTERN =
 const STEPS_PATTERN =
   /\b(?:how (?:do|can|should) i|how to|steps? (?:to|for)|walk me through|tutorial|guide (?:me|to)|set ?up|install|configure|deploy|migrat(?:e|ion)|teach me)\b/i;
 
-const LIST_PATTERN = /\b(?:list|enumerate|name (?:the|some|five|three|ten)|give me (?:\d+|a few) (?:examples|ideas|options|ways)|examples of|bullet points)\b/i;
+const LIST_PATTERN =
+  /\b(?:list|enumerate|name (?:the|some|five|three|ten)|give me (?:\d+|a few) (?:examples|ideas|options|ways)|examples of|bullet points)\b/i;
 
 const CODE_PATTERN =
   /\b(?:code|function|class|component|hook|script|bug|error|exception|stack trace|typescript|javascript|python|sql|regex|api endpoint|refactor|unit test|compile)\b/i;
@@ -136,9 +138,10 @@ function isBareComparative(text: string, speed: SpeedClassification): boolean {
   if (speed.isFollowUp) return false;
   const bare = BARE_COMPARATIVE_PATTERN.test(text.trim());
   if (!bare) return false;
-  return !COMPARATIVE_CRITERION_PATTERN.test(
-    text.replace(BARE_COMPARATIVE_PATTERN, ''),
-  ) && !/\b(?:than|vs\.?|versus|or)\b/i.test(text);
+  return (
+    !COMPARATIVE_CRITERION_PATTERN.test(text.replace(BARE_COMPARATIVE_PATTERN, '')) &&
+    !/\b(?:than|vs\.?|versus|or)\b/i.test(text)
+  );
 }
 
 /** Categories in priority order; the first match with a real signal wins. */
@@ -198,7 +201,8 @@ function detectAmbiguity(
   category: KirTaskCategory,
   speed: SpeedClassification,
   hasAttachments: boolean,
-): { ambiguity: KirAmbiguity; note?: string } {
+  hasHistory: boolean,
+): { ambiguity: KirAmbiguity; note?: string; reason?: KirClarificationReason } {
   if (speed.instantKind || category === 'conversation') return { ambiguity: 'none' };
 
   // A pronoun-only turn with no conversation to lean on has nothing to resolve.
@@ -218,6 +222,7 @@ function detectAmbiguity(
     return {
       ambiguity: 'needs_clarification',
       note: 'The request refers to something not present in this conversation.',
+      reason: 'deixis',
     };
   }
 
@@ -226,21 +231,32 @@ function detectAmbiguity(
     const subject = bare[1]!.trim();
     const remainder = text.replace(bare[0], '');
     const hasCriterion =
-      COMPARATIVE_CRITERION_PATTERN.test(remainder) || /\bfor\b.*\b(?:use|project|team|job|app)\b/i.test(text);
+      COMPARATIVE_CRITERION_PATTERN.test(remainder) ||
+      /\bfor\b.*\b(?:use|project|team|job|app)\b/i.test(text);
     // "Is Java better than Python?" names both sides; that is answerable.
     const namesBothSides = /\b(?:than|vs\.?|versus|or)\b/i.test(text);
     if (subject.length >= 2 && !hasCriterion && !namesBothSides && !speed.isFollowUp) {
       return {
         ambiguity: 'needs_clarification',
         note: 'The comparison has no criterion, so "better" cannot be evaluated yet.',
+        reason: 'comparison',
       };
     }
   }
 
-  if (speed.wordCount <= 3 && /\b(?:fix|solve|help|improve|review|check)\b/i.test(text)) {
+  // "help me" / "fix it" in a thread that already has an answer is a request
+  // to continue that thread, not a blank prompt: the model has the prior turn to
+  // work from. Only a first turn with no target is genuinely unanswerable, and a
+  // fixed question would otherwise drop the context the user just built.
+  if (
+    !hasHistory &&
+    speed.wordCount <= 3 &&
+    /\b(?:fix|solve|help|improve|review|check)\b/i.test(text)
+  ) {
     return {
       ambiguity: 'needs_clarification',
       note: 'The request names an action but no target.',
+      reason: 'action',
     };
   }
 
@@ -251,7 +267,10 @@ function detectAmbiguity(
     /^(?:tell me about|thoughts on|what about|anything on)\b/i.test(text) &&
     !/[,:]/.test(text)
   ) {
-    return { ambiguity: 'underspecified', note: 'The topic is broad; the answer will pick a scope.' };
+    return {
+      ambiguity: 'underspecified',
+      note: 'The topic is broad; the answer will pick a scope.',
+    };
   }
 
   return { ambiguity: 'none' };
@@ -306,12 +325,18 @@ export function understandTurn(input: KirTurnInput): KirIntent {
     category === 'image_analysis' ||
     category === 'conversation'
   ) {
-    evidenceNeed = needsFreshness && category !== 'coding' && category !== 'conversation'
-      ? 'optional'
-      : 'none';
+    evidenceNeed =
+      needsFreshness && category !== 'coding' && category !== 'conversation' ? 'optional' : 'none';
   }
 
-  const { ambiguity, note } = detectAmbiguity(text, category, speed, input.hasAttachments);
+  const hasHistory = input.messages.some(
+    (message) => message.role === 'assistant' && message.content.trim().length > 0,
+  );
+  const {
+    ambiguity,
+    note,
+    reason: ambiguityReason,
+  } = detectAmbiguity(text, category, speed, input.hasAttachments, hasHistory);
   const wordCount = speed.wordCount;
   const output = outputShapeFor(category, text, wordCount);
 
@@ -324,9 +349,7 @@ export function understandTurn(input: KirTurnInput): KirIntent {
     input.hasAttachments && (category === 'document_analysis' || category === 'image_analysis');
 
   const needsTools =
-    category === 'mathematics' ||
-    category === 'coding' ||
-    evidenceNeed === 'required';
+    category === 'mathematics' || category === 'coding' || evidenceNeed === 'required';
 
   return {
     text,
@@ -336,6 +359,7 @@ export function understandTurn(input: KirTurnInput): KirIntent {
     output,
     ambiguity,
     ...(note ? { ambiguityNote: note } : {}),
+    ...(ambiguityReason ? { ambiguityReason } : {}),
     evidenceNeed,
     needsFreshness,
     risk: riskOf(text),
@@ -357,7 +381,10 @@ export function understandTurn(input: KirTurnInput): KirIntent {
  */
 export function shouldAutoRetrieve(
   intent: KirIntent,
-  input: Pick<KirTurnInput, 'webSearch' | 'searchConfigured' | 'hasConnectedAppTurn' | 'hasAttachments'>,
+  input: Pick<
+    KirTurnInput,
+    'webSearch' | 'searchConfigured' | 'hasConnectedAppTurn' | 'hasAttachments'
+  >,
 ): boolean {
   if (input.webSearch) return false;
   if (!input.searchConfigured) return false;

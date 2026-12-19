@@ -79,7 +79,11 @@ describe('configured provider selection and surfaced failures', () => {
     [401, 'provider_auth', 'Gemini rejected the API key.'],
     [403, 'provider_auth', 'Gemini rejected the API key.'],
     [404, 'provider_model', 'The model gemini-3.8-flash is not available for this key.'],
-    [429, 'provider_quota', 'Gemini 3.8 Flash is at capacity right now. Try again in a moment, or switch models.'],
+    [
+      429,
+      'provider_quota',
+      'Gemini 3.8 Flash is at capacity right now. Try again in a moment, or switch models.',
+    ],
   ] as const)(
     'maps Gemini HTTP %s to a safe error without synthesizing',
     async (status, code, message) => {
@@ -570,5 +574,51 @@ describe('Deep Reasoning failover eligibility', () => {
     ).toHaveLength(2);
     expect(upstream.mock.calls.some(([url]) => String(url).includes('api.openai.com'))).toBe(false);
     expect(events.some((event) => event.type === 'error')).toBe(false);
+  });
+});
+
+describe('short follow-ups keep their thread', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('answers a targetless follow-up with the model instead of a fixed question', async () => {
+    vi.stubEnv('KAVORA_KIR', 'on');
+    const upstream = vi.fn<typeof fetch>(async () =>
+      sseResponse([textFrame('Sure - what would you like me to look at first?')]),
+    );
+    vi.stubGlobal('fetch', upstream);
+
+    const events = await drain(
+      createChatStream(
+        request([
+          { role: 'user', content: 'Hi' },
+          { role: 'assistant', content: 'Hello! How can I help you today?' },
+          { role: 'user', content: 'Plz help me' },
+        ]),
+        { intelligenceRuntime: true },
+      ),
+    );
+
+    expect(upstream).toHaveBeenCalled();
+    expect(textOf(events)).toContain('what would you like me to look at first');
+    expect(textOf(events)).not.toMatch(/which option, use case or constraint/i);
+  });
+
+  it('still asks its own fixed question when a first turn names no target', async () => {
+    vi.stubEnv('KAVORA_KIR', 'on');
+    const upstream = vi.fn<typeof fetch>(async () => sseResponse([textFrame('ignored')]));
+    vi.stubGlobal('fetch', upstream);
+
+    const events = await drain(
+      createChatStream(request([{ role: 'user', content: 'help me' }]), {
+        intelligenceRuntime: true,
+      }),
+    );
+
+    expect(textOf(events)).toBe(
+      'What would you like help with? A short description or the text itself is enough.',
+    );
+    expect(upstream).not.toHaveBeenCalled();
   });
 });

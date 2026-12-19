@@ -29,7 +29,7 @@ import { KirStateMachine, canTransition, defaultSearchRunner, executePlan } from
 import { logKirTurn, recordKirTurn } from './observability';
 import { selectRoute } from './registry';
 import { shouldAutoRetrieve, understandTurn } from './understanding';
-import { KIR_CLARIFICATION_FALLBACK } from './contracts';
+import { KIR_CLARIFICATIONS } from './contracts';
 import type {
   KirDecision,
   KirEvidenceSet,
@@ -173,7 +173,10 @@ function telemetryFor(input: {
  * the engine already uses, never authored by a model: a tool call the runtime
  * cannot construct with confidence is simply not run.
  */
-export function resolveStepInputs(intent: KirIntent, plan: KirPlan): Record<string, Record<string, unknown>> {
+export function resolveStepInputs(
+  intent: KirIntent,
+  plan: KirPlan,
+): Record<string, Record<string, unknown>> {
   const inputs: Record<string, Record<string, unknown>> = {};
   for (const step of toolSteps(plan)) {
     if (step.tool === 'calculate_and_verify') {
@@ -245,7 +248,10 @@ export function extractSharedUrl(text: string): string | undefined {
  * would either fail validation (wasting budget) or, worse, be invoked with a
  * guessed argument. The composer step is always kept.
  */
-export function pruneUnrunnableSteps(plan: KirPlan, stepInputs: Record<string, Record<string, unknown>>): KirPlan {
+export function pruneUnrunnableSteps(
+  plan: KirPlan,
+  stepInputs: Record<string, Record<string, unknown>>,
+): KirPlan {
   const runnable = plan.steps.filter((step) => {
     if (!step.tool) return true;
     if (step.tool === 'web_search' || step.tool === 'page_read') return true;
@@ -322,11 +328,22 @@ function immediateOutcome(
   logKirTurn(telemetry, options.logSink);
   return {
     decision,
-    execution: { results: [], sources: [], pages: [], state: 'COMPLETED', cancelled: false, failureReasons: [] },
+    execution: {
+      results: [],
+      sources: [],
+      pages: [],
+      state: 'COMPLETED',
+      cancelled: false,
+      failureReasons: [],
+    },
     evidence: emptyEvidence(input.latestUserText),
-    brief: ambiguous ? '' : composeBrief({ intent: decision.intent, route: decision.route, plan: decision.plan }),
+    brief: ambiguous
+      ? ''
+      : composeBrief({ intent: decision.intent, route: decision.route, plan: decision.plan }),
     disclosure: null,
-    directAnswer: ambiguous ? KIR_CLARIFICATION_FALLBACK : null,
+    directAnswer: ambiguous
+      ? KIR_CLARIFICATIONS[decision.intent.ambiguityReason ?? 'action']
+      : null,
     progress: [],
     state: 'COMPLETED',
     telemetry,
@@ -394,7 +411,10 @@ export async function runKirTurn(
 ): Promise<KirTurnOutcome> {
   const prepared = prepareKirTurn(input, options);
   if (prepared.outcome) return prepared.outcome;
-  return executeKirDecision(input, prepared.decision, { ...options, stepInputs: prepared.stepInputs });
+  return executeKirDecision(input, prepared.decision, {
+    ...options,
+    stepInputs: prepared.stepInputs,
+  });
 }
 
 /**
@@ -425,9 +445,14 @@ export async function executeKirDecision(
   });
 
   const liveIntelligence = execution.results
-    .filter((result) => result.capabilityId === 'tool:fetch_live_intelligence' && result.status === 'succeeded')
+    .filter(
+      (result) =>
+        result.capabilityId === 'tool:fetch_live_intelligence' && result.status === 'succeeded',
+    )
     .map((result) => result.output)
-    .filter((output): output is NonNullable<typeof output> => Boolean(output)) as import('@/server/tools/live-intelligence').LiveIntelligenceResult[];
+    .filter((output): output is NonNullable<typeof output> =>
+      Boolean(output),
+    ) as import('@/server/tools/live-intelligence').LiveIntelligenceResult[];
 
   const evidence = buildEvidenceSet({
     intent: decision.intent,
@@ -452,10 +477,10 @@ export async function executeKirDecision(
   // required work failed, or whose evidence is unusable, gets exactly one.
   const disclosure = cancelled
     ? null
-    : disclosureSentence({ intent: decision.intent, evidence, cancelled }) ??
+    : (disclosureSentence({ intent: decision.intent, evidence, cancelled }) ??
       (state === 'PARTIAL' && decision.intent.evidenceNeed !== 'none'
         ? 'I could not complete every source check for this answer, so parts of it may be incomplete.'
-        : null);
+        : null));
 
   const telemetry: KirTelemetry = {
     ...decision.telemetry,
@@ -469,7 +494,10 @@ export async function executeKirDecision(
       succeeded: execution.results.filter((result) => result.status === 'succeeded').length,
       failed: execution.results.filter((result) => result.status === 'failed').length,
       timedOut: execution.results.filter((result) => result.status === 'timed_out').length,
-      retries: execution.results.reduce((total, result) => total + Math.max(0, result.attempts - 1), 0),
+      retries: execution.results.reduce(
+        (total, result) => total + Math.max(0, result.attempts - 1),
+        0,
+      ),
       totalLatencyMs: Math.max(0, (run.now ?? Date.now)() - startedAt),
     },
     evidence: {
@@ -481,7 +509,9 @@ export async function executeKirDecision(
     },
     completion: {
       state,
-      ...(execution.failureReasons.length > 0 ? { failureReason: execution.failureReasons[0] } : {}),
+      ...(execution.failureReasons.length > 0
+        ? { failureReason: execution.failureReasons[0] }
+        : {}),
     },
   };
 

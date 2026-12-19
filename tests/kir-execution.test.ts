@@ -94,8 +94,15 @@ describe('KIR execution', () => {
   it('executes a real deterministic calculator and validates its output', async () => {
     const { plan } = planFor('What is 18.5% of 240?');
     const stepInputs = resolveStepInputs(intentFor('What is 18.5% of 240?'), plan);
-    const outcome = await executePlan({ plan, run: {}, stepInputs, query: 'What is 18.5% of 240?' });
-    const calculator = outcome.results.find((result) => result.capabilityId === 'tool:calculate_and_verify');
+    const outcome = await executePlan({
+      plan,
+      run: {},
+      stepInputs,
+      query: 'What is 18.5% of 240?',
+    });
+    const calculator = outcome.results.find(
+      (result) => result.capabilityId === 'tool:calculate_and_verify',
+    );
     expect(calculator?.status).toBe('succeeded');
     expect(calculator?.attempts).toBe(1);
     // The tool, not a model, produced the number.
@@ -228,11 +235,14 @@ describe('KIR evidence audit', () => {
     });
     const audited = auditDraft({
       evidence,
-      draft: 'The Reserve Bank of India kept the repo rate unchanged at 6.50 percent in October 2026.',
+      draft:
+        'The Reserve Bank of India kept the repo rate unchanged at 6.50 percent in October 2026.',
     });
     expect(audited.claims.length).toBeGreaterThan(0);
     expect(audited.claims.some((claim) => claim.support === 'supported')).toBe(true);
-    expect(disclosureSentence({ intent: intentFor('What is the repo rate?'), evidence: audited })).toBeNull();
+    expect(
+      disclosureSentence({ intent: intentFor('What is the repo rate?'), evidence: audited }),
+    ).toBeNull();
   });
 
   it('never promotes a claim the source does not carry a number for', () => {
@@ -254,10 +264,14 @@ describe('KIR evidence audit', () => {
     });
     const audited = auditDraft({
       evidence,
-      draft: 'The Reserve Bank of India kept the repo rate unchanged at 9.75 percent in October 2026.',
+      draft:
+        'The Reserve Bank of India kept the repo rate unchanged at 9.75 percent in October 2026.',
     });
     expect(audited.claims.some((claim) => claim.support === 'supported')).toBe(false);
-    const caveat = disclosureSentence({ intent: intentFor('What is the repo rate?'), evidence: audited });
+    const caveat = disclosureSentence({
+      intent: intentFor('What is the repo rate?'),
+      evidence: audited,
+    });
     expect(caveat).toBeTruthy();
   });
 
@@ -344,6 +358,22 @@ describe('KIR runtime turn', () => {
     expect(outcome.progress).toHaveLength(0);
   });
 
+  it('asks a question that matches what is missing', async () => {
+    resetRuntimeCounters();
+    const comparison = await runKirTurn(turnInput('Is Java better?'), {
+      logSink: () => undefined,
+    });
+    expect(comparison.directAnswer).toMatch(/criteria/i);
+
+    const deixis = await runKirTurn(turnInput('What does this show?'), {
+      logSink: () => undefined,
+    });
+    expect(deixis.directAnswer).toMatch(/which one do you mean/i);
+
+    const action = await runKirTurn(turnInput('help me'), { logSink: () => undefined });
+    expect(action.directAnswer).toMatch(/what would you like help with/i);
+  });
+
   it('records a completed direct turn without adding any work', async () => {
     resetRuntimeCounters();
     resetKirMetrics();
@@ -412,7 +442,14 @@ describe('KIR observability', () => {
         rationale: 'strategy=single_tool category=current_information',
       },
       plan: { steps: 2, requiredSteps: 2, toolCalls: 1, maxSteps: 2 },
-      execution: { attempted: 1, succeeded: 1, failed: 0, timedOut: 0, retries: 0, totalLatencyMs: 9 },
+      execution: {
+        attempted: 1,
+        succeeded: 1,
+        failed: 0,
+        timedOut: 0,
+        retries: 0,
+        totalLatencyMs: 9,
+      },
       evidence: { sources: 2, liveSources: 2, claimsChecked: 1, unsupported: 0, contradicted: 0 },
       completion: { state: 'COMPLETED' },
     };
@@ -421,15 +458,7 @@ describe('KIR observability', () => {
       line = value;
     });
     expect(line.startsWith('[kir] turn ')).toBe(true);
-    for (const forbidden of [
-      'sk-',
-      'tvly-',
-      'Bearer',
-      'https://',
-      'repo rate',
-      'RBI',
-      '@',
-    ]) {
+    for (const forbidden of ['sk-', 'tvly-', 'Bearer', 'https://', 'repo rate', 'RBI', '@']) {
       expect(line).not.toContain(forbidden);
     }
     expect(JSON.parse(line.slice('[kir] turn '.length))).toMatchObject({
@@ -460,7 +489,14 @@ describe('KIR observability', () => {
         rationale: 'safe',
       },
       plan: { steps: 1, requiredSteps: 1, toolCalls: 0, maxSteps: 1 },
-      execution: { attempted: 0, succeeded: 0, failed: 0, timedOut: 0, retries: 0, totalLatencyMs: 0 },
+      execution: {
+        attempted: 0,
+        succeeded: 0,
+        failed: 0,
+        timedOut: 0,
+        retries: 0,
+        totalLatencyMs: 0,
+      },
       evidence: { sources: 0, liveSources: 0, claimsChecked: 0, unsupported: 0, contradicted: 0 },
       completion: { state: 'COMPLETED' },
     });
