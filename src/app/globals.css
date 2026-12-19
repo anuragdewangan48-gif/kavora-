@@ -22,6 +22,7 @@
 @import '../styles/motion.css';
 @import '../styles/soft-surfaces.css';
 @import '../styles/typography.css';
+@import '../styles/composer-mobile-polish.css';
 
 @custom-variant dark (&:is(.dark *));
 

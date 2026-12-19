@@ -1,0 +1,60 @@
+/*
+ * Kavora mobile composer polish (max-width: 767px only).
+ *
+ * Spacing and type only: no new colors, buttons, or markup. The 22px dock
+ * gutter is shared by the welcome dock and the post-first-message dock so
+ * the composer keeps one width across the empty/active transition, and the
+ * starter-chip scroller uses the same gutter so chips align with the
+ * composer edges. The send control keeps its full 44px tap target; the
+ * transparent border insets the painted circle while the hit area is
+ * unchanged. Loaded last in globals.css so these overrides win on mobile.
+ */
+
+@media (max-width: 767px) {
+  .kv-shell .kv-welcome .kv-typewriter-greeting {
+    line-height: 1.2;
+  }
+
+  .kv-shell .chat-main.is-empty > .kv-welcome {
+    gap: 16px;
+  }
+
+  .kv-shell main:has(> .kv-welcome) .kv-welcome > .kv-dock,
+  .kv-shell .chat-main.has-messages > .kv-chat-column > .kv-dock {
+    padding-inline: 22px;
+  }
+
+  .kv-shell .kv-starter-chip-row {
+    padding-inline: 22px;
+    scroll-padding-inline: 22px;
+  }
+
+  .kv-shell .kv-composer-root .kv-composer-box {
+    padding: 6px 4px 4px 8px;
+  }
+
+  .kv-shell .kv-composer-root .kv-composer-input-wrap .kv-composer-input {
+    padding-inline: 12px;
+    font-size: 17px;
+    line-height: 24px;
+  }
+
+  .kv-shell .kv-composer-root .kv-composer-input:placeholder-shown {
+    height: 44px;
+    min-height: 44px;
+  }
+
+  .kv-shell .kv-composer-root .kv-composer-rail {
+    margin-top: 0;
+  }
+
+  .kv-shell .kv-composer-root .kv-composer-send {
+    border: 4px solid transparent;
+    background-clip: padding-box;
+  }
+
+  .kv-shell .kv-composer-root .kv-composer-send svg {
+    width: 16px;
+    height: 16px;
+  }
+}
