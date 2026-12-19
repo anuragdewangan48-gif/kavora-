@@ -1,12 +1,5 @@
-/*
- * Model picker — a quiet, monochrome list of real models.
- *
- * Rules live here (not inline) so the menu keeps one visual language with the
- * composer: real brand marks drawn as masks, one meta line per row, no
- * gradients and no decorative colour. Widths are overridden at the
- * `.kv-menu.kv-model-menu` level because the shell's shared menu sets a
- * narrower default for command menus.
- */
+/* Model picker — original logo silhouettes with vivid, locally served color
+ * artwork. Neutral labels and layout keep the list readable in both themes. */
 
 .kv-menu.kv-model-menu {
   box-sizing: border-box;
@@ -164,59 +157,47 @@
   font-weight: 620;
 }
 
-/* Brand marks are drawn as a mask so one file works in both themes. */
+/* Embedded SVG fills and gradients stay intact, shared by menu and trigger. */
 .kv-model-mark {
   display: block;
   width: 100%;
   height: 100%;
-  background-color: currentColor;
-  -webkit-mask-position: center;
-  mask-position: center;
-  -webkit-mask-repeat: no-repeat;
-  mask-repeat: no-repeat;
-  -webkit-mask-size: contain;
-  mask-size: contain;
+  flex: none;
+  background-color: transparent;
+  background-position: center;
+  background-repeat: no-repeat;
+  background-size: contain;
 }
 
 .kv-model-mark[data-logo='openai'] {
-  -webkit-mask-image: url('/model-logos/openai.svg');
-  mask-image: url('/model-logos/openai.svg');
+  background-image: url('/model-logos/openai-color.svg');
 }
 .kv-model-mark[data-logo='gemini'] {
-  -webkit-mask-image: url('/model-logos/gemini.svg');
-  mask-image: url('/model-logos/gemini.svg');
+  background-image: url('/model-logos/gemini-color.svg');
 }
 .kv-model-mark[data-logo='gemma'] {
-  -webkit-mask-image: url('/model-logos/gemma.svg');
-  mask-image: url('/model-logos/gemma.svg');
+  background-image: url('/model-logos/gemma-color.svg');
 }
 .kv-model-mark[data-logo='groq'] {
-  -webkit-mask-image: url('/model-logos/groq.svg');
-  mask-image: url('/model-logos/groq.svg');
+  background-image: url('/model-logos/groq-color.svg');
 }
 .kv-model-mark[data-logo='meta'] {
-  -webkit-mask-image: url('/model-logos/meta.svg');
-  mask-image: url('/model-logos/meta.svg');
+  background-image: url('/model-logos/meta-color.svg');
 }
 .kv-model-mark[data-logo='nvidia'] {
-  -webkit-mask-image: url('/model-logos/nvidia.svg');
-  mask-image: url('/model-logos/nvidia.svg');
+  background-image: url('/model-logos/nvidia-color.svg');
 }
 .kv-model-mark[data-logo='openrouter'] {
-  -webkit-mask-image: url('/model-logos/openrouter.svg');
-  mask-image: url('/model-logos/openrouter.svg');
+  background-image: url('/model-logos/openrouter-color.svg');
 }
 .kv-model-mark[data-logo='qwen'] {
-  -webkit-mask-image: url('/model-logos/qwen.svg');
-  mask-image: url('/model-logos/qwen.svg');
+  background-image: url('/model-logos/qwen-color.svg');
 }
 .kv-model-mark[data-logo='zai'] {
-  -webkit-mask-image: url('/model-logos/zai.svg');
-  mask-image: url('/model-logos/zai.svg');
+  background-image: url('/model-logos/zai-color.svg');
 }
 .kv-model-mark[data-logo='kavora'] {
-  -webkit-mask-image: url('/model-logos/kavora.svg');
-  mask-image: url('/model-logos/kavora.svg');
+  background-image: url('/model-logos/kavora-color.svg');
 }
 
 .kv-model-mark-tile {
@@ -226,22 +207,17 @@
   width: 32px;
   height: 32px;
   flex: none;
-  border: 1px solid var(--hairline);
   border-radius: 9px;
-  background: color-mix(in srgb, var(--text) 5%, transparent);
-  color: var(--text);
 }
 
 .kv-model-mark-tile .kv-model-mark {
-  width: 17px;
-  height: 17px;
+  width: 32px;
+  height: 32px;
 }
 
-/* The composer trigger is the same mark at the same optical size; the
-   two-class selector beats the generic `width: 100%` mask rule. */
 .kv-model-mark.kv-composer-model-mark {
-  width: 17px;
-  height: 17px;
+  width: 22px;
+  height: 22px;
 }
 
 .kv-model-option {
