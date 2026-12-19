@@ -436,4 +436,114 @@ describe('actual PostgreSQL migration + security contracts', () => {
       client.release();
     }
   });
+
+  it('creates the autopilot claim-path indexes idempotently and leaves no unindexed public foreign key', async () => {
+    // 20261219000000_autopilot_claim_path_indexes.sql closes the two gaps from
+    // the live pg_index/pg_stat_statements audit: the only public FK without a
+    // supporting index, and the full-table scan on every
+    // kavora_autopilot_claim_job call.
+    const migration = '20261219000000_autopilot_claim_path_indexes.sql';
+    await applyMigration(db.pool, migration);
+    await applyMigration(db.pool, migration); // rerun must stay a no-op
+    const indexes = await db.pool.query(
+      `select indexname, indexdef from pg_indexes
+       where schemaname = 'public'
+         and indexname in ('kavora_autopilot_workers_current_job_id_idx',
+                           'kavora_autopilot_job_attempts_running_idx')
+       order by indexname`,
+    );
+    expect(indexes.rows.map((row) => row.indexname)).toEqual([
+      'kavora_autopilot_job_attempts_running_idx',
+      'kavora_autopilot_workers_current_job_id_idx',
+    ]);
+    const attemptsIndex = indexes.rows.find(
+      (row) => row.indexname === 'kavora_autopilot_job_attempts_running_idx',
+    );
+    expect(attemptsIndex?.indexdef).toContain('(job_id, attempt_number)');
+    expect(attemptsIndex?.indexdef).toContain("status = 'running'");
+    // General invariant behind the fix: every public foreign key is supported
+    // by an index whose leading columns contain the FK columns, so no FK
+    // enforcement or cascade/set-null path needs a sequential scan.
+    const fks = await db.pool.query(
+      `select c.conname,
+              exists (
+                select 1 from pg_index i
+                 where i.indrelid = c.conrelid
+                   and i.indpred is null
+                   and (i.indkey::int2[])[0:cardinality(c.conkey)-1] @> c.conkey
+              ) as has_leading_index
+         from pg_constraint c
+        where c.contype = 'f'
+          and c.connamespace = 'public'::regnamespace`,
+    );
+    expect(fks.rows.length).toBeGreaterThan(0);
+    expect(fks.rows.filter((row) => !row.has_leading_index)).toEqual([]);
+  });
+
+  it('gates manual autopilot job retention on explicit operator confirmation', async () => {
+    const enqueue = `select public.kavora_autopilot_enqueue_job('worker_heartbeat', $1::text, 0::smallint, '{}'::jsonb, 3::smallint) as job_id`;
+    const staleId = (await db.pool.query(enqueue, ['retention-fixture-stale'])).rows[0]
+      .job_id as string;
+    const freshId = (await db.pool.query(enqueue, ['retention-fixture-fresh'])).rows[0]
+      .job_id as string;
+    await db.pool.query(
+      `update public.kavora_autopilot_jobs
+          set status = 'succeeded', attempt_count = 1,
+              completed_at = now() - interval '40 days'
+        where job_id = $1`,
+      [staleId],
+    );
+    await db.pool.query(
+      `update public.kavora_autopilot_jobs
+          set status = 'succeeded', attempt_count = 1, completed_at = now()
+        where job_id = $1`,
+      [freshId],
+    );
+    await db.pool.query(
+      `insert into public.kavora_autopilot_job_attempts
+         (job_id, attempt_number, worker_id, status, finished_at)
+       values ($1, 1, 'retention-fixture', 'succeeded', now() - interval '40 days'),
+              ($2, 1, 'retention-fixture', 'succeeded', now())`,
+      [staleId, freshId],
+    );
+
+    const purge = await readFile('supabase/operations/purge_stale_autopilot_jobs.sql', 'utf8');
+    const client = await db.pool.connect();
+    try {
+      await expect(client.query(purge)).rejects.toMatchObject({ code: 'P0001' });
+      await client.query('rollback');
+      expect(
+        (
+          await db.pool.query('select job_id from public.kavora_autopilot_jobs where job_id = $1', [
+            staleId,
+          ])
+        ).rows,
+      ).toHaveLength(1);
+      // Confirmation is confined to this disposable database.
+      await client.query("set kavora.confirm_autopilot_job_purge = 'on'");
+      await client.query(purge);
+      expect(
+        (
+          await db.pool.query(
+            'select job_id from public.kavora_autopilot_jobs where job_id = any($1::uuid[]) order by job_id',
+            [[staleId, freshId]],
+          )
+        ).rows,
+      ).toEqual([{ job_id: freshId }]);
+      // Attempts are removed with their stale job (FK is ON DELETE NO ACTION)
+      // while the fresh pair survives the retention window.
+      expect(
+        (
+          await db.pool.query(
+            'select job_id from public.kavora_autopilot_job_attempts where job_id = any($1::uuid[]) order by job_id',
+            [[staleId, freshId]],
+          )
+        ).rows,
+      ).toEqual([{ job_id: freshId }]);
+    } finally {
+      await client.query('rollback');
+      await client.query('reset kavora.confirm_autopilot_job_purge');
+      client.release();
+    }
+  });
 });
