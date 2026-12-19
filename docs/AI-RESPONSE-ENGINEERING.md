@@ -77,7 +77,7 @@ Token counts are approximate (characters ÷ 4, from `token-estimator.ts`). No pr
 
 - Output caps and temperature come from the model profile. Anthropic previously used a hard-coded 4096 cap. It now uses the profile value, with 4096 as the fallback when none is given.
 - Upstream errors carry only the HTTP status (`ProviderHttpError`). The upstream body is never forwarded. The reasoning trace names the status class (rate limit, rejected request, credentials, unavailable).
-- Retry: one retry, and only for HTTP 429, 502, or 503, before the first token. Other statuses are not retried. Mid-stream failures are never retried.
+- Retry: HTTP 502/503/504 earn one retry before the first token, and only when the lane is not in fail-fast mode. Other statuses are not retried, and mid-stream failures are never retried. HTTP 429 (capacity) is different by design: the same lane and model wait the busy window out with `Retry-After`-aware jittered backoff for up to `KAVORA_CAPACITY_RETRY_BUDGET_MS` (default 60 s) before the response is surfaced — a selected flagship model keeps answering under load instead of erroring with "at capacity". `noRetry` callers (correction passes, TTFT failover, auxiliary judges) default to no capacity wait; the answer lanes pass the budget explicitly so even the fast tier waits.
 - A response that stopped at the output cap (`finish_reason: length`, `stop_reason: max_tokens`, `MAX_TOKENS`) is marked as possibly incomplete.
 - Cancellation: a client disconnect aborts the upstream request. A test verifies this.
 - `stream_options` is not sent. Some OpenAI-compatible providers reject unknown options, and that would fail the whole turn. Usage is captured only when the provider includes it anyway.

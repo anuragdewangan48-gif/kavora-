@@ -21,6 +21,7 @@ import {
   isProvider,
   ProviderHttpError,
   PROVIDER_FAILOVER_DEADLINE_MS,
+  capacityRetryBudgetMs,
   providerApiKeys,
   providers,
   ReasoningUnavailableError,
@@ -3212,10 +3213,15 @@ export function createChatStream(
                   thinkingLevel: plan.thinkingLevel,
                   firstChunkMs,
                   noRetry: plan.tier === 'fast',
+                  // Every tier waits out a busy model (HTTP 429) on the selected
+                  // lane: `noRetry` only skips the generic gateway retry on the
+                  // fast tier, it must never turn capacity into an error frame.
+                  capacityRetryBudgetMs: capacityRetryBudgetMs(),
                 };
                 const builtInSpeedOptions = {
                   firstChunkMs,
                   noRetry: plan.tier === 'fast',
+                  capacityRetryBudgetMs: capacityRetryBudgetMs(),
                   reasoningEffort: plan.thinkingLevel === 'high' ? ('high' as const) : undefined,
                   requireReasoning: request.extendedThinking,
                   preferReasoning: request.modelId !== 'kavora-light',

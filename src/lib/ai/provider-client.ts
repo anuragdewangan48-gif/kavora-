@@ -108,6 +108,42 @@ export const STREAM_TOTAL_CEILING_MS = 240_000;
 export const PROVIDER_FAILOVER_DEADLINE_MS = 285_000;
 /** Upstream statuses that earn one automatic retry before the first token is emitted. */
 export const STREAM_RETRYABLE_STATUSES: ReadonlySet<number> = new Set([429, 502, 503, 504]);
+
+/**
+ * HTTP status that means "busy right now", never "this request is wrong".
+ *
+ * Capacity is the one failure that must not end the turn: the same lane on the
+ * same model answers as soon as the window opens, so it is waited out with a
+ * bounded, Retry-After-aware backoff instead of being surfaced as a quota error.
+ */
+export const CAPACITY_STATUS = 429;
+/**
+ * Default total time one stream attempt may spend waiting out capacity (HTTP
+ * 429) before the busy response is surfaced to the caller. Deployments raise
+ * or lower it with `KAVORA_CAPACITY_RETRY_BUDGET_MS`; `0` restores the old
+ * fail-fast behaviour.
+ */
+export const DEFAULT_CAPACITY_RETRY_BUDGET_MS = 60_000;
+/** One upstream `Retry-After` is honored up to this long per wait. */
+const MAX_CAPACITY_WAIT_MS = 30_000;
+/** Exponential backoff when the upstream sends no `Retry-After`. */
+const CAPACITY_BACKOFF_BASE_MS = 500;
+const CAPACITY_BACKOFF_MAX_MS = 10_000;
+
+/**
+ * Resolved capacity-wait budget for one stream attempt. Read per call so tests
+ * and operators can tune (or disable) it without a rebuild.
+ */
+export function capacityRetryBudgetMs(
+  env: Record<string, string | undefined> = process.env,
+): number {
+  const raw = env.KAVORA_CAPACITY_RETRY_BUDGET_MS?.trim();
+  if (raw === undefined || raw === '') return DEFAULT_CAPACITY_RETRY_BUDGET_MS;
+  const parsed = Number(raw);
+  return Number.isFinite(parsed) && parsed >= 0
+    ? Math.floor(parsed)
+    : DEFAULT_CAPACITY_RETRY_BUDGET_MS;
+}
 export const BUILT_IN_LIVE_MAX_CHARACTERS = 200_000;
 export const DEFAULT_LIVE_HEADER = 'x-kavora-default-live';
 
@@ -980,8 +1016,59 @@ function observeGeminiErrorResponse(
   };
 }
 
+/** Per-attempt capacity configuration: a wait budget and a watchdog poke. */
+type CapacityRetry = { budgetMs: number; onWait?: () => void };
+
 /**
- * Open an upstream response with one automatic retry on HTTP 429/502/503.
+ * Effective capacity budget for one stream call. An explicit option always
+ * wins; otherwise `noRetry` callers (correction passes, TTFT failover,
+ * auxiliary judges) fail fast, while ordinary answer lanes get the
+ * environment-resolved budget — so even the fast tier waits out a busy model.
+ */
+function effectiveCapacityBudgetMs(options: {
+  noRetry?: boolean;
+  capacityRetryBudgetMs?: number;
+}): number {
+  if (options.capacityRetryBudgetMs !== undefined) {
+    return Math.max(0, Math.floor(options.capacityRetryBudgetMs));
+  }
+  return options.noRetry ? 0 : capacityRetryBudgetMs();
+}
+
+/**
+ * How long to wait before the next capacity attempt: the upstream's own
+ * `Retry-After` when it fits the remaining budget, otherwise jittered
+ * exponential backoff (the jitter spreads a synchronized burst of clients that
+ * all observed the same 429). Returns null once the budget is spent.
+ */
+function capacityWaitMs(
+  attempt: number,
+  response: Response,
+  remainingBudgetMs: number,
+): number | null {
+  if (remainingBudgetMs < 100) return null;
+  const retryAfterMs = parseRetryAfterMs(response.headers?.get?.('retry-after') ?? null);
+  const backoffMs = Math.min(
+    CAPACITY_BACKOFF_MAX_MS,
+    CAPACITY_BACKOFF_BASE_MS * 2 ** (attempt - 1),
+  );
+  const jitteredMs = Math.round(backoffMs * (0.8 + Math.random() * 0.4));
+  const targetMs =
+    retryAfterMs !== null && retryAfterMs > 0
+      ? Math.min(retryAfterMs, MAX_CAPACITY_WAIT_MS)
+      : jitteredMs;
+  return Math.min(targetMs, remainingBudgetMs);
+}
+
+/**
+ * Open an upstream response with automatic retries before the first token.
+ *
+ * - HTTP 502/503/504 earn one retry when `retry` is set.
+ * - HTTP 429 (capacity) is waited out on the same lane and model for the
+ *   configured budget with Retry-After-aware backoff; only a spent budget
+ *   surfaces the busy response. This is what keeps a selected flagship model
+ *   answering under load instead of erroring with "at capacity".
+ *
  * The retry can only happen before the first token is emitted — once the
  * response body starts streaming, mid-stream failures propagate to the caller.
  */
@@ -991,15 +1078,46 @@ async function fetchUpstreamWithRetry(
   init: RequestInit,
   retry = true,
   onResponse?: (response: Response) => Promise<void>,
+  capacity?: CapacityRetry,
 ): Promise<Response> {
   const signal = init.signal ?? undefined;
-  for (let attempt = 1; ; attempt++) {
+  let transientAttempts = 0;
+  let capacityAttempt = 0;
+  let capacitySpentMs = 0;
+  for (;;) {
     if (signal?.aborted) {
       throw signal.reason ?? new DOMException('Aborted', 'AbortError');
     }
     const response = await fetchImpl(input, init);
     if (onResponse) await onResponse(response).catch(() => undefined);
-    if (!retry || response.ok || attempt >= 2 || !STREAM_RETRYABLE_STATUSES.has(response.status)) {
+    if (response.ok) return response;
+
+    if (response.status === CAPACITY_STATUS && (capacity?.budgetMs ?? 0) > 0) {
+      capacityAttempt += 1;
+      const waitMs = capacityWaitMs(
+        capacityAttempt,
+        response,
+        capacity!.budgetMs - capacitySpentMs,
+      );
+      if (waitMs !== null) {
+        capacitySpentMs += waitMs;
+        await response.body?.cancel().catch(() => undefined);
+        // A deliberate capacity wait must not read as a silent lane: reset the
+        // stream watchdog so the wait counts against the capacity budget, not
+        // the first-chunk window.
+        capacity?.onWait?.();
+        await abortableSleep(waitMs, signal);
+        continue;
+      }
+      // Budget spent: fall through to the ordinary transient path below.
+    }
+
+    transientAttempts += 1;
+    if (
+      !retry ||
+      transientAttempts >= 2 ||
+      !STREAM_RETRYABLE_STATUSES.has(response.status)
+    ) {
       return response;
     }
     const retryAfterMs = parseRetryAfterMs(response.headers?.get?.('retry-after') ?? null);
@@ -1183,6 +1301,13 @@ export async function* streamBuiltInFreeProvider(
     headers?: HeadersInit;
     firstChunkMs?: number;
     noRetry?: boolean;
+    /**
+     * Total time this attempt may spend waiting out capacity (HTTP 429) before
+     * the busy response is surfaced. Defaults to `capacityRetryBudgetMs()`
+     * (env `KAVORA_CAPACITY_RETRY_BUDGET_MS`); `noRetry` callers default to 0
+     * unless this is set explicitly. 0 disables capacity waiting.
+     */
+    capacityRetryBudgetMs?: number;
     reasoningEffort?: 'low' | 'medium' | 'high';
     requireReasoning?: boolean;
     /** Prefer a reasoning-capable general model without requiring Think mode. */
@@ -1243,6 +1368,10 @@ export async function* streamBuiltInFreeProvider(
   // function calling; anything else keeps the previous tool-free request.
   const tools = options.tools?.length && discovered.supportsTools ? options.tools : undefined;
   const wantStructuredJson = Boolean(options.structuredOutput && !tools);
+  const capacityRetry: CapacityRetry = {
+    budgetMs: effectiveCapacityBudgetMs(options),
+    onWait: watchdog.poke,
+  };
   const send = (withTools: boolean, withJsonFormat: boolean): Promise<Response> =>
     fetchUpstreamWithRetry(
       fetchImpl,
@@ -1269,6 +1398,8 @@ export async function* streamBuiltInFreeProvider(
         credentials: 'omit',
       },
       !options.noRetry,
+      undefined,
+      capacityRetry,
     );
   try {
     let response = await send(true, wantStructuredJson);
@@ -1709,6 +1840,13 @@ export interface ProviderStreamOptions {
   thinkingLevel?: 'minimal' | 'low' | 'high';
   firstChunkMs?: number;
   noRetry?: boolean;
+  /**
+   * Total time this attempt may spend waiting out capacity (HTTP 429) before
+   * the busy response is surfaced. Defaults to `capacityRetryBudgetMs()` (env
+   * `KAVORA_CAPACITY_RETRY_BUDGET_MS`, 60 s); `noRetry` callers default to 0
+   * (fail fast) unless this is set explicitly. 0 disables capacity waiting.
+   */
+  capacityRetryBudgetMs?: number;
   /** Read-only functions the model may call this turn. Omitted when empty. */
   tools?: readonly ProviderToolDefinition[];
   /** Do not silently retry a tool-dependent turn without its functions. */
@@ -1997,6 +2135,10 @@ export async function* streamProvider(
     STREAM_TOTAL_CEILING_MS,
     effectiveFirstChunkMs,
   );
+  const capacityRetry: CapacityRetry = {
+    budgetMs: effectiveCapacityBudgetMs(options),
+    onWait: watchdog.poke,
+  };
   try {
     const extraHeaders: Record<string, string> = {
       ...(anthropicPromptCaching ? { 'anthropic-beta': 'prompt-caching-2024-07-31' } : {}),
@@ -2027,6 +2169,7 @@ export async function* streamProvider(
       makeRequest(body),
       !options.noRetry,
       observeResponse,
+      capacityRetry,
     );
     if (
       tools &&
@@ -2043,6 +2186,7 @@ export async function* streamProvider(
         makeRequest(withoutTools(body)),
         !options.noRetry,
         observeResponse,
+        capacityRetry,
       );
     }
     if (
@@ -2060,6 +2204,7 @@ export async function* streamProvider(
         ),
         !options.noRetry,
         observeResponse,
+        capacityRetry,
       );
     }
     if (
@@ -2080,6 +2225,7 @@ export async function* streamProvider(
         makeRequest({ ...body, generationConfig }),
         !options.noRetry,
         observeResponse,
+        capacityRetry,
       );
     }
     if (!response.ok || !response.body) {

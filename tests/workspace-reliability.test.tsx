@@ -197,6 +197,11 @@ describe('Network & runtime reliability hardening', () => {
   });
 
   it('aborts upstream retries cleanly when signal aborts during backoff and skips huge Retry-After', async () => {
+    // The transient path (this test's subject) skips a huge Retry-After instead
+    // of sleeping on it. Waiting out capacity on Retry-After is a separate,
+    // budgeted policy pinned in tests/capacity-retry.test.ts; disable it here
+    // so this fail-fast contract stays deterministic.
+    vi.stubEnv('KAVORA_CAPACITY_RETRY_BUDGET_MS', '0');
     const hugeRetryFetch = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
       new Response(JSON.stringify({ error: 'slow down' }), {
         status: 429,

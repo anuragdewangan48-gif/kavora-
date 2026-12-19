@@ -87,6 +87,11 @@ describe('configured provider selection and surfaced failures', () => {
   ] as const)(
     'maps Gemini HTTP %s to a safe error without synthesizing',
     async (status, code, message) => {
+      // This pins the typed error copy once a failure is surfaced. The policy
+      // for waiting out capacity (HTTP 429) instead of surfacing it lives in
+      // tests/capacity-retry.test.ts; disable it here so this mapping stays
+      // deterministic and fast.
+      vi.stubEnv('KAVORA_CAPACITY_RETRY_BUDGET_MS', '0');
       const upstream = vi.fn<typeof fetch>(
         async () => new Response('private upstream body', { status }),
       );
