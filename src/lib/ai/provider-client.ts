@@ -1944,35 +1944,68 @@ export class ProviderHttpError extends Error {
    * privacy invariant holds for everything human-readable.
    */
   readonly errorCode?: string;
+  /** The envelope's `error.metadata.reason` (e.g. `err_free_prompt_cap`). */
+  readonly errorReason?: string;
 
-  constructor(status: number, errorCode?: string) {
+  constructor(status: number, errorCode?: string, errorReason?: string) {
     super(`Provider stream unavailable (HTTP ${status}).`);
     this.name = 'ProviderHttpError';
     this.status = status;
     if (errorCode) this.errorCode = errorCode;
+    if (errorReason) this.errorReason = errorReason;
+  }
+}
+
+/** Normalize an envelope identifier to a short machine token, or drop it. */
+function machineToken(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined;
+  const normalized = value.trim().slice(0, 64);
+  return /^[a-z0-9_.:-]+$/i.test(normalized) ? normalized : undefined;
+}
+
+/**
+ * Read only `error.code` and `error.metadata.reason` from a failed response's
+ * documented envelope (`{"error":{"message","type","code","metadata":{...}}}`).
+ * Every human-readable string is discarded so it can never leak into a typed
+ * error or a user-visible card.
+ */
+async function readProviderErrorEnvelope(
+  response: Response,
+): Promise<{ code?: string; reason?: string }> {
+  try {
+    const body: unknown = await response.json();
+    const error = (body as { error?: unknown } | null)?.error;
+    if (typeof error !== 'object' || error === null) return {};
+    const record = error as { code?: unknown; metadata?: unknown };
+    const metadata =
+      typeof record.metadata === 'object' && record.metadata !== null
+        ? (record.metadata as { reason?: unknown })
+        : undefined;
+    return {
+      code: machineToken(record.code),
+      reason: machineToken(metadata?.reason),
+    };
+  } catch {
+    return {};
   }
 }
 
 /**
- * Read only `error.code` from a failed response's documented envelope
- * (`{"error":{"message","type","code"}}`). The identifier is normalized to a
- * short machine token; anything else (including every human-readable string)
- * is discarded so it can never leak into a typed error or a user-visible card.
+ * Same-family free tiers OrcaRouter serves at $0: a `-free` id carries the
+ * same weights as the paid model it shadows (docs.orcarouter.ai/routing/free-models),
+ * and calling one never touches the workspace wallet. Used to keep a pinned
+ * GLM turn answering when the paid model is out of credits. The free lineup
+ * rotates (GET /api/free-package/public); an id that leaves the lineup fails
+ * closed with the gateway's `model_not_found` and that is surfaced honestly.
  */
-async function readProviderErrorCode(response: Response): Promise<string | undefined> {
-  try {
-    const body: unknown = await response.json();
-    const error = (body as { error?: unknown } | null)?.error;
-    const code =
-      typeof error === 'object' && error !== null
-        ? (error as { code?: unknown }).code
-        : undefined;
-    if (typeof code !== 'string') return undefined;
-    const normalized = code.trim().slice(0, 64);
-    return /^[a-z0-9_.:-]+$/i.test(normalized) ? normalized : undefined;
-  } catch {
-    return undefined;
-  }
+const FREE_TIER_TWINS: Readonly<Record<string, { model: string; display: string }>> = {
+  'z-ai/glm-5.3': { model: 'z-ai/glm-5.3-flash-free', display: 'GLM 5.3 Flash (free tier)' },
+  'z-ai/glm-5.4': { model: 'z-ai/glm-5.3-flash-free', display: 'GLM 5.3 Flash (free tier)' },
+};
+
+/** The free-tier twin of a gateway model, when the gateway publishes one. */
+export function freeTierTwin(model: string): { model: string; display: string } | undefined {
+  return FREE_TIER_TWINS[model];
 }
 
 /** Credential-free classification of one upstream failure, for structured logs. */
@@ -2371,9 +2404,9 @@ async function* streamProviderAttempt(
       );
     }
     if (!response.ok || !response.body) {
-      const errorCode = await readProviderErrorCode(response);
+      const envelope = await readProviderErrorEnvelope(response);
       await response.body?.cancel().catch(() => undefined);
-      throw new ProviderHttpError(response.status, errorCode);
+      throw new ProviderHttpError(response.status, envelope.code, envelope.reason);
     }
     const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
     const toolCalls = new ProviderToolCallBuffer();

@@ -54,7 +54,13 @@ export interface ValidationIssue {
 
 export type ChatStreamEvent =
   | DeepResearchEvent
-  | { type: 'reasoning'; step: string }
+  /**
+   * A step note. `notice: true` marks answer-provenance notes (e.g. a free-tier
+   * model swap): they surface even when extended thinking is off, because they
+   * describe the answer itself, not chain-of-thought. Additive field; older
+   * consumers simply ignore it.
+   */
+  | { type: 'reasoning'; step: string; notice?: true }
   | { type: 'thought_start' }
   /**
    * Pre-first-token progress from the route, so a silent wait is named instead

@@ -8,6 +8,10 @@
  * account-scoped model access (`model_not_found` as 503, `model_price_error`
  * as 400) from a genuinely transient outage (502/503). This pins the mapping
  * from those documented conditions to the precise, actionable cards.
+ *
+ * An out-of-credits GLM turn additionally answers from the same family's free
+ * tier (`z-ai/glm-5.3-flash-free`, same weights at $0) exactly once — the user
+ * asked for a smooth GLM answer to every question even with an empty wallet.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createChatStream } from '@/lib/ai/engine';
@@ -16,7 +20,7 @@ import type { ValidatedChatRequest } from '@/lib/ai/validation';
 
 type PinnedRequest = ValidatedChatRequest & { pinSelectedModel?: boolean };
 
-function pinnedRequest(modelId: 'glm-5.3'): PinnedRequest {
+function pinnedRequest(modelId: 'glm-5.3' | 'gpt-5.1'): PinnedRequest {
   return {
     messages: [{ role: 'user', content: 'Hello there.' }],
     modelId,
@@ -35,6 +39,10 @@ async function drain(stream: ReadableStream<Uint8Array>) {
 
 function envelope(status: number, error: Record<string, unknown>) {
   return new Response(JSON.stringify({ error }), { status });
+}
+
+function sseStream(bodies: string[]) {
+  return new Response(bodies.map((body) => `data: ${body}\n\n`).join(''), { status: 200 });
 }
 
 beforeEach(() => {
@@ -60,7 +68,44 @@ async function runPinnedGlm(upstream: typeof fetch) {
 }
 
 describe('documented gateway failures are surfaced as actionable cards', () => {
-  it('maps 402 out-of-credits to a credits card, never "temporarily unavailable"', async () => {
+  it('answers from the same-family free tier when the paid GLM is out of credits', async () => {
+    const bodies: Array<{ model?: string }> = [];
+    const upstream = vi.fn<typeof fetch>(async (_input, init) => {
+      bodies.push(JSON.parse(String(init?.body ?? '{}')) as { model?: string });
+      if (bodies.length === 1) {
+        return envelope(402, {
+          message: 'The workspace is out of credits.',
+          type: 'orcarouter_api_error',
+          code: 'insufficient_user_quota',
+        });
+      }
+      return sseStream([
+        JSON.stringify({ choices: [{ delta: { content: 'A free-tier answer.' } }] }),
+        '[DONE]',
+      ]);
+    });
+    const events = await runPinnedGlm(upstream);
+
+    // Same-family fallback: the retry is the free GLM twin, not another vendor.
+    expect(bodies.map((body) => body.model)).toEqual([
+      'z-ai/glm-5.3',
+      'z-ai/glm-5.3-flash-free',
+    ]);
+    expect(events.some((event) => event.type === 'error')).toBe(false);
+    // The downgrade is disclosed in the reasoning stream before the answer.
+    expect(events).toContainEqual({
+      type: 'reasoning',
+      notice: true,
+      step: 'GLM 5.3 has no credits left on OrcaRouter right now, so this answer comes from GLM 5.3 Flash (free tier).',
+    });
+    const delta = events.find((event) => event.type === 'delta') as
+      | { content?: string }
+      | undefined;
+    expect(delta?.content).toBe('A free-tier answer.');
+    expect(events.at(-1)).toEqual({ type: 'done' });
+  });
+
+  it('reports the credits card only when even the free tier is out', async () => {
     const upstream = vi.fn<typeof fetch>(async () =>
       envelope(402, {
         message: 'The workspace is out of credits.',
@@ -69,15 +114,95 @@ describe('documented gateway failures are surfaced as actionable cards', () => {
       }),
     );
     const events = await runPinnedGlm(upstream);
-    expect(events).toEqual([
-      {
-        type: 'error',
-        code: 'provider_quota',
-        message:
-          "GLM 5.3 can't answer right now: OrcaRouter has no credits left for this request. Choose a free model, or add credits.",
-      },
-      { type: 'done' },
-    ]);
+    // Paid attempt + exactly one free-tier attempt; never a retry loop.
+    expect(upstream.mock.calls.length).toBe(2);
+    expect(events).toContainEqual({
+      type: 'error',
+      code: 'provider_quota',
+      message:
+        "GLM 5.3 can't answer right now: OrcaRouter has no credits left for this request. Choose a free model, or add credits.",
+    });
+    expect(events.at(-1)).toEqual({ type: 'done' });
+  });
+
+  it('names the free-tier prompt cap when the free tier rejects the turn', async () => {
+    let call = 0;
+    const upstream = vi.fn<typeof fetch>(async () => {
+      call += 1;
+      if (call === 1) {
+        return envelope(402, {
+          message: 'The workspace is out of credits.',
+          type: 'orcarouter_api_error',
+          code: 'insufficient_user_quota',
+        });
+      }
+      return envelope(400, {
+        message: 'Free prompt is too long',
+        type: 'free_rate_limited',
+        code: 'free_rate_limited',
+        metadata: { reason: 'err_free_prompt_cap' },
+      });
+    });
+    const events = await runPinnedGlm(upstream);
+    expect(events).toContainEqual({
+      type: 'error',
+      code: 'provider_quota',
+      message:
+        "This question is too long for OrcaRouter's free tier. Shorten it and try again, or add credits.",
+    });
+    expect(upstream.mock.calls.length).toBe(2);
+  });
+
+  it('keeps the free-tier card generic when the gateway gives no typed reason', async () => {
+    let call = 0;
+    const upstream = vi.fn<typeof fetch>(async () => {
+      call += 1;
+      if (call === 1) {
+        return envelope(402, {
+          message: 'The workspace is out of credits.',
+          type: 'orcarouter_api_error',
+          code: 'insufficient_user_quota',
+        });
+      }
+      return envelope(400, {
+        message: 'Free tier rate limited',
+        type: 'free_rate_limited',
+        code: 'free_rate_limited',
+      });
+    });
+    const events = await runPinnedGlm(upstream);
+    expect(events).toContainEqual({
+      type: 'error',
+      code: 'provider_quota',
+      message:
+        "OrcaRouter's free tier is busy right now. Try again in a moment, or add credits.",
+    });
+    expect(upstream.mock.calls.length).toBe(2);
+  });
+
+  it('keeps the credits card for pinned models with no free-tier twin', async () => {
+    const upstream = vi.fn<typeof fetch>(async () =>
+      envelope(402, {
+        message: 'The workspace is out of credits.',
+        type: 'orcarouter_api_error',
+        code: 'insufficient_user_quota',
+      }),
+    );
+    const events = await drain(
+      createChatStream(pinnedRequest('gpt-5.1'), {
+        fetchImpl: upstream,
+        headers: new Headers({ 'x-kavora-default-live': 'true' }),
+        intelligenceRuntime: true,
+      }),
+    );
+    // No free tier to fall back to — the failure stays terminal and singular.
+    expect(upstream.mock.calls.length).toBe(1);
+    expect(events).toContainEqual({
+      type: 'error',
+      code: 'provider_quota',
+      message:
+        "GPT-5.1 can't answer right now: OrcaRouter has no credits left for this request. Choose a free model, or add credits.",
+    });
   });
 
   it('maps 503 model_not_found to the model card, not the outage card', async () => {

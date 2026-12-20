@@ -17,6 +17,7 @@ import { detectAnswerDepth, latestUserContent } from '@/lib/ai/longform-intent';
 import {
   documentedReasoningModel,
   describeProviderFailure,
+  freeTierTwin,
   isBuiltInLiveEnabled,
   ProviderHttpError,
   PROVIDER_FAILOVER_DEADLINE_MS,
@@ -1992,7 +1993,11 @@ function providerError(error: unknown, connection?: Connection, empty = false): 
     return { type: 'error', code: 'empty', message: `${name} returned no text. Try again.` };
   }
   if (error instanceof ProviderHttpError) {
-    const label = MODELS.find((entry) => entry.apiModelId === connection?.model)?.label ?? name;
+    // A degraded free-tier lane names the model the user picked, not the twin.
+    const label =
+      MODELS.find((entry) => entry.apiModelId === connection?.model)?.label ??
+      MODELS.find((entry) => freeTierTwin(entry.apiModelId)?.model === connection?.model)?.label ??
+      name;
     if (error.status === 401 || error.status === 403) {
       return {
         type: 'error',
@@ -2007,6 +2012,29 @@ function providerError(error: unknown, connection?: Connection, empty = false): 
         type: 'error',
         code: 'provider_model',
         message: `The model ${model} is not available for this key.`,
+      };
+    }
+    if (error.errorCode === 'free_rate_limited') {
+      // Free-tier rejections are typed (docs.orcarouter.ai/routing/free-models)
+      // and mostly not fixed by retrying; say what actually tripped.
+      if (error.errorReason === 'err_free_prompt_cap') {
+        return {
+          type: 'error',
+          code: 'provider_quota',
+          message: `This question is too long for ${name}'s free tier. Shorten it and try again, or add credits.`,
+        };
+      }
+      if (error.errorReason === 'err_free_access_denied') {
+        return {
+          type: 'error',
+          code: 'provider_quota',
+          message: `${name}'s free tier is locked for this workspace. Link an established GitHub account on ${name}, or add credits.`,
+        };
+      }
+      return {
+        type: 'error',
+        code: 'provider_quota',
+        message: `${name}'s free tier is busy right now. Try again in a moment, or add credits.`,
       };
     }
     if (error.status === 429) {
@@ -2024,8 +2052,14 @@ function providerError(error: unknown, connection?: Connection, empty = false): 
     // (docs.orcarouter.ai/operations/errors). Those must not render as the
     // dead-end "temporarily unavailable, try again shortly" card.
     if (error.status === 402) {
-      // `insufficient_user_quota` / `free_quota_exhausted`: the workspace has
-      // no credits left for this request.
+      if (error.errorCode === 'free_quota_exhausted') {
+        return {
+          type: 'error',
+          code: 'provider_quota',
+          message: `${label} can't answer right now: ${name}'s free tier has no capacity for this request. Try again later, or add credits.`,
+        };
+      }
+      // `insufficient_user_quota`: the workspace has no credits left.
       return {
         type: 'error',
         code: 'provider_quota',
@@ -2789,7 +2823,8 @@ export function createChatStream(
       // already handles protocol reasoning envelopes before they reach the UI.
       const emit = (incoming: ChatStreamEvent) => {
         if (cancelled || abortController.signal.aborted || terminalEmitted) return;
-        if (incoming.type === 'reasoning' && !request.extendedThinking) return;
+        if (incoming.type === 'reasoning' && !incoming.notice && !request.extendedThinking)
+          return;
         const event =
           incoming.type === 'reasoning'
             ? { ...incoming, step: conciseReasoningSentence(incoming.step) }
@@ -2989,6 +3024,34 @@ export function createChatStream(
           credentials = chain[0];
           providerUsage = {};
           providerFinish = undefined;
+          return true;
+        };
+
+        /**
+         * Same-family free-tier fallback (at most once): a pinned GLM turn whose
+         * paid model is out of credits (402) re-runs on the gateway's free GLM
+         * twin, so every question still gets an answer — from the GLM family the
+         * user selected. Any other failure keeps the pinned terminal behavior.
+         */
+        let freeTierFallbackUsed = false;
+        const retryOnFreeTier = (error: unknown): boolean => {
+          if (freeTierFallbackUsed || abortController.signal.aborted) return false;
+          if (!(error instanceof ProviderHttpError) || error.status !== 402) return false;
+          if (!pinnedModel || chain.length === 0) return false;
+          const twin = freeTierTwin(pinnedModel.apiModelId);
+          if (!twin) return false;
+          freeTierFallbackUsed = true;
+          // Same provider and key pool; only the model drops to its free tier.
+          chain = chain.map((lane) => ({ ...lane, model: twin.model }));
+          credentials = chain[0];
+          providerUsage = {};
+          providerFinish = undefined;
+          const name = providers[providerForPickerModel(pinnedModel)].name;
+          emit({
+            type: 'reasoning',
+            notice: true,
+            step: `${pinnedModel.label} has no credits left on ${name} right now, so this answer comes from ${twin.display}.`,
+          });
           return true;
         };
 
@@ -3674,6 +3737,11 @@ export function createChatStream(
                     !finalText.trim() &&
                     (await retryWithExtractedPdfText())
                   ) {
+                    return true;
+                  }
+                  // An out-of-credits pinned GLM turn re-runs on the same
+                  // family's free tier instead of ending on the credits card.
+                  if (!finalText.trim() && retryOnFreeTier(failure.error)) {
                     return true;
                   }
                   mode = 'live';
