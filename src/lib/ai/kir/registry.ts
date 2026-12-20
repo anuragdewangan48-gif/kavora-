@@ -97,7 +97,7 @@ const LATENCY: Readonly<Record<string, { ttftMs: number; tokensPerSecond: number
   'claude-opus-4-6': { ttftMs: 1_800, tokensPerSecond: 45 },
   'openai/gpt-4.1-mini': { ttftMs: 950, tokensPerSecond: 85 },
   'anthropic/claude-sonnet-4.6': { ttftMs: 1_400, tokensPerSecond: 75 },
-  // Token Router gateway models (planning estimates, not measurements).
+  // Gateway models (planning estimates, not measurements).
   'z-ai/glm-5.3': { ttftMs: 900, tokensPerSecond: 85 },
   'nvidia/nemotron-3-ultra-550b-a55b': { ttftMs: 1_500, tokensPerSecond: 55 },
   'nvidia/nemotron-3.5-lightning': { ttftMs: 500, tokensPerSecond: 180 },
@@ -216,7 +216,7 @@ function supportsReasoning(provider: Provider, model: string): boolean {
  * OpenAI-compatible families with documented function calling are listed.
  */
 const DOCUMENTED_TOOL_MODELS: Readonly<Record<Provider, readonly string[]>> = {
-  // Token Router forwards OpenAI-style function calling for the GLM and
+  // The gateway forwards OpenAI-style function calling for the GLM and
   // Nemotron chat families; the vision/lightning lanes stay text-only here.
   tokenrouter: ['z-ai/glm-5.3', 'nvidia/nemotron-3-ultra-550b-a55b'],
   nvidia: [],

@@ -1,15 +1,18 @@
 import { MODELS, type ModelProvider } from '@/lib/models';
 
 export const providers = {
-  // Default server provider and model gateway: Token Router's hosted,
-  // OpenAI-compatible API. Listed first so the fallback order also prefers it
-  // when KAVORA_PRIMARY_PROVIDER is unset. Model IDs follow the gateway's
-  // published catalogue (vendor/model), e.g. `z-ai/glm-5.3`; the catalogue
-  // changes often, so verify it against GET /v1/models when rotating keys.
+  // Default server provider and model gateway: the hosted, OpenAI-compatible
+  // ZRO endpoint at https://zro.moonmath.ai/v1. Listed first so the fallback
+  // order also prefers it when KAVORA_PRIMARY_PROVIDER is unset. Model IDs
+  // follow the gateway's published catalogue (vendor/model), e.g.
+  // `z-ai/glm-5.3`; the catalogue changes often, so verify it against
+  // GET /v1/models when rotating keys. The provider key and its
+  // `TOKENROUTER_API_KEY` slot are kept stable so switching gateway hosts stays
+  // a one-line change and existing deployments keep their configured secret.
   tokenrouter: {
-    name: 'Token Router',
+    name: 'ZRO Gateway',
     env: 'TOKENROUTER_API_KEY',
-    base: 'https://api.tokenrouter.com/v1',
+    base: 'https://zro.moonmath.ai/v1',
     // Ordered by product tier: flagship reasoning first, the low-latency lane
     // at index 2 (used by the fast tier), then the remaining catalog models.
     models: [
@@ -203,8 +206,8 @@ export type Connection = { provider: Provider; model: string; apiKey: string };
  * Order of preference:
  * 1. `KAVORA_PRIMARY_PROVIDER`, but only when that provider's key is present
  *    (a name without a credential cannot serve a turn).
- * 2. Token Router, whenever `TOKENROUTER_API_KEY` is configured. It is the
- *    OpenAI-compatible gateway that serves the flagship catalogue, so every
+ * 2. The ZRO gateway, whenever `TOKENROUTER_API_KEY` is configured. It is the
+ *    OpenAI-compatible endpoint that serves the flagship catalogue, so every
  *    automatic turn (kavora / kavora-pro / kavora-light) is answered there
  *    first instead of being split across vendor keys.
  * 3. NVIDIA NIM, then Gemini, preserving the historical default order.
@@ -238,9 +241,9 @@ function pickerModel(provider: Provider, model: string): (typeof MODELS)[number]
  * Providers/models absent here fail closed whenever Deep Reasoning is requested.
  */
 const DOCUMENTED_REASONING_MODELS: Record<Provider, readonly string[]> = {
-  // Token Router speaks the OpenAI-compatible `reasoning` object used by the
-  // gateway's upstreams; only the reasoning families are listed, so Deep
-  // Reasoning fails closed elsewhere instead of guessing.
+  // The gateway speaks the OpenAI-compatible `reasoning` object used by its
+  // upstreams; only the reasoning families are listed, so Deep Reasoning fails
+  // closed elsewhere instead of guessing.
   tokenrouter: [
     'z-ai/glm-5.3',
     'nvidia/nemotron-3-ultra-550b-a55b',
@@ -280,7 +283,7 @@ export function documentedReasoningModel(provider: Provider): string | undefined
  * Flash family; OpenRouter passes through the underlying model's vision support.
  */
 const DOCUMENTED_VISION_MODELS: Record<Provider, readonly string[]> = {
-  // Token Router forwards image parts to the vision models only; every
+  // The gateway forwards image parts to the vision models only; every
   // text-only gateway model stays out of this list.
   tokenrouter: ['nvidia/nemotron-3.5-super-vl', 'google/gemma-4-31b-it'],
   // NIM's hosted Llama/Nemotron chat catalogue is text-only for Kavora's models.

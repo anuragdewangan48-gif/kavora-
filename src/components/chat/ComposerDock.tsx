@@ -63,7 +63,7 @@ const PROVIDER_LABELS: Record<string, string> = {
   google: 'Google',
   groq: 'Groq',
   openrouter: 'OpenRouter',
-  tokenrouter: 'Token Router',
+  tokenrouter: 'ZRO Gateway',
 };
 
 /** Compact, factual context-window label (1M / 262K / 131K). */

@@ -533,9 +533,9 @@ const TARGET_DEFAULTS: Record<
     'tokensPerSecond' | 'estimatedTtftMs' | 'supportsThinking' | 'supportsTemperature'
   >
 > = {
-  // Token Router gateway: one OpenAI-compatible hop in front of the upstream
-  // model, so TTFT carries the gateway overhead. Thinking is model-specific and
-  // is declared per target below.
+  // ZRO gateway: one OpenAI-compatible hop in front of the upstream model, so
+  // TTFT carries the gateway overhead. Thinking is model-specific and is
+  // declared per target below.
   tokenrouter: {
     tokensPerSecond: 90,
     estimatedTtftMs: 700,
@@ -623,15 +623,15 @@ const groqInstant = providers.groq.models[2];
 const openaiFlagship = providers.openai.models[1];
 const openaiMini = providers.openai.models[0];
 const openaiNano = providers.openai.models[0];
-// Token Router gateway lanes. The gateway serves every flagship open-weight
-// model, so it leads each tier and the vendor lanes act as failover.
+// Gateway lanes. The gateway serves every flagship open-weight model, so it
+// leads each tier and the vendor lanes act as failover.
 const gatewayFlagship = providers.tokenrouter.models[0];
 const gatewayUltra = providers.tokenrouter.models[1];
 const gatewayFast = providers.tokenrouter.models[2];
 
 /** Code / UI / architecture: frontier coding models first. */
 const CODE_TARGETS: readonly ModelTarget[] = [
-  target('tokenrouter', gatewayFlagship, 'code', 'GLM 5.3 (Token Router)', {
+  target('tokenrouter', gatewayFlagship, 'code', 'GLM 5.3 (gateway)', {
     maxOutputTokens: 8_192,
     supportsThinking: true,
   }),
@@ -654,13 +654,13 @@ const CODE_TARGETS: readonly ModelTarget[] = [
 
 /** Deep math / multi-step reasoning: reasoning-specialized models first. */
 const REASONING_TARGETS: readonly ModelTarget[] = [
-  target('tokenrouter', gatewayFlagship, 'reasoning', 'GLM 5.3 (high reasoning, Token Router)', {
+  target('tokenrouter', gatewayFlagship, 'reasoning', 'GLM 5.3 (high reasoning, gateway)', {
     maxOutputTokens: 8_192,
     supportsThinking: true,
     supportsTemperature: false,
     estimatedTtftMs: 900,
   }),
-  target('tokenrouter', gatewayUltra, 'reasoning', 'Nemotron 3 Ultra (Token Router)', {
+  target('tokenrouter', gatewayUltra, 'reasoning', 'Nemotron 3 Ultra (gateway)', {
     maxOutputTokens: 8_192,
     supportsThinking: true,
     supportsTemperature: false,
@@ -700,7 +700,7 @@ const REASONING_TARGETS: readonly ModelTarget[] = [
 
 /** Real-time chat / greetings / quick edits: ultra-low-latency inference first. */
 const FAST_TARGETS: readonly ModelTarget[] = [
-  target('tokenrouter', gatewayFast, 'fast', 'Nemotron 3.5 Lightning (Token Router)', {
+  target('tokenrouter', gatewayFast, 'fast', 'Nemotron 3.5 Lightning (gateway)', {
     maxOutputTokens: 1_536,
     estimatedTtftMs: 450,
     tokensPerSecond: 180,
@@ -731,7 +731,7 @@ const FAST_TARGETS: readonly ModelTarget[] = [
 ];
 
 const BALANCED_TARGETS: readonly ModelTarget[] = [
-  target('tokenrouter', gatewayFlagship, 'balanced', 'GLM 5.3 (Token Router)', {
+  target('tokenrouter', gatewayFlagship, 'balanced', 'GLM 5.3 (gateway)', {
     maxOutputTokens: 6_144,
   }),
   target('gemini', geminiFlash, 'balanced', 'Gemini Flash', { maxOutputTokens: 4_096 }),
@@ -744,7 +744,7 @@ const BALANCED_TARGETS: readonly ModelTarget[] = [
 /** Web-search synthesis: strong grounded writers, no fast lane (cheap models
  *  are not callable with every provider key and write weaker citations). */
 const RESEARCH_TARGETS: readonly ModelTarget[] = [
-  target('tokenrouter', gatewayFlagship, 'research', 'GLM 5.3 (Token Router)', {
+  target('tokenrouter', gatewayFlagship, 'research', 'GLM 5.3 (gateway)', {
     maxOutputTokens: 6_144,
   }),
   target('anthropic', sonnet, 'research', 'Claude Sonnet', { maxOutputTokens: 4_096 }),

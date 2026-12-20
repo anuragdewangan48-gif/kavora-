@@ -82,7 +82,7 @@ call; a name the owner no longer has resolves to `UNKNOWN_TOOL`.
 
 | Lane | Request | Tool call in the stream |
 |------|---------|--------------------------|
-| OpenAI / Groq / OpenRouter / Token Router / built-in | `tools: [{ type: 'function', function: { name, description, parameters } }]`, `tool_choice: 'auto'` | `choices[0].delta.tool_calls[]` fragments, or `choices[0].message.tool_calls[]` |
+| OpenAI / Groq / OpenRouter / gateway / built-in | `tools: [{ type: 'function', function: { name, description, parameters } }]`, `tool_choice: 'auto'` | `choices[0].delta.tool_calls[]` fragments, or `choices[0].message.tool_calls[]` |
 | Anthropic | `tools: [{ name, description, input_schema }]` | `content_block_start` (`tool_use`) + `content_block_delta` (`input_json_delta.partial_json`) |
 | Gemini | `tools: [{ functionDeclarations: [{ name, description, parameters }] }]`, schema reduced to the fields Gemini's `Schema` proto accepts (no `additionalProperties`, no `default`) | `candidates[0].content.parts[].functionCall` |
 

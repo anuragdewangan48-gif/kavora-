@@ -255,7 +255,7 @@ describe('visible model selections are exact and real-provider only', () => {
 });
 
 describe('pinned model failures are terminal', () => {
-  it('surfaces the selected Token Router auth error without calling another provider or built-in lane', async () => {
+  it('surfaces the selected gateway auth error without calling another provider or built-in lane', async () => {
     vi.stubEnv('TOKENROUTER_API_KEY', 'tokenrouter-test-key-0001');
     vi.stubEnv('GEMINI_API_KEY', 'gemini-test-key-0001');
     vi.stubEnv('GROQ_API_KEY', 'groq-test-key-0001');
@@ -272,13 +272,13 @@ describe('pinned model failures are terminal', () => {
 
     expect(upstream).toHaveBeenCalledTimes(1);
     expect(String(upstream.mock.calls[0]?.[0])).toBe(
-      'https://api.tokenrouter.com/v1/chat/completions',
+      'https://zro.moonmath.ai/v1/chat/completions',
     );
     expect(JSON.parse(String(upstream.mock.calls[0]?.[1]?.body))).toMatchObject({
       model: 'z-ai/glm-5.3',
     });
     expect(events).toEqual([
-      { type: 'error', code: 'provider_auth', message: 'Token Router rejected the API key.' },
+      { type: 'error', code: 'provider_auth', message: 'ZRO Gateway rejected the API key.' },
       { type: 'done' },
     ]);
   });
@@ -305,7 +305,7 @@ describe('pinned model failures are terminal', () => {
       {
         type: 'error',
         code: 'provider_unavailable',
-        message: 'GLM 5.3 is unavailable through Token Router. Configure its provider key and try again; no fallback model was used.',
+        message: 'GLM 5.3 is unavailable through ZRO Gateway. Configure its provider key and try again; no fallback model was used.',
       },
       { type: 'done' },
     ]);

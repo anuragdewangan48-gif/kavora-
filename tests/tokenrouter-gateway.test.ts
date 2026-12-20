@@ -13,7 +13,7 @@ import { MODELS } from '@/lib/models';
 import type { ValidatedChatRequest } from '@/lib/ai/validation';
 
 /** The gateway contract the deployment configures: base URL, key env, model id. */
-const GATEWAY_BASE = 'https://api.tokenrouter.com/v1';
+const GATEWAY_BASE = 'https://zro.moonmath.ai/v1';
 const GATEWAY_MODEL = 'z-ai/glm-5.3';
 
 const GATEWAY_MODELS = MODELS.filter((model) => model.provider === 'tokenrouter');
@@ -31,7 +31,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-describe('Token Router gateway registration', () => {
+describe('ZRO gateway registration', () => {
   it('is an OpenAI-compatible provider with a server-only key variable', () => {
     expect(providers.tokenrouter.base).toBe(GATEWAY_BASE);
     expect(providers.tokenrouter.env).toBe('TOKENROUTER_API_KEY');
@@ -56,7 +56,7 @@ describe('Token Router gateway registration', () => {
   });
 });
 
-describe('Token Router leads automatic routing', () => {
+describe('The gateway leads automatic routing', () => {
   it('is the preferred server provider when its key is configured', () => {
     vi.stubEnv('GROQ_API_KEY', 'groq-key');
     vi.stubEnv('TOKENROUTER_API_KEY', 'tokenrouter-key');
@@ -124,7 +124,7 @@ describe('Token Router leads automatic routing', () => {
   });
 });
 
-describe('Token Router wire requests', () => {
+describe('Gateway wire requests', () => {
   const sse = (frames: string[]) =>
     new Response(frames.map((frame) => `data: ${frame}\n\n`).join(''), {
       status: 200,

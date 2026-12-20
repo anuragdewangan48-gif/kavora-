@@ -26,8 +26,8 @@ const CODING: ModelCategory = 'Coding & Open-Weight';
  * can currently use the lane; availability is checked separately at request
  * time. Unknown/BYOK models do not inherit these flags.
  *
- * `tokenrouter` is Kavora's OpenAI-compatible gateway
- * (`https://api.tokenrouter.com/v1`). The flagship open-weight models — GLM 5.3
+ * `tokenrouter` is Kavora's OpenAI-compatible model gateway
+ * (`https://zro.moonmath.ai/v1`). The flagship open-weight models — GLM 5.3
  * and the Nemotron/Flint/Gemma families — are requested from that gateway with
  * their published model ids, so one server credential serves them all. The
  * Gemini and Groq entries keep their native vendor because those are the model
