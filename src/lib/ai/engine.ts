@@ -1992,6 +1992,7 @@ function providerError(error: unknown, connection?: Connection, empty = false): 
     return { type: 'error', code: 'empty', message: `${name} returned no text. Try again.` };
   }
   if (error instanceof ProviderHttpError) {
+    const label = MODELS.find((entry) => entry.apiModelId === connection?.model)?.label ?? name;
     if (error.status === 401 || error.status === 403) {
       return {
         type: 'error',
@@ -2012,11 +2013,48 @@ function providerError(error: unknown, connection?: Connection, empty = false): 
       // Name the model the user chose, never the billing dashboard: the copy
       // is the only thing a visitor sees, and "provider quota reached" reads
       // like an operator error rather than a busy model.
-      const label = MODELS.find((entry) => entry.apiModelId === connection?.model)?.label ?? name;
       return {
         type: 'error',
         code: 'provider_quota',
         message: `${label} is at capacity right now. Try again in a moment, or switch models.`,
+      };
+    }
+    // OrcaRouter's documented error catalogue distinguishes failures that a
+    // retry can never fix from a genuinely transient outage
+    // (docs.orcarouter.ai/operations/errors). Those must not render as the
+    // dead-end "temporarily unavailable, try again shortly" card.
+    if (error.status === 402) {
+      // `insufficient_user_quota` / `free_quota_exhausted`: the workspace has
+      // no credits left for this request.
+      return {
+        type: 'error',
+        code: 'provider_quota',
+        message: `${label} can't answer right now: ${name} has no credits left for this request. Choose a free model, or add credits.`,
+      };
+    }
+    if (error.status === 425) {
+      // `model_not_yet_available`: the id is announced but not live yet.
+      return {
+        type: 'error',
+        code: 'provider_model',
+        message: `${label} is not live yet on ${name}. Choose another model and try again.`,
+      };
+    }
+    if (error.status === 503 && error.errorCode === 'model_not_found') {
+      // `model_not_found` arrives as 503 ("This model is not available for
+      // your account"), not 404 — surface it as the model problem it is.
+      const model = connection?.model ?? 'the selected model';
+      return {
+        type: 'error',
+        code: 'provider_model',
+        message: `The model ${model} is not available for this account.`,
+      };
+    }
+    if (error.status === 400 && error.errorCode === 'model_price_error') {
+      return {
+        type: 'error',
+        code: 'provider_model',
+        message: `${label} is not available for this account on ${name}. Choose another model.`,
       };
     }
   }

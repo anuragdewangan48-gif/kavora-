@@ -2037,6 +2037,11 @@ export function useWorkspace(options: UseWorkspaceOptions = {}) {
                 ...(prefixFilter ? { content: providerText } : {}),
               }));
               clearJob();
+              // A terminal stream failure must reach the hook-level error
+              // surface exactly once, the same way empty responses and rate
+              // limits already do; the in-turn card is not the only surface.
+              setLastError(nextError);
+              onErrorRef.current?.(nextError);
               controller.abort(new DOMException(message, 'AbortError'));
               return;
             }

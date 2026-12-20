@@ -1936,11 +1936,42 @@ export interface ProviderStreamOptions {
  */
 export class ProviderHttpError extends Error {
   readonly status: number;
+  /**
+   * The gateway's documented machine identifier (`error.code`, e.g.
+   * `model_not_found`, `insufficient_user_quota`) when the error envelope
+   * carried one. Only this whitelisted identifier is kept — never the
+   * upstream message or body — so the "typed error carries only the status"
+   * privacy invariant holds for everything human-readable.
+   */
+  readonly errorCode?: string;
 
-  constructor(status: number) {
+  constructor(status: number, errorCode?: string) {
     super(`Provider stream unavailable (HTTP ${status}).`);
     this.name = 'ProviderHttpError';
     this.status = status;
+    if (errorCode) this.errorCode = errorCode;
+  }
+}
+
+/**
+ * Read only `error.code` from a failed response's documented envelope
+ * (`{"error":{"message","type","code"}}`). The identifier is normalized to a
+ * short machine token; anything else (including every human-readable string)
+ * is discarded so it can never leak into a typed error or a user-visible card.
+ */
+async function readProviderErrorCode(response: Response): Promise<string | undefined> {
+  try {
+    const body: unknown = await response.json();
+    const error = (body as { error?: unknown } | null)?.error;
+    const code =
+      typeof error === 'object' && error !== null
+        ? (error as { code?: unknown }).code
+        : undefined;
+    if (typeof code !== 'string') return undefined;
+    const normalized = code.trim().slice(0, 64);
+    return /^[a-z0-9_.:-]+$/i.test(normalized) ? normalized : undefined;
+  } catch {
+    return undefined;
   }
 }
 
@@ -2340,8 +2371,9 @@ async function* streamProviderAttempt(
       );
     }
     if (!response.ok || !response.body) {
-      await response.body?.cancel();
-      throw new ProviderHttpError(response.status);
+      const errorCode = await readProviderErrorCode(response);
+      await response.body?.cancel().catch(() => undefined);
+      throw new ProviderHttpError(response.status, errorCode);
     }
     const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
     const toolCalls = new ProviderToolCallBuffer();
