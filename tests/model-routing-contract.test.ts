@@ -31,8 +31,7 @@ function kirInput(modelId: string, overrides: Partial<KirTurnInput> = {}): KirTu
     hasPdf: false,
     hasConnectedAppTurn: false,
     latestUserText: messages[0].content,
-    env: (key) =>
-      key === 'TOKENROUTER_API_KEY' || key === 'GROQ_API_KEY' ? 'test-key' : undefined,
+    env: (key) => (key === 'GROQ_API_KEY' ? 'test-key' : undefined),
     allowServerProviders: true,
     searchConfigured: false,
     ...overrides,
@@ -53,8 +52,8 @@ function telemetryWithLanes(lanes: string[]): KirTelemetry {
     },
     route: {
       strategy: 'direct',
-      model: 'z-ai/glm-5.3',
-      provider: 'tokenrouter',
+      model: 'openai/gpt-oss-120b',
+      provider: 'groq',
       lanes,
       tools: [],
       fallbacks: 0,
@@ -162,7 +161,7 @@ describe('retired workspace selections remain visible history', () => {
 
 describe('pinned KIR lanes obey hard capabilities and credential scope', () => {
   it('does not route a vision request to a text-only pinned model', () => {
-    const input = kirInput('glm-5.3', { hasImages: true, hasAttachments: true });
+    const input = kirInput('gpt-oss-120b', { hasImages: true, hasAttachments: true });
     const intent = { ...understandTurn(input), needsVision: true };
     const route = selectRoute({ intent, input });
     expect(route.lanes).toEqual([]);
@@ -176,17 +175,17 @@ describe('pinned KIR lanes obey hard capabilities and credential scope', () => {
   });
 
   it('allows a matching caller-owned pinned lane without a server key', () => {
-    const input = kirInput('glm-5.3', {
+    const input = kirInput('gpt-oss-120b', {
       env: () => undefined,
       allowServerProviders: false,
-      providerConfig: { provider: 'tokenrouter', byok: true },
+      providerConfig: { provider: 'groq', byok: true },
     } as Partial<KirTurnInput>);
     const route = selectRoute({ intent: understandTurn(input), input });
-    expect(route.lanes.map((lane) => lane.model)).toEqual(['z-ai/glm-5.3']);
+    expect(route.lanes.map((lane) => lane.model)).toEqual(['openai/gpt-oss-120b']);
   });
 
   it('rejects a conflicting caller-owned provider for a pinned model', () => {
-    const input = kirInput('glm-5.3', {
+    const input = kirInput('gpt-oss-120b', {
       env: () => undefined,
       providerConfig: { provider: 'gemini', byok: true },
     } as Partial<KirTurnInput>);
@@ -197,9 +196,9 @@ describe('pinned KIR lanes obey hard capabilities and credential scope', () => {
   it('rejects conflicting provider hints even when no BYOK key is present', () => {
     for (const providerConfig of [
       { provider: 'gemini', byok: false },
-      { provider: 'tokenrouter', byok: false, upstreamModel: 'z-ai/another-model' },
+      { provider: 'groq', byok: false, upstreamModel: 'openai/another-model' },
     ] as const) {
-      const input = kirInput('glm-5.3', { providerConfig } as Partial<KirTurnInput>);
+      const input = kirInput('gpt-oss-120b', { providerConfig } as Partial<KirTurnInput>);
       const route = selectRoute({ intent: understandTurn(input), input });
       expect(route.lanes).toEqual([]);
       expect(route.allowBuiltInLane).toBe(false);
@@ -214,9 +213,8 @@ describe('catalog capability metadata', () => {
     expect(supportsDocumentedReasoning('gemini', 'gemini-3.6-flash')).toBe(true);
     expect(supportsDocumentedReasoning('gemini', 'gemini-3.5-flash-lite')).toBe(true);
     expect(supportsDocumentedVision('groq', 'qwen/qwen3.8-27b')).toBe(true);
-    expect(supportsDocumentedVision('tokenrouter', 'z-ai/glm-5.4')).toBe(true);
-    // GLM 5.3 is text-only on OrcaRouter, so it must not be handed image parts.
-    expect(supportsDocumentedVision('tokenrouter', 'z-ai/glm-5.3')).toBe(false);
+    // GPT-OSS 120B is text-only on Groq, so it must not be handed image parts.
+    expect(supportsDocumentedVision('groq', 'openai/gpt-oss-120b')).toBe(false);
     expect(supportsDocumentedVision('gemini', 'gemini-3.6-flash')).toBe(true);
   });
 
@@ -227,27 +225,25 @@ describe('catalog capability metadata', () => {
       expect(getModel(id).contextWindow).toBe(1_048_576);
     }
     expect(getModel('qwen-3.8-27b').contextWindow).toBe(131_072);
-    expect(getModel('qwen-3.8-max').supportsThinking).toBe(false);
+    expect(getModel('llama-3.3-70b').supportsThinking).toBe(false);
   });
 
   it('keeps unknown upstream models fail-closed', () => {
     expect(supportsDocumentedReasoning('openrouter', 'example/unknown-model')).toBe(false);
     expect(supportsDocumentedVision('openrouter', 'example/unknown-model')).toBe(false);
-    expect(supportsDocumentedReasoning('tokenrouter', 'example/unknown-model')).toBe(false);
-    expect(supportsDocumentedVision('tokenrouter', 'example/unknown-model')).toBe(false);
   });
 });
 
 describe('KIR telemetry registry-aware identifiers', () => {
   it('preserves registered slash-containing lane and model IDs but drops hostile IDs', () => {
     const sanitized = sanitizeTelemetry(telemetryWithLanes([
-      'tokenrouter:z-ai/glm-5.3',
-      'tokenrouter:../../etc/passwd',
+      'groq:openai/gpt-oss-120b',
+      'groq:../../etc/passwd',
       'not-registered',
     ]));
     expect(sanitized.route).toMatchObject({
-      model: 'z-ai/glm-5.3',
-      lanes: ['tokenrouter:z-ai/glm-5.3'],
+      model: 'openai/gpt-oss-120b',
+      lanes: ['groq:openai/gpt-oss-120b'],
     });
     expect(JSON.stringify(sanitized)).not.toContain('passwd');
     expect(JSON.stringify(sanitized)).not.toContain('not-registered');
@@ -256,7 +252,7 @@ describe('KIR telemetry registry-aware identifiers', () => {
 
 describe('speculative request identity', () => {
   const context: SpeculationContext = {
-    modelId: 'glm-5.3', extendedThinking: false, webSearch: false,
+    modelId: 'gpt-oss-120b', extendedThinking: false, webSearch: false,
     responseStyle: 'balanced', threadId: 'thread_1', history: [],
   };
 

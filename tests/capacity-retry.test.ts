@@ -41,17 +41,17 @@ const textOf = (events: Record<string, unknown>[]) =>
     .join('');
 
 const CONNECTION = {
-  provider: 'tokenrouter' as const,
-  apiKey: 'tokenrouter-capacity-test-0001',
-  model: 'z-ai/glm-5.3',
+  provider: 'groq' as const,
+  apiKey: 'groq-capacity-test-0001',
+  model: 'openai/gpt-oss-120b',
 };
 
-function pinnedGlmRequest(): ValidatedChatRequest & { pinSelectedModel: boolean } {
+function pinnedFastRequest(): ValidatedChatRequest & { pinSelectedModel: boolean } {
   return {
     // The screenshot scenario: a pleasantries turn ("Hii") runs on the fast
     // tier, which is exactly where `noRetry` used to disable the only retry.
     messages: [{ role: 'user', content: 'Hii' }],
-    modelId: 'glm-5.3',
+    modelId: 'gpt-oss-120b',
     extendedThinking: false,
     pinSelectedModel: true,
   };
@@ -172,7 +172,7 @@ describe('a busy model is waited out, not surfaced', () => {
 
   it('answers a flagship picker model through a 429 burst with no error frame', async () => {
     vi.useFakeTimers();
-    vi.stubEnv('TOKENROUTER_API_KEY', 'tokenrouter-capacity-key-0001');
+    vi.stubEnv('GROQ_API_KEY', 'groq-capacity-key-0001');
     const upstream = vi
       .fn<typeof fetch>()
       .mockResolvedValueOnce(busy())
@@ -180,7 +180,7 @@ describe('a busy model is waited out, not surfaced', () => {
       .mockImplementation(async () => sseResponse([textFrame('Hey! What can I help with today?')]));
 
     const draining = drain(
-      createChatStream(pinnedGlmRequest(), {
+      createChatStream(pinnedFastRequest(), {
         fetchImpl: upstream,
         headers: new Headers({ 'x-kavora-default-live': 'true' }),
       }),
@@ -193,23 +193,23 @@ describe('a busy model is waited out, not surfaced', () => {
     expect(upstream).toHaveBeenCalledTimes(3);
     // The selected model never changes: every attempt hits the same upstream.
     expect(upstream.mock.calls.map(([url]) => String(url))).toEqual([
-      'https://api.orcarouter.ai/v1/chat/completions',
-      'https://api.orcarouter.ai/v1/chat/completions',
-      'https://api.orcarouter.ai/v1/chat/completions',
+      'https://api.groq.com/openai/v1/chat/completions',
+      'https://api.groq.com/openai/v1/chat/completions',
+      'https://api.groq.com/openai/v1/chat/completions',
     ]);
     expect(JSON.parse(String(upstream.mock.calls[2]?.[1]?.body))).toMatchObject({
-      model: 'z-ai/glm-5.3',
+      model: 'openai/gpt-oss-120b',
     });
     expect(events.at(-1)?.type).toBe('done');
   });
 
   it('surfaces the capacity error only when the budget is explicitly disabled', async () => {
     vi.stubEnv('KAVORA_CAPACITY_RETRY_BUDGET_MS', '0');
-    vi.stubEnv('TOKENROUTER_API_KEY', 'tokenrouter-capacity-key-0001');
+    vi.stubEnv('GROQ_API_KEY', 'groq-capacity-key-0001');
     const upstream = vi.fn<typeof fetch>(async () => busy());
 
     const events = await drain(
-      createChatStream(pinnedGlmRequest(), { fetchImpl: upstream }),
+      createChatStream(pinnedFastRequest(), { fetchImpl: upstream }),
     );
 
     // Pinned models do not replay the whole chain after a terminal 429.

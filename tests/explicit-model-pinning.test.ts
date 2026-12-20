@@ -12,20 +12,13 @@ import { validateChatRequest, type ValidatedChatRequest } from '@/lib/ai/validat
 import { MODELS } from '@/lib/models';
 
 const MODEL_CASES = [
-  ['glm-5.3', 'tokenrouter', 'z-ai/glm-5.3'],
-  ['gpt-5.1', 'tokenrouter', 'openai/gpt-5.1'],
-  ['gpt-oss-120b', 'groq', 'openai/gpt-oss-120b'],
   ['gemini-3.8-flash', 'gemini', 'gemini-3.8-flash'],
-  ['glm-5.4', 'tokenrouter', 'z-ai/glm-5.4'],
-  ['gpt-oss-20b', 'groq', 'openai/gpt-oss-20b'],
   ['gemini-3.6-flash', 'gemini', 'gemini-3.6-flash'],
   ['gemini-3.5-flash-lite', 'gemini', 'gemini-3.5-flash-lite'],
-  ['gpt-5-nano', 'tokenrouter', 'openai/gpt-5-nano'],
+  ['gpt-oss-120b', 'groq', 'openai/gpt-oss-120b'],
+  ['gpt-oss-20b', 'groq', 'openai/gpt-oss-20b'],
   ['qwen-3.8-27b', 'groq', 'qwen/qwen3.8-27b'],
-  ['qwen-3.8-max', 'tokenrouter', 'qwen/qwen3.8-max'],
-  ['gemma-4-26b', 'tokenrouter', 'google/gemma-4-26b-a4b-it'],
   ['llama-3.3-70b', 'groq', 'llama-3.3-70b-versatile'],
-  ['orca-auto-free', 'tokenrouter', 'orcarouter/free'],
 ] as const satisfies readonly (readonly [ModelId, Provider, string])[];
 
 type PinnedRequest = ValidatedChatRequest & { pinSelectedModel?: boolean };
@@ -73,13 +66,13 @@ describe('visible model selections are exact and real-provider only', () => {
   it('marks a picker model as pinned only when the request explicitly names it', () => {
     const explicit = validateChatRequest({
       messages: [{ role: 'user', content: 'Hello' }],
-      modelId: 'glm-5.3',
+      modelId: 'gpt-oss-120b',
     });
     const omitted = validateChatRequest({ messages: [{ role: 'user', content: 'Hello' }] });
 
     expect(explicit).toMatchObject({
       success: true,
-      data: { modelId: 'glm-5.3', pinSelectedModel: true },
+      data: { modelId: 'gpt-oss-120b', pinSelectedModel: true },
     });
     expect(omitted).toMatchObject({
       success: true,
@@ -112,19 +105,19 @@ describe('visible model selections are exact and real-provider only', () => {
     expect(MODELS.map((model) => model.id as string)).not.toContain('gemini-3.5-flash');
   });
 
-  it('does not substitute another configured provider when the GLM key is absent', () => {
-    vi.stubEnv('GROQ_API_KEY', 'groq-test-key-0001');
+  it('does not substitute another configured provider when the selected key is absent', () => {
     vi.stubEnv('GEMINI_API_KEY', 'gemini-test-key-0001');
-    const request = pinnedRequest('glm-5.3');
+    vi.stubEnv('NVIDIA_API_KEY', 'nvidia-test-key-0001');
+    const request = pinnedRequest('gpt-oss-120b');
 
     expect(resolveProviderChain(request, speedPlan(request), true)).toEqual([]);
   });
 
   it('rejects a conflicting provider hint instead of using the selected server key', () => {
-    vi.stubEnv('TOKENROUTER_API_KEY', 'tokenrouter-test-key-0001');
+    vi.stubEnv('GROQ_API_KEY', 'groq-test-key-0001');
     vi.stubEnv('GEMINI_API_KEY', 'gemini-test-key-0001');
     const request: PinnedRequest = {
-      ...pinnedRequest('glm-5.3'),
+      ...pinnedRequest('gpt-oss-120b'),
       providerConfig: { provider: 'gemini' },
     };
 
@@ -196,13 +189,13 @@ describe('visible model selections are exact and real-provider only', () => {
     }
   });
 
-  it('pins the KIR decision and its fallback telemetry to GLM', () => {
+  it('pins the KIR decision and its fallback telemetry to the selected model', () => {
     for (const name of Object.keys(providers) as Provider[]) {
       vi.stubEnv(providers[name].env, `${name}-test-key-0001`);
     }
     const input = {
       messages: [{ role: 'user', content: 'Hello there.' }],
-      modelId: 'glm-5.3',
+      modelId: 'gpt-oss-120b',
       extendedThinking: false,
       webSearch: false,
       hasAttachments: false,
@@ -219,14 +212,14 @@ describe('visible model selections are exact and real-provider only', () => {
     const decision = decideTurn(input);
     expect(decision.route.lanes).toHaveLength(1);
     expect(decision.route.lanes[0]).toMatchObject({
-      provider: 'tokenrouter',
-      model: 'z-ai/glm-5.3',
+      provider: 'groq',
+      model: 'openai/gpt-oss-120b',
     });
     expect(decision.route.allowBuiltInLane).toBe(false);
     expect(decision.telemetry.route.fallbacks).toBe(0);
   });
 
-  it('pins speculative routing to GLM instead of using the prompt-tier router', () => {
+  it('pins speculative routing to the selected model instead of using the prompt-tier router', () => {
     const env = Object.fromEntries(
       (Object.keys(providers) as Provider[]).map((name) => [
         providers[name].env,
@@ -236,31 +229,30 @@ describe('visible model selections are exact and real-provider only', () => {
 
     const { decision, lanes } = routePrompt({
       prompt: 'Hello there.',
-      modelId: 'glm-5.3',
+      modelId: 'gpt-oss-120b',
       env,
     });
     expect(decision.targets).toHaveLength(1);
     expect(decision.primary).toMatchObject({
-      provider: 'tokenrouter',
-      model: 'z-ai/glm-5.3',
+      provider: 'groq',
+      model: 'openai/gpt-oss-120b',
     });
     expect(lanes).toEqual([
       {
-        provider: 'tokenrouter',
-        apiKey: 'tokenrouter-test-key-0001',
-        model: 'z-ai/glm-5.3',
+        provider: 'groq',
+        apiKey: 'groq-test-key-0001',
+        model: 'openai/gpt-oss-120b',
       },
     ]);
   });
 });
 
 describe('pinned model failures are terminal', () => {
-  it('surfaces the selected gateway auth error without calling another provider or built-in lane', async () => {
-    vi.stubEnv('TOKENROUTER_API_KEY', 'tokenrouter-test-key-0001');
+  it('surfaces the selected provider auth error without calling another provider or built-in lane', async () => {
     vi.stubEnv('GEMINI_API_KEY', 'gemini-test-key-0001');
     vi.stubEnv('GROQ_API_KEY', 'groq-test-key-0001');
     const upstream = vi.fn<typeof fetch>(async () => new Response('denied', { status: 403 }));
-    const request = pinnedRequest('glm-5.3');
+    const request = pinnedRequest('gpt-oss-120b');
 
     const events = await drain(
       createChatStream(request, {
@@ -272,26 +264,26 @@ describe('pinned model failures are terminal', () => {
 
     expect(upstream).toHaveBeenCalledTimes(1);
     expect(String(upstream.mock.calls[0]?.[0])).toBe(
-      'https://api.orcarouter.ai/v1/chat/completions',
+      'https://api.groq.com/openai/v1/chat/completions',
     );
     expect(JSON.parse(String(upstream.mock.calls[0]?.[1]?.body))).toMatchObject({
-      model: 'z-ai/glm-5.3',
+      model: 'openai/gpt-oss-120b',
     });
     expect(events).toEqual([
-      { type: 'error', code: 'provider_auth', message: 'OrcaRouter rejected the API key.' },
+      { type: 'error', code: 'provider_auth', message: 'Groq rejected the API key.' },
       { type: 'done' },
     ]);
   });
 
-  it('fails clearly when GLM is not configured instead of answering locally or through Groq', async () => {
-    vi.stubEnv('GROQ_API_KEY', 'groq-test-key-0001');
+  it('fails clearly when the selected model is not configured instead of answering through another model', async () => {
+    vi.stubEnv('GEMINI_API_KEY', 'gemini-test-key-0001');
     const upstream = vi.fn<typeof fetch>(async () =>
       new Response(
         'data: {"choices":[{"delta":{"content":"wrong model"}}]}\n\ndata: [DONE]\n\n',
         { status: 200 },
       ),
     );
-    const request = pinnedRequest('glm-5.3');
+    const request = pinnedRequest('gpt-oss-120b');
 
     const events = await drain(
       createChatStream(request, {
@@ -305,7 +297,7 @@ describe('pinned model failures are terminal', () => {
       {
         type: 'error',
         code: 'provider_unavailable',
-        message: 'GLM 5.3 is unavailable through OrcaRouter. Configure its provider key and try again; no fallback model was used.',
+        message: 'GPT-OSS 120B is unavailable through Groq. Configure its provider key and try again; no fallback model was used.',
       },
       { type: 'done' },
     ]);

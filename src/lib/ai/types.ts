@@ -55,8 +55,8 @@ export interface ValidationIssue {
 export type ChatStreamEvent =
   | DeepResearchEvent
   /**
-   * A step note. `notice: true` marks answer-provenance notes (e.g. a free-tier
-   * model swap): they surface even when extended thinking is off, because they
+   * A step note. `notice: true` marks answer-provenance notes (e.g. a model
+   * swap note): they surface even when extended thinking is off, because they
    * describe the answer itself, not chain-of-thought. Additive field; older
    * consumers simply ignore it.
    */

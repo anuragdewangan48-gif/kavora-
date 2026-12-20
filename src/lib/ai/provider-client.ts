@@ -1,33 +1,6 @@
 import { MODELS, type ModelProvider } from '@/lib/models';
 
 export const providers = {
-  // Default server provider and model gateway: OrcaRouter's hosted,
-  // OpenAI-compatible endpoint at https://api.orcarouter.ai/v1 (documented:
-  // docs.orcarouter.ai — OpenAI-compatible clients keep `/v1`, the Anthropic and
-  // Gemini surfaces use the bare host). Listed first so the fallback order also
-  // prefers it when KAVORA_PRIMARY_PROVIDER is unset. Model IDs use the
-  // gateway's vendor/model names and are taken from its live catalogue
-  // (GET /v1/models), e.g. `z-ai/glm-5.3`; the catalogue changes often, so
-  // verify it when rotating keys. The provider key and its
-  // `TOKENROUTER_API_KEY` slot are kept stable so switching gateway hosts stays
-  // a one-line change and existing deployments keep their configured secret.
-  tokenrouter: {
-    name: 'OrcaRouter',
-    env: 'TOKENROUTER_API_KEY',
-    base: 'https://api.orcarouter.ai/v1',
-    // Every id here is a model the gateway actually serves: no invented or
-    // `:free` suffixed ids, so an automatic turn cannot 404. Ordered by product
-    // tier: GLM 5.3 is the flagship reasoner, GLM 5.4 the vision/reasoning
-    // alternative, DeepSeek V4.1 Flash the low-latency lane at index 2 (used by
-    // the fast tier), and `orcarouter/auto` the gateway-chosen live model kept
-    // as the last-resort lane.
-    models: [
-      'z-ai/glm-5.3',
-      'z-ai/glm-5.4',
-      'deepseek/deepseek-v4.1-flash-1017',
-      'orcarouter/auto',
-    ],
-  },
   // NVIDIA NIM's hosted, OpenAI-compatible API. Model IDs follow NVIDIA's
   // published catalogue (publisher/model); the catalogue changes often, so
   // verify them against GET /v1/models when rotating.
@@ -210,11 +183,7 @@ export type Connection = { provider: Provider; model: string; apiKey: string };
  * Order of preference:
  * 1. `KAVORA_PRIMARY_PROVIDER`, but only when that provider's key is present
  *    (a name without a credential cannot serve a turn).
- * 2. OrcaRouter, whenever `TOKENROUTER_API_KEY` is configured. It is the
- *    OpenAI-compatible gateway that serves the flagship catalogue, so every
- *    automatic turn (kavora / kavora-pro / kavora-light) is answered there
- *    first instead of being split across vendor keys.
- * 3. NVIDIA NIM, then Gemini, preserving the historical default order.
+ * 2. NVIDIA NIM, then Gemini, preserving the historical default order.
  */
 export function preferredServerProvider(
   env: Record<string, string | undefined> = process.env,
@@ -227,7 +196,6 @@ export function preferredServerProvider(
   ) {
     return configured as Provider;
   }
-  if (env.TOKENROUTER_API_KEY?.trim()) return 'tokenrouter';
   if (env.NVIDIA_API_KEY?.trim()) return 'nvidia';
   if (env.GEMINI_API_KEY?.trim()) return 'gemini';
   return undefined;
@@ -245,13 +213,6 @@ function pickerModel(provider: Provider, model: string): (typeof MODELS)[number]
  * Providers/models absent here fail closed whenever Deep Reasoning is requested.
  */
 const DOCUMENTED_REASONING_MODELS: Record<Provider, readonly string[]> = {
-  // Gateway reasoning is scoped to the two GLM ids whose effort levels OrcaRouter
-  // documents for them — `z-ai/glm-5.3` (reasoning_effort low/medium/high) and
-  // its free tier `z-ai/glm-5.3-flash-free` (same contract: reasoning_effort
-  // low/medium/high + include_reasoning). No other gateway model inherits GLM's
-  // reasoning parameters: every id absent from this list fails Deep Reasoning
-  // closed instead of receiving GLM's request shape.
-  tokenrouter: ['z-ai/glm-5.3', 'z-ai/glm-5.3-flash-free'],
   // No NIM model has a documented reasoning-effort contract here yet, so Deep
   // Reasoning fails closed on this provider.
   nvidia: [],
@@ -286,9 +247,6 @@ export function documentedReasoningModel(provider: Provider): string | undefined
  * Flash family; OpenRouter passes through the underlying model's vision support.
  */
 const DOCUMENTED_VISION_MODELS: Record<Provider, readonly string[]> = {
-  // GLM 5.3 is text-only; GLM 5.4 is the gateway's documented image-input
-  // model. Every other gateway id stays out of this list.
-  tokenrouter: ['z-ai/glm-5.4'],
   // NIM's hosted Llama/Nemotron chat catalogue is text-only for Kavora's models.
   nvidia: [],
   openai: ['gpt-4.1-mini', 'gpt-4.1'],
@@ -349,12 +307,6 @@ function reasoningRequestFields(
       // `include_reasoning: false` for suppressing the reasoning channel;
       // `reasoning_format` is rejected for these models and cannot be combined
       // with `include_reasoning` (they are mutually exclusive).
-      return { reasoning_effort: 'high', include_reasoning: false };
-    case 'tokenrouter':
-      // OrcaRouter documents `reasoning_effort` (low / medium / high) and
-      // `include_reasoning` for GLM 5.3, and this branch is only reachable for
-      // the ids in DOCUMENTED_REASONING_MODELS — another gateway model never
-      // receives GLM's reasoning fields.
       return { reasoning_effort: 'high', include_reasoning: false };
     case 'openrouter':
       // OpenRouter takes its own `reasoning` object and returns the reasoning
@@ -1937,76 +1889,12 @@ export interface ProviderStreamOptions {
  */
 export class ProviderHttpError extends Error {
   readonly status: number;
-  /**
-   * The gateway's documented machine identifier (`error.code`, e.g.
-   * `model_not_found`, `insufficient_user_quota`) when the error envelope
-   * carried one. Only this whitelisted identifier is kept — never the
-   * upstream message or body — so the "typed error carries only the status"
-   * privacy invariant holds for everything human-readable.
-   */
-  readonly errorCode?: string;
-  /** The envelope's `error.metadata.reason` (e.g. `err_free_prompt_cap`). */
-  readonly errorReason?: string;
 
-  constructor(status: number, errorCode?: string, errorReason?: string) {
+  constructor(status: number) {
     super(`Provider stream unavailable (HTTP ${status}).`);
     this.name = 'ProviderHttpError';
     this.status = status;
-    if (errorCode) this.errorCode = errorCode;
-    if (errorReason) this.errorReason = errorReason;
   }
-}
-
-/** Normalize an envelope identifier to a short machine token, or drop it. */
-function machineToken(value: unknown): string | undefined {
-  if (typeof value !== 'string') return undefined;
-  const normalized = value.trim().slice(0, 64);
-  return /^[a-z0-9_.:-]+$/i.test(normalized) ? normalized : undefined;
-}
-
-/**
- * Read only `error.code` and `error.metadata.reason` from a failed response's
- * documented envelope (`{"error":{"message","type","code","metadata":{...}}}`).
- * Every human-readable string is discarded so it can never leak into a typed
- * error or a user-visible card.
- */
-async function readProviderErrorEnvelope(
-  response: Response,
-): Promise<{ code?: string; reason?: string }> {
-  try {
-    const body: unknown = await response.json();
-    const error = (body as { error?: unknown } | null)?.error;
-    if (typeof error !== 'object' || error === null) return {};
-    const record = error as { code?: unknown; metadata?: unknown };
-    const metadata =
-      typeof record.metadata === 'object' && record.metadata !== null
-        ? (record.metadata as { reason?: unknown })
-        : undefined;
-    return {
-      code: machineToken(record.code),
-      reason: machineToken(metadata?.reason),
-    };
-  } catch {
-    return {};
-  }
-}
-
-/**
- * Same-family free tiers OrcaRouter serves at $0: a `-free` id carries the
- * same weights as the paid model it shadows (docs.orcarouter.ai/routing/free-models),
- * and calling one never touches the workspace wallet. Used to keep a pinned
- * GLM turn answering when the paid model is out of credits. The free lineup
- * rotates (GET /api/free-package/public); an id that leaves the lineup fails
- * closed with the gateway's `model_not_found` and that is surfaced honestly.
- */
-const FREE_TIER_TWINS: Readonly<Record<string, { model: string; display: string }>> = {
-  'z-ai/glm-5.3': { model: 'z-ai/glm-5.3-flash-free', display: 'GLM 5.3 Flash (free tier)' },
-  'z-ai/glm-5.4': { model: 'z-ai/glm-5.3-flash-free', display: 'GLM 5.3 Flash (free tier)' },
-};
-
-/** The free-tier twin of a gateway model, when the gateway publishes one. */
-export function freeTierTwin(model: string): { model: string; display: string } | undefined {
-  return FREE_TIER_TWINS[model];
 }
 
 /** Credential-free classification of one upstream failure, for structured logs. */
@@ -2405,9 +2293,8 @@ async function* streamProviderAttempt(
       );
     }
     if (!response.ok || !response.body) {
-      const envelope = await readProviderErrorEnvelope(response);
       await response.body?.cancel().catch(() => undefined);
-      throw new ProviderHttpError(response.status, envelope.code, envelope.reason);
+      throw new ProviderHttpError(response.status);
     }
     const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
     const toolCalls = new ProviderToolCallBuffer();

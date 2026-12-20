@@ -229,7 +229,7 @@ describe('shell components', () => {
     const trigger = screen.getByRole('button', { name: 'Select model' });
     expect(trigger.className).toContain('kv-model-picker');
     fireEvent.pointerDown(trigger, { button: 0, ctrlKey: false });
-    const item = await screen.findByRole('menuitem', { name: /GLM 5.3/ });
+    const item = await screen.findByRole('menuitem', { name: /GPT-OSS 120B/ });
     expect(item.textContent).toContain('Flagship');
     expect(item.querySelector('.kv-model-option')).toBeTruthy();
     const selected = screen.getByRole('menuitem', { name: /Gemini 3.8 Flash/ });

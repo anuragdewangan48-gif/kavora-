@@ -34,7 +34,7 @@ function createSseStream(chunks: string[], delayMs = 0) {
 }
 
 describe('Network & runtime reliability hardening', () => {
-  it.each(['glm-5.3', 'gemini-3.6-flash'])('does not silently resubmit a terminal failure for %s', async (modelId) => {
+  it.each(['gpt-oss-120b', 'gemini-3.6-flash'])('does not silently resubmit a terminal failure for %s', async (modelId) => {
     const errors: WorkspaceError[] = [];
     const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async () =>
       new Response(createSseStream([

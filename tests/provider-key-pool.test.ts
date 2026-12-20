@@ -59,13 +59,13 @@ describe('providerApiKeys', () => {
 
 describe('key pools as failover lanes', () => {
   it('keeps the pinned model and rotates only the credential', () => {
-    vi.stubEnv('TOKENROUTER_API_KEY', 'tokenrouter-key-a');
-    vi.stubEnv('TOKENROUTER_API_KEY_2', 'tokenrouter-key-b');
-    const input = request('glm-5.3', true);
+    vi.stubEnv('GROQ_API_KEY', 'groq-key-a');
+    vi.stubEnv('GROQ_API_KEY_2', 'groq-key-b');
+    const input = request('gpt-oss-120b', true);
 
     expect(resolveProviderChain(input, speedPlan(input), true)).toEqual([
-      { provider: 'tokenrouter', apiKey: 'tokenrouter-key-a', model: 'z-ai/glm-5.3' },
-      { provider: 'tokenrouter', apiKey: 'tokenrouter-key-b', model: 'z-ai/glm-5.3' },
+      { provider: 'groq', apiKey: 'groq-key-a', model: 'openai/gpt-oss-120b' },
+      { provider: 'groq', apiKey: 'groq-key-b', model: 'openai/gpt-oss-120b' },
     ]);
   });
 

@@ -28,7 +28,6 @@ function context(modelId: SpeculationContext['modelId']): SpeculationContext {
 
 const ENV = {
   KAVORA_SERVER_PROVIDERS: 'on',
-  TOKENROUTER_API_KEY: 'tokenrouter-test-key-0001',
   GEMINI_API_KEY: 'gemini-test-key-0001',
   GROQ_API_KEY: 'groq-test-key-0001',
 };
@@ -43,12 +42,12 @@ describe('speculative generation context isolation', () => {
     };
     const deps: SpeculativeEngineDeps = { env: ENV, streamImpl };
 
-    const glm = startSpeculation(
-      { draft: DRAFT, scope: 'owner:1', context: context('glm-5.3') },
+    const groqLane = startSpeculation(
+      { draft: DRAFT, scope: 'owner:1', context: context('gpt-oss-120b') },
       deps,
       cache,
     );
-    await glm.done;
+    await groqLane.done;
     const gemini = startSpeculation(
       { draft: DRAFT, scope: 'owner:1', context: context('gemini-3.8-flash') },
       deps,
@@ -58,10 +57,10 @@ describe('speculative generation context isolation', () => {
 
     expect(gemini.joined).toBe(false);
     expect(connections.map((lane) => [lane.provider, lane.model])).toEqual([
-      ['tokenrouter', 'z-ai/glm-5.3'],
+      ['groq', 'openai/gpt-oss-120b'],
       ['gemini', 'gemini-3.8-flash'],
     ]);
-    expect(glm.entry.firstChunk).toContain('z-ai/glm-5.3');
+    expect(groqLane.entry.firstChunk).toContain('openai/gpt-oss-120b');
     expect(gemini.entry.firstChunk).toContain('gemini-3.8-flash');
   });
 
@@ -81,7 +80,7 @@ describe('speculative generation context isolation', () => {
       streamImpl,
       webSearch: async () => null,
     };
-    const base = context('glm-5.3');
+    const base = context('gpt-oss-120b');
     const first = startSpeculation(
       { draft: DRAFT, scope: 'owner:1', context: base },
       deps,
@@ -104,14 +103,14 @@ describe('speculative generation context isolation', () => {
 });
 
 describe('Deep Research honors the explicit picker selection', () => {
-  it('resolves only the selected GLM lane, ignoring configured and built-in alternatives', () => {
+  it('resolves only the selected lane, ignoring configured and built-in alternatives', () => {
     const deps = {
       env: {
         ...ENV,
         KAVORA_DEEP_RESEARCH_PROVIDER: 'groq',
         KAVORA_DEEP_RESEARCH_MODEL: 'llama-3.3-70b-versatile',
       },
-      modelId: 'glm-5.3',
+      modelId: 'gpt-oss-120b',
       pinSelectedModel: true,
     } as DeepResearchCompleterOptions;
 
@@ -122,9 +121,9 @@ describe('Deep Research honors the explicit picker selection', () => {
 
     expect(lanes).toHaveLength(1);
     expect(lanes[0]).toMatchObject({
-      provider: 'tokenrouter',
-      model: 'z-ai/glm-5.3',
-      apiKey: 'tokenrouter-test-key-0001',
+      provider: 'groq',
+      model: 'openai/gpt-oss-120b',
+      apiKey: 'groq-test-key-0001',
     });
   });
 
@@ -134,7 +133,7 @@ describe('Deep Research honors the explicit picker selection', () => {
       env: ENV,
       fetchImpl: upstream,
       logger: () => undefined,
-      modelId: 'glm-5.3',
+      modelId: 'gpt-oss-120b',
       pinSelectedModel: true,
     } as DeepResearchCompleterOptions;
     const complete = createDeepResearchCompleter(
@@ -150,10 +149,10 @@ describe('Deep Research honors the explicit picker selection', () => {
     ).rejects.toMatchObject({ kind: 'authentication', status: 403 });
     expect(upstream).toHaveBeenCalledTimes(1);
     expect(String(upstream.mock.calls[0]?.[0])).toBe(
-      'https://api.orcarouter.ai/v1/chat/completions',
+      'https://api.groq.com/openai/v1/chat/completions',
     );
     expect(JSON.parse(String(upstream.mock.calls[0]?.[1]?.body))).toMatchObject({
-      model: 'z-ai/glm-5.3',
+      model: 'openai/gpt-oss-120b',
     });
   });
 });

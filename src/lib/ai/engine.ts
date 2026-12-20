@@ -17,7 +17,6 @@ import { detectAnswerDepth, latestUserContent } from '@/lib/ai/longform-intent';
 import {
   documentedReasoningModel,
   describeProviderFailure,
-  freeTierTwin,
   isBuiltInLiveEnabled,
   ProviderHttpError,
   PROVIDER_FAILOVER_DEADLINE_MS,
@@ -352,8 +351,6 @@ const LEGACY_MODEL_INDEX: Record<
   Provider,
   Record<'kavora' | 'kavora-pro' | 'kavora-light', number>
 > = {
-  // OrcaRouter: GLM 5.3 for Kavora/Pro, the low-latency lane for Light.
-  tokenrouter: { kavora: 0, 'kavora-pro': 0, 'kavora-light': 2 },
   nvidia: { kavora: 1, 'kavora-pro': 1, 'kavora-light': 0 },
   openai: { kavora: 1, 'kavora-pro': 1, 'kavora-light': 0 },
   anthropic: { kavora: 0, 'kavora-pro': 1, 'kavora-light': 2 },
@@ -472,14 +469,6 @@ const PDF_FIRST_CHUNK_TIMEOUT_MS = 180_000;
 const LANE_HEDGE_AFTER_MS = 2_500;
 /** At most two lanes run at once: the silent lane plus its hedge. */
 const MAX_PARALLEL_LANES = 2;
-/**
- * Startup budget for the free-tier fallback round. Free tiers are slower and
- * burstier than paid lanes (z-ai/glm-5.3-flash-free runs p50 TTFT 1.51s but
- * p95 ≥ 10s on the week), well past the fast plan's 9s first-chunk window — a
- * paid-tier-tuned budget would give up on a healthy free answer and surface the
- * timeout card the fallback exists to prevent.
- */
-const FREE_TIER_STARTUP_BUDGET_MS = 60_000;
 
 /** Lane failures that earn one whole-chain retry: timeouts and 429/5xx responses. */
 function isRetryableLaneFailure(error: unknown): boolean {
@@ -519,12 +508,11 @@ async function buildPdfTextFallbackRequest(
 
 /** Provider order: latency-first for Light, quality-first for Kavora and Pro. */
 const SPEED_LANE_ORDER: Record<'fast' | 'balanced' | 'deep', Provider[]> = {
-  // The gateway leads every tier: it serves the flagship catalogue, so a
-  // deployment with only TOKENROUTER_API_KEY answers every turn there. Native
-  // vendor keys stay behind it purely as failover lanes.
-  fast: ['tokenrouter', 'groq', 'gemini', 'nvidia', 'openai', 'openrouter', 'anthropic'],
-  balanced: ['tokenrouter', 'nvidia', 'gemini', 'anthropic', 'openai', 'groq', 'openrouter'],
-  deep: ['tokenrouter', 'nvidia', 'gemini', 'anthropic', 'openai', 'groq', 'openrouter'],
+  // Native vendor keys lead: Groq is the low-latency lane for fast turns; the
+  // quality-first tiers keep the historical vendor order.
+  fast: ['groq', 'gemini', 'nvidia', 'openai', 'openrouter', 'anthropic'],
+  balanced: ['nvidia', 'gemini', 'anthropic', 'openai', 'groq', 'openrouter'],
+  deep: ['nvidia', 'gemini', 'anthropic', 'openai', 'groq', 'openrouter'],
 };
 
 /**
@@ -589,29 +577,13 @@ export function resolveProviderChain(
   if (registryModel && !request.providerConfig?.apiKey?.trim() && allowServerProviders) {
     const candidates = [
       registryModel,
-      ...['gemini-3.8-flash', 'gpt-oss-120b', 'orca-auto-free']
+      ...['gemini-3.8-flash', 'gpt-oss-120b']
         .filter((id) => id !== registryModel.id)
         .map((id) => MODELS.find((model) => model.id === id)!),
     ];
     const chain: ProviderLane[] = [];
     // Direct engine callers that name a catalog model without the server-derived
-    // pin flag keep automatic failover. A gateway deployment still leads
-    // with the gateway so such a turn is not reported as "no vendor key".
-    if (preferredServerProvider() === 'tokenrouter' && registryModel.provider !== 'tokenrouter') {
-      const gatewayModel = needsVision
-        ? documentedVisionModel('tokenrouter')
-        : providers.tokenrouter.models[0];
-      if (
-        gatewayModel &&
-        (!needsVision || supportsDocumentedVision('tokenrouter', gatewayModel)) &&
-        (!request.extendedThinking ||
-          supportsDocumentedReasoning('tokenrouter', gatewayModel))
-      ) {
-        for (const apiKey of providerApiKeys(providers.tokenrouter.env)) {
-          chain.push({ provider: 'tokenrouter', apiKey, model: gatewayModel });
-        }
-      }
-    }
+    // pin flag keep automatic failover across the configured vendor keys.
     for (const model of candidates) {
       const provider: Provider = model.provider === 'google' ? 'gemini' : model.provider;
       if (needsVision && !supportsDocumentedVision(provider, model.apiModelId)) continue;
@@ -663,10 +635,9 @@ export function resolveProviderChain(
   // `llama-3.1-8b-instant`), which used to fail every grounded answer.
   const tier = request.webSearch ? 'deep' : plan.tier;
   let order = [...SPEED_LANE_ORDER[tier]];
-  // A configured primary (the gateway by default, or KAVORA_PRIMARY_PROVIDER)
-  // is moved to the front of the quality tiers. The fast tier keeps its
-  // latency-first order, where the gateway already leads and a slow vendor
-  // lane must not sit in front of the quick ones.
+  // A configured primary (KAVORA_PRIMARY_PROVIDER, when set) is moved to the
+  // front of the quality tiers. The fast tier keeps its latency-first order,
+  // where a slow vendor lane must not sit in front of the quick ones.
   if (tier !== 'fast') {
     const configuredPrimary = preferredServerProvider();
     if (configuredPrimary) {
@@ -2001,11 +1972,7 @@ function providerError(error: unknown, connection?: Connection, empty = false): 
     return { type: 'error', code: 'empty', message: `${name} returned no text. Try again.` };
   }
   if (error instanceof ProviderHttpError) {
-    // A degraded free-tier lane names the model the user picked, not the twin.
-    const label =
-      MODELS.find((entry) => entry.apiModelId === connection?.model)?.label ??
-      MODELS.find((entry) => freeTierTwin(entry.apiModelId)?.model === connection?.model)?.label ??
-      name;
+    const label = MODELS.find((entry) => entry.apiModelId === connection?.model)?.label ?? name;
     if (error.status === 401 || error.status === 403) {
       return {
         type: 'error',
@@ -2022,29 +1989,6 @@ function providerError(error: unknown, connection?: Connection, empty = false): 
         message: `The model ${model} is not available for this key.`,
       };
     }
-    if (error.errorCode === 'free_rate_limited') {
-      // Free-tier rejections are typed (docs.orcarouter.ai/routing/free-models)
-      // and mostly not fixed by retrying; say what actually tripped.
-      if (error.errorReason === 'err_free_prompt_cap') {
-        return {
-          type: 'error',
-          code: 'provider_quota',
-          message: `This question is too long for ${name}'s free tier. Shorten it and try again, or add credits.`,
-        };
-      }
-      if (error.errorReason === 'err_free_access_denied') {
-        return {
-          type: 'error',
-          code: 'provider_quota',
-          message: `${name}'s free tier is locked for this workspace. Link an established GitHub account on ${name}, or add credits.`,
-        };
-      }
-      return {
-        type: 'error',
-        code: 'provider_quota',
-        message: `${name}'s free tier is busy right now. Try again in a moment, or add credits.`,
-      };
-    }
     if (error.status === 429) {
       // Name the model the user chose, never the billing dashboard: the copy
       // is the only thing a visitor sees, and "provider quota reached" reads
@@ -2055,48 +1999,12 @@ function providerError(error: unknown, connection?: Connection, empty = false): 
         message: `${label} is at capacity right now. Try again in a moment, or switch models.`,
       };
     }
-    // OrcaRouter's documented error catalogue distinguishes failures that a
-    // retry can never fix from a genuinely transient outage
-    // (docs.orcarouter.ai/operations/errors). Those must not render as the
-    // dead-end "temporarily unavailable, try again shortly" card.
     if (error.status === 402) {
-      if (error.errorCode === 'free_quota_exhausted') {
-        return {
-          type: 'error',
-          code: 'provider_quota',
-          message: `${label} can't answer right now: ${name}'s free tier has no capacity for this request. Try again later, or add credits.`,
-        };
-      }
-      // `insufficient_user_quota`: the workspace has no credits left.
+      // The account has no credits left for this request.
       return {
         type: 'error',
         code: 'provider_quota',
         message: `${label} can't answer right now: ${name} has no credits left for this request. Choose a free model, or add credits.`,
-      };
-    }
-    if (error.status === 425) {
-      // `model_not_yet_available`: the id is announced but not live yet.
-      return {
-        type: 'error',
-        code: 'provider_model',
-        message: `${label} is not live yet on ${name}. Choose another model and try again.`,
-      };
-    }
-    if (error.status === 503 && error.errorCode === 'model_not_found') {
-      // `model_not_found` arrives as 503 ("This model is not available for
-      // your account"), not 404 — surface it as the model problem it is.
-      const model = connection?.model ?? 'the selected model';
-      return {
-        type: 'error',
-        code: 'provider_model',
-        message: `The model ${model} is not available for this account.`,
-      };
-    }
-    if (error.status === 400 && error.errorCode === 'model_price_error') {
-      return {
-        type: 'error',
-        code: 'provider_model',
-        message: `${label} is not available for this account on ${name}. Choose another model.`,
       };
     }
   }
@@ -3035,50 +2943,6 @@ export function createChatStream(
           return true;
         };
 
-        /**
-         * Same-family free-tier fallback (at most once): a pinned GLM turn whose
-         * paid lane cannot answer — out of credits (402), a startup stall, or
-         * another non-auth, non-capacity failure — re-runs on the gateway's free
-         * GLM twin, so every question still gets an answer from the GLM family
-         * the user selected. Auth/config failures (401/403) stay terminal: a
-         * free tier cannot fix a bad key. Capacity (429) stays a wait-out
-         * condition, never a model swap: the workspace contracts "a busy model
-         * is waited out, not surfaced" and "capacity retries never call another
-         * model" (capacity-retry, selected-model-startup).
-         */
-        let freeTierFallbackUsed = false;
-        const retryOnFreeTier = (error: unknown): boolean => {
-          if (freeTierFallbackUsed || abortController.signal.aborted) return false;
-          if (
-            error instanceof ProviderHttpError &&
-            (error.status === 401 || error.status === 403 || error.status === 429)
-          ) {
-            return false;
-          }
-          if (!pinnedModel || chain.length === 0) return false;
-          const twin = freeTierTwin(pinnedModel.apiModelId);
-          if (!twin) return false;
-          freeTierFallbackUsed = true;
-          // Same provider and key pool; only the model drops to its free tier.
-          chain = chain.map((lane) => ({ ...lane, model: twin.model }));
-          credentials = chain[0];
-          providerUsage = {};
-          providerFinish = undefined;
-          const name = providers[providerForPickerModel(pinnedModel)].name;
-          const why =
-            error instanceof ProviderHttpError && error.status === 402
-              ? 'has no credits left'
-              : describeProviderFailure(error).kind === 'timeout'
-                ? 'is not answering in time'
-                : "can't answer";
-          emit({
-            type: 'reasoning',
-            notice: true,
-            step: `${pinnedModel.label} ${why} on ${name} right now, so this answer comes from ${twin.display}.`,
-          });
-          return true;
-        };
-
         try {
           while (true) {
             const passHasNativePdf = Boolean(
@@ -3345,14 +3209,11 @@ export function createChatStream(
                 // ships `thinkingLevel`, `firstChunkMs`, and `noRetry`.
                 const firstChunkMs = passHasNativePdf
                   ? PDF_FIRST_CHUNK_TIMEOUT_MS
-                  : freeTierFallbackUsed
-                    ? Math.max(plan.firstTokenMs, FREE_TIER_STARTUP_BUDGET_MS)
-                    : plan.firstTokenMs;
+                  : plan.firstTokenMs;
                 // Share a wall-clock startup budget across credentials for this
                 // exact model. Research, attachments and connected tools retain
                 // their dedicated budgets. Pings and hidden thinking do not
-                // count as an answer. The free-tier round gets the same grace:
-                // its lanes answer in seconds normally, but burstier.
+                // count as an answer.
                 const firstVisibleDeadline =
                   pinnedModel &&
                   !request.webSearch &&
@@ -3360,9 +3221,7 @@ export function createChatStream(
                   !request.attachments?.length &&
                   !requiredPlugin &&
                   !options.pluginTools?.length
-                    ? Date.now() +
-                      (request.extendedThinking ? 90_000 : 30_000) +
-                      (freeTierFallbackUsed ? FREE_TIER_STARTUP_BUDGET_MS : 0)
+                    ? Date.now() + (request.extendedThinking ? 90_000 : 30_000)
                     : undefined;
                 const speedOptions = {
                   firstVisibleDeadline,
@@ -3370,7 +3229,7 @@ export function createChatStream(
                   firstChunkMs,
                   noRetry: plan.tier === 'fast',
                   // Every tier waits out a busy model (HTTP 429) on the selected
-                  // lane: `noRetry` only skips the generic gateway retry on the
+                  // lane: `noRetry` only skips the generic provider retry on the
                   // fast tier, it must never turn capacity into an error frame.
                   capacityRetryBudgetMs: capacityRetryBudgetMs(),
                 };
@@ -3766,11 +3625,6 @@ export function createChatStream(
                     !finalText.trim() &&
                     (await retryWithExtractedPdfText())
                   ) {
-                    return true;
-                  }
-                  // An out-of-credits pinned GLM turn re-runs on the same
-                  // family's free tier instead of ending on the credits card.
-                  if (!finalText.trim() && retryOnFreeTier(failure.error)) {
                     return true;
                   }
                   mode = 'live';
