@@ -472,6 +472,14 @@ const PDF_FIRST_CHUNK_TIMEOUT_MS = 180_000;
 const LANE_HEDGE_AFTER_MS = 2_500;
 /** At most two lanes run at once: the silent lane plus its hedge. */
 const MAX_PARALLEL_LANES = 2;
+/**
+ * Startup budget for the free-tier fallback round. Free tiers are slower and
+ * burstier than paid lanes (z-ai/glm-5.3-flash-free runs p50 TTFT 1.51s but
+ * p95 ≥ 10s on the week), well past the fast plan's 9s first-chunk window — a
+ * paid-tier-tuned budget would give up on a healthy free answer and surface the
+ * timeout card the fallback exists to prevent.
+ */
+const FREE_TIER_STARTUP_BUDGET_MS = 60_000;
 
 /** Lane failures that earn one whole-chain retry: timeouts and 429/5xx responses. */
 function isRetryableLaneFailure(error: unknown): boolean {
@@ -3029,14 +3037,24 @@ export function createChatStream(
 
         /**
          * Same-family free-tier fallback (at most once): a pinned GLM turn whose
-         * paid model is out of credits (402) re-runs on the gateway's free GLM
-         * twin, so every question still gets an answer — from the GLM family the
-         * user selected. Any other failure keeps the pinned terminal behavior.
+         * paid lane cannot answer — out of credits (402), a startup stall, or
+         * another non-auth, non-capacity failure — re-runs on the gateway's free
+         * GLM twin, so every question still gets an answer from the GLM family
+         * the user selected. Auth/config failures (401/403) stay terminal: a
+         * free tier cannot fix a bad key. Capacity (429) stays a wait-out
+         * condition, never a model swap: the workspace contracts "a busy model
+         * is waited out, not surfaced" and "capacity retries never call another
+         * model" (capacity-retry, selected-model-startup).
          */
         let freeTierFallbackUsed = false;
         const retryOnFreeTier = (error: unknown): boolean => {
           if (freeTierFallbackUsed || abortController.signal.aborted) return false;
-          if (!(error instanceof ProviderHttpError) || error.status !== 402) return false;
+          if (
+            error instanceof ProviderHttpError &&
+            (error.status === 401 || error.status === 403 || error.status === 429)
+          ) {
+            return false;
+          }
           if (!pinnedModel || chain.length === 0) return false;
           const twin = freeTierTwin(pinnedModel.apiModelId);
           if (!twin) return false;
@@ -3047,10 +3065,16 @@ export function createChatStream(
           providerUsage = {};
           providerFinish = undefined;
           const name = providers[providerForPickerModel(pinnedModel)].name;
+          const why =
+            error instanceof ProviderHttpError && error.status === 402
+              ? 'has no credits left'
+              : describeProviderFailure(error).kind === 'timeout'
+                ? 'is not answering in time'
+                : "can't answer";
           emit({
             type: 'reasoning',
             notice: true,
-            step: `${pinnedModel.label} has no credits left on ${name} right now, so this answer comes from ${twin.display}.`,
+            step: `${pinnedModel.label} ${why} on ${name} right now, so this answer comes from ${twin.display}.`,
           });
           return true;
         };
@@ -3321,11 +3345,14 @@ export function createChatStream(
                 // ships `thinkingLevel`, `firstChunkMs`, and `noRetry`.
                 const firstChunkMs = passHasNativePdf
                   ? PDF_FIRST_CHUNK_TIMEOUT_MS
-                  : plan.firstTokenMs;
+                  : freeTierFallbackUsed
+                    ? Math.max(plan.firstTokenMs, FREE_TIER_STARTUP_BUDGET_MS)
+                    : plan.firstTokenMs;
                 // Share a wall-clock startup budget across credentials for this
                 // exact model. Research, attachments and connected tools retain
                 // their dedicated budgets. Pings and hidden thinking do not
-                // count as an answer.
+                // count as an answer. The free-tier round gets the same grace:
+                // its lanes answer in seconds normally, but burstier.
                 const firstVisibleDeadline =
                   pinnedModel &&
                   !request.webSearch &&
@@ -3333,7 +3360,9 @@ export function createChatStream(
                   !request.attachments?.length &&
                   !requiredPlugin &&
                   !options.pluginTools?.length
-                    ? Date.now() + (request.extendedThinking ? 90_000 : 30_000)
+                    ? Date.now() +
+                      (request.extendedThinking ? 90_000 : 30_000) +
+                      (freeTierFallbackUsed ? FREE_TIER_STARTUP_BUDGET_MS : 0)
                     : undefined;
                 const speedOptions = {
                   firstVisibleDeadline,

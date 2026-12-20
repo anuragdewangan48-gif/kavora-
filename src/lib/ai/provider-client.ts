@@ -245,12 +245,13 @@ function pickerModel(provider: Provider, model: string): (typeof MODELS)[number]
  * Providers/models absent here fail closed whenever Deep Reasoning is requested.
  */
 const DOCUMENTED_REASONING_MODELS: Record<Provider, readonly string[]> = {
-  // Gateway reasoning is scoped to the one model whose effort levels OrcaRouter
-  // documents for it — `z-ai/glm-5.3` (reasoning_effort low/medium/high). No
-  // other gateway model inherits GLM's reasoning parameters: every id absent
-  // from this list fails Deep Reasoning closed instead of receiving GLM's
-  // request shape.
-  tokenrouter: ['z-ai/glm-5.3'],
+  // Gateway reasoning is scoped to the two GLM ids whose effort levels OrcaRouter
+  // documents for them — `z-ai/glm-5.3` (reasoning_effort low/medium/high) and
+  // its free tier `z-ai/glm-5.3-flash-free` (same contract: reasoning_effort
+  // low/medium/high + include_reasoning). No other gateway model inherits GLM's
+  // reasoning parameters: every id absent from this list fails Deep Reasoning
+  // closed instead of receiving GLM's request shape.
+  tokenrouter: ['z-ai/glm-5.3', 'z-ai/glm-5.3-flash-free'],
   // No NIM model has a documented reasoning-effort contract here yet, so Deep
   // Reasoning fails closed on this provider.
   nvidia: [],

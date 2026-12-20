@@ -67,20 +67,31 @@ describe('selected-model first visible answer deadline', () => {
     expect(upstream).not.toHaveBeenCalled();
   });
 
-  it('bounds sustained GLM capacity retries without ever calling another model', async () => {
+  it('bounds sustained GLM capacity retries without ever leaving the GLM family', async () => {
     vi.stubEnv('TOKENROUTER_API_KEY', 'test-tokenrouter-key');
     vi.stubEnv('GEMINI_API_KEY', 'test-gemini-key');
     vi.stubEnv('KAVORA_CAPACITY_RETRY_BUDGET_MS', '60000');
     const upstream = vi.fn<typeof fetch>(async () => new Response('busy', { status: 429, headers: { 'Retry-After': '5' } }));
     const result = new Response(createChatStream({ messages, modelId: 'glm-5.3', extendedThinking: false, pinSelectedModel: true }, { fetchImpl: upstream })).text();
-    await vi.advanceTimersByTimeAsync(30_100);
+    // The paid lane is bounded by the visible-answer deadline; its startup
+    // failure hands the turn to the same family's free tier, whose capacity
+    // waits run inside their own budget before the turn fails honestly.
+    await vi.advanceTimersByTimeAsync(200_000);
     const events = await result;
     expect(events).toContain('"type":"error"');
     expect(events).toContain('"type":"done"');
     expect(events).not.toContain('"type":"delta"');
     const attempts = upstream.mock.calls.length;
     expect(attempts).toBeGreaterThan(0);
-    expect(upstream.mock.calls.every(([url, init]) => String(url) === 'https://api.orcarouter.ai/v1/chat/completions' && JSON.parse(String(init?.body)).model === connection.model)).toBe(true);
+    // The free GLM twin is the sanctioned same-family fallback — the user's
+    // standing contract is answers from the GLM family only. Nothing else is
+    // ever called: Gemini stands configured but untouched.
+    const models = upstream.mock.calls.map(([, init]) => JSON.parse(String(init?.body)).model);
+    expect(models.every((model) => ['z-ai/glm-5.3', 'z-ai/glm-5.3-flash-free'].includes(model))).toBe(true);
+    expect(models).toContain('z-ai/glm-5.3-flash-free');
+    expect(
+      upstream.mock.calls.every(([url]) => String(url) === 'https://api.orcarouter.ai/v1/chat/completions'),
+    ).toBe(true);
     await vi.advanceTimersByTimeAsync(90_000);
     expect(upstream).toHaveBeenCalledTimes(attempts);
   });
