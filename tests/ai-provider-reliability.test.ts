@@ -257,6 +257,18 @@ describe('documented Deep Reasoning configurations', () => {
         expect(body.reasoning).toEqual({ effort: 'high', exclude: true });
       },
     },
+    {
+      // OrcaRouter's gateway documents `reasoning_effort` + `include_reasoning`
+      // for GLM 5.3; it does not accept OpenRouter's `reasoning` object.
+      provider: 'tokenrouter' as const,
+      model: 'z-ai/glm-5.3',
+      frames: [{ choices: [{ delta: { content: 'Reasoned.' } }] }],
+      check: (body: Record<string, unknown>) => {
+        expect(body).toMatchObject({ reasoning_effort: 'high', include_reasoning: false });
+        expect(body).not.toHaveProperty('reasoning');
+        expect(body).not.toHaveProperty('reasoning_format');
+      },
+    },
   ])(
     '$provider sends only its documented reasoning configuration',
     async ({ provider, model, frames, check }) => {

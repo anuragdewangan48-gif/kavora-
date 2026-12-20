@@ -533,7 +533,7 @@ const TARGET_DEFAULTS: Record<
     'tokensPerSecond' | 'estimatedTtftMs' | 'supportsThinking' | 'supportsTemperature'
   >
 > = {
-  // ZRO gateway: one OpenAI-compatible hop in front of the upstream model, so
+  // OrcaRouter: one OpenAI-compatible hop in front of the upstream model, so
   // TTFT carries the gateway overhead. Thinking is model-specific and is
   // declared per target below.
   tokenrouter: {
@@ -623,10 +623,11 @@ const groqInstant = providers.groq.models[2];
 const openaiFlagship = providers.openai.models[1];
 const openaiMini = providers.openai.models[0];
 const openaiNano = providers.openai.models[0];
-// Gateway lanes. The gateway serves every flagship open-weight model, so it
-// leads each tier and the vendor lanes act as failover.
+// Gateway lanes, all real OrcaRouter catalogue ids: GLM 5.3 (reasoning),
+// GLM 5.4 (vision/reasoning alternative) and DeepSeek V4.1 Flash (low
+// latency). The gateway leads each tier; vendor lanes act as failover.
 const gatewayFlagship = providers.tokenrouter.models[0];
-const gatewayUltra = providers.tokenrouter.models[1];
+const gatewayVision = providers.tokenrouter.models[1];
 const gatewayFast = providers.tokenrouter.models[2];
 
 /** Code / UI / architecture: frontier coding models first. */
@@ -660,12 +661,12 @@ const REASONING_TARGETS: readonly ModelTarget[] = [
     supportsTemperature: false,
     estimatedTtftMs: 900,
   }),
-  target('tokenrouter', gatewayUltra, 'reasoning', 'Nemotron 3 Ultra (gateway)', {
+  target('tokenrouter', gatewayVision, 'reasoning', 'GLM 5.4 (gateway)', {
     maxOutputTokens: 8_192,
     supportsThinking: true,
-    supportsTemperature: false,
-    estimatedTtftMs: 1_500,
-    tokensPerSecond: 55,
+    supportsTemperature: true,
+    estimatedTtftMs: 900,
+    tokensPerSecond: 80,
   }),
   target('anthropic', sonnet, 'reasoning', 'Claude Sonnet (adaptive thinking)', {
     maxOutputTokens: 8_192,
@@ -700,11 +701,12 @@ const REASONING_TARGETS: readonly ModelTarget[] = [
 
 /** Real-time chat / greetings / quick edits: ultra-low-latency inference first. */
 const FAST_TARGETS: readonly ModelTarget[] = [
-  target('tokenrouter', gatewayFast, 'fast', 'Nemotron 3.5 Lightning (gateway)', {
+  target('tokenrouter', gatewayFast, 'fast', 'DeepSeek V4.1 Flash (gateway)', {
     maxOutputTokens: 1_536,
-    estimatedTtftMs: 450,
-    tokensPerSecond: 180,
-    supportsThinking: false,
+    estimatedTtftMs: 800,
+    tokensPerSecond: 150,
+    supportsThinking: true,
+    supportsTemperature: false,
   }),
   target('groq', groqVersatile, 'fast', 'Llama 3.3 70B Versatile (Groq)', {
     maxOutputTokens: 1_536,

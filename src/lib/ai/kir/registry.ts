@@ -63,11 +63,14 @@ const CONTEXT_WINDOWS: Readonly<Record<string, number>> = {
   'anthropic/claude-sonnet-4.6': 200_000,
   'google/gemini-3.5-flash-lite': 1_048_576,
   'z-ai/glm-5.3': 1_000_000,
-  'nvidia/nemotron-3-ultra-550b-a55b': 1_000_000,
-  'nvidia/nemotron-3.5-lightning': 1_000_000,
-  'nvidia/nemotron-3.5-super-vl': 1_000_000,
-  'recursive/flint-v1.1': 262_144,
-  'google/gemma-4-31b-it': 262_144,
+  'openai/gpt-5.1': 400_000,
+  'openai/gpt-5-nano': 400_000,
+  'qwen/qwen3.8-max': 1_048_576,
+  'google/gemma-4-26b-a4b-it': 262_144,
+  'z-ai/glm-5.4': 1_000_000,
+  'deepseek/deepseek-v4.1-flash-1017': 1_048_576,
+  'orcarouter/auto': 128_000,
+  'orcarouter/free': 131_072,
 };
 
 const DEFAULT_CONTEXT_WINDOW = 128_000;
@@ -97,13 +100,17 @@ const LATENCY: Readonly<Record<string, { ttftMs: number; tokensPerSecond: number
   'claude-opus-4-6': { ttftMs: 1_800, tokensPerSecond: 45 },
   'openai/gpt-4.1-mini': { ttftMs: 950, tokensPerSecond: 85 },
   'anthropic/claude-sonnet-4.6': { ttftMs: 1_400, tokensPerSecond: 75 },
-  // Gateway models (planning estimates, not measurements).
-  'z-ai/glm-5.3': { ttftMs: 900, tokensPerSecond: 85 },
-  'nvidia/nemotron-3-ultra-550b-a55b': { ttftMs: 1_500, tokensPerSecond: 55 },
-  'nvidia/nemotron-3.5-lightning': { ttftMs: 500, tokensPerSecond: 180 },
-  'nvidia/nemotron-3.5-super-vl': { ttftMs: 900, tokensPerSecond: 110 },
-  'recursive/flint-v1.1': { ttftMs: 800, tokensPerSecond: 120 },
-  'google/gemma-4-31b-it': { ttftMs: 850, tokensPerSecond: 100 },
+  // Gateway models. OrcaRouter publishes p50 time-to-first-token per model, so
+  // these mirror its public latency page rather than being estimated.
+  'z-ai/glm-5.3': { ttftMs: 2_700, tokensPerSecond: 116 },
+  'openai/gpt-5.1': { ttftMs: 800, tokensPerSecond: 90 },
+  'openai/gpt-5-nano': { ttftMs: 400, tokensPerSecond: 200 },
+  'qwen/qwen3.8-max': { ttftMs: 3_100, tokensPerSecond: 70 },
+  'google/gemma-4-26b-a4b-it': { ttftMs: 900, tokensPerSecond: 120 },
+  'z-ai/glm-5.4': { ttftMs: 2_400, tokensPerSecond: 79 },
+  'deepseek/deepseek-v4.1-flash-1017': { ttftMs: 800, tokensPerSecond: 150 },
+  'orcarouter/auto': { ttftMs: 1_500, tokensPerSecond: 120 },
+  'orcarouter/free': { ttftMs: 1_600, tokensPerSecond: 110 },
 };
 
 const DEFAULT_LATENCY = { ttftMs: 1_000, tokensPerSecond: 60 };
@@ -130,12 +137,15 @@ const COST_BANDS: Readonly<Record<string, KirModelCapability['cost']>> = {
   'claude-sonnet-4-6': 'high',
   'anthropic/claude-sonnet-4.6': 'high',
   'claude-opus-4-6': 'high',
-  'z-ai/glm-5.3': 'medium',
-  'nvidia/nemotron-3-ultra-550b-a55b': 'high',
-  'nvidia/nemotron-3.5-lightning': 'low',
-  'nvidia/nemotron-3.5-super-vl': 'medium',
-  'recursive/flint-v1.1': 'low',
-  'google/gemma-4-31b-it': 'low',
+  'z-ai/glm-5.3': 'high',
+  'openai/gpt-5.1': 'high',
+  'openai/gpt-5-nano': 'low',
+  'qwen/qwen3.8-max': 'high',
+  'google/gemma-4-26b-a4b-it': 'low',
+  'z-ai/glm-5.4': 'high',
+  'deepseek/deepseek-v4.1-flash-1017': 'low',
+  'orcarouter/auto': 'medium',
+  'orcarouter/free': 'low',
 };
 
 /**
@@ -161,11 +171,14 @@ const TASK_AFFINITY: Readonly<Record<string, readonly KirIntent['category'][]>> 
   'meta/llama-3.1-8b-instruct': ['conversation', 'general_knowledge'],
   'nvidia/nemotron-3.5-lightning-30b-a3b': ['reasoning', 'coding', 'general_knowledge'],
   'z-ai/glm-5.3': ['reasoning', 'coding', 'research', 'multi_step', 'structured_data'],
-  'nvidia/nemotron-3-ultra-550b-a55b': ['reasoning', 'coding', 'research', 'multi_step'],
-  'nvidia/nemotron-3.5-lightning': ['conversation', 'general_knowledge', 'current_information'],
-  'nvidia/nemotron-3.5-super-vl': ['image_analysis', 'document_analysis', 'general_knowledge'],
-  'recursive/flint-v1.1': ['coding', 'structured_data'],
-  'google/gemma-4-31b-it': ['general_knowledge', 'coding', 'conversation'],
+  'openai/gpt-5.1': ['reasoning', 'coding', 'multi_step', 'structured_data'],
+  'openai/gpt-5-nano': ['conversation', 'general_knowledge', 'coding'],
+  'qwen/qwen3.8-max': ['coding', 'reasoning', 'research', 'structured_data'],
+  'google/gemma-4-26b-a4b-it': ['general_knowledge', 'coding', 'conversation'],
+  'z-ai/glm-5.4': ['image_analysis', 'coding', 'reasoning', 'multi_step'],
+  'deepseek/deepseek-v4.1-flash-1017': ['conversation', 'general_knowledge', 'current_information'],
+  'orcarouter/auto': ['general_knowledge', 'conversation', 'structured_data'],
+  'orcarouter/free': ['general_knowledge', 'conversation'],
 };
 
 /**
@@ -179,14 +192,17 @@ const QUALITY_RANK: Readonly<Record<string, number>> = {
   'claude-sonnet-4-6': 92,
   'anthropic/claude-sonnet-4.6': 90,
   'z-ai/glm-5.3': 94,
-  'nvidia/nemotron-3-ultra-550b-a55b': 91,
+  'z-ai/glm-5.4': 95,
+  'openai/gpt-5.1': 96,
+  'qwen/qwen3.8-max': 89,
+  'openai/gpt-5-nano': 35,
+  'google/gemma-4-26b-a4b-it': 42,
   'gpt-4.1': 88,
   'gemini-3.8-flash': 80,
   'nvidia/nemotron-3.5-lightning-30b-a3b': 70,
-  'nvidia/nemotron-3.5-super-vl': 78,
-  'recursive/flint-v1.1': 64,
-  'google/gemma-4-31b-it': 46,
-  'nvidia/nemotron-3.5-lightning': 44,
+  'deepseek/deepseek-v4.1-flash-1017': 74,
+  'orcarouter/auto': 50,
+  'orcarouter/free': 30,
   'meta/llama-3.3-70b-instruct': 68,
   'openai/gpt-oss-120b': 66,
   'gpt-4.1-mini': 60,
@@ -216,9 +232,8 @@ function supportsReasoning(provider: Provider, model: string): boolean {
  * OpenAI-compatible families with documented function calling are listed.
  */
 const DOCUMENTED_TOOL_MODELS: Readonly<Record<Provider, readonly string[]>> = {
-  // The gateway forwards OpenAI-style function calling for the GLM and
-  // Nemotron chat families; the vision/lightning lanes stay text-only here.
-  tokenrouter: ['z-ai/glm-5.3', 'nvidia/nemotron-3-ultra-550b-a55b'],
+  // OrcaRouter documents OpenAI-style function calling for the GLM family.
+  tokenrouter: ['z-ai/glm-5.3', 'z-ai/glm-5.4'],
   nvidia: [],
   openai: ['gpt-4.1-mini', 'gpt-4.1'],
   anthropic: ['claude-sonnet-4-6', 'claude-opus-4-6', 'claude-haiku-4-5'],
@@ -229,7 +244,7 @@ const DOCUMENTED_TOOL_MODELS: Readonly<Record<Provider, readonly string[]>> = {
 
 /** Families that accept `response_format`-style JSON mode. */
 const STRUCTURED_OUTPUT_MODELS: Readonly<Record<Provider, readonly string[]>> = {
-  tokenrouter: ['z-ai/glm-5.3', 'nvidia/nemotron-3-ultra-550b-a55b'],
+  tokenrouter: ['z-ai/glm-5.3', 'z-ai/glm-5.4'],
   nvidia: [],
   openai: ['gpt-4.1-mini', 'gpt-4.1'],
   anthropic: [],

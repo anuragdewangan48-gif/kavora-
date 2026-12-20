@@ -193,9 +193,9 @@ describe('a busy model is waited out, not surfaced', () => {
     expect(upstream).toHaveBeenCalledTimes(3);
     // The selected model never changes: every attempt hits the same upstream.
     expect(upstream.mock.calls.map(([url]) => String(url))).toEqual([
-      'https://zro.moonmath.ai/v1/chat/completions',
-      'https://zro.moonmath.ai/v1/chat/completions',
-      'https://zro.moonmath.ai/v1/chat/completions',
+      'https://api.orcarouter.ai/v1/chat/completions',
+      'https://api.orcarouter.ai/v1/chat/completions',
+      'https://api.orcarouter.ai/v1/chat/completions',
     ]);
     expect(JSON.parse(String(upstream.mock.calls[2]?.[1]?.body))).toMatchObject({
       model: 'z-ai/glm-5.3',

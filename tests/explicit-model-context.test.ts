@@ -150,7 +150,7 @@ describe('Deep Research honors the explicit picker selection', () => {
     ).rejects.toMatchObject({ kind: 'authentication', status: 403 });
     expect(upstream).toHaveBeenCalledTimes(1);
     expect(String(upstream.mock.calls[0]?.[0])).toBe(
-      'https://zro.moonmath.ai/v1/chat/completions',
+      'https://api.orcarouter.ai/v1/chat/completions',
     );
     expect(JSON.parse(String(upstream.mock.calls[0]?.[1]?.body))).toMatchObject({
       model: 'z-ai/glm-5.3',

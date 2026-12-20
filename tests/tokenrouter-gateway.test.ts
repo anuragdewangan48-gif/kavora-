@@ -4,6 +4,7 @@ import { getEngineMode, resolveProviderChain } from '@/lib/ai/engine';
 import {
   preferredServerProvider,
   providers,
+  ReasoningUnavailableError,
   streamProvider,
   supportsDocumentedReasoning,
   supportsDocumentedVision,
@@ -13,8 +14,10 @@ import { MODELS } from '@/lib/models';
 import type { ValidatedChatRequest } from '@/lib/ai/validation';
 
 /** The gateway contract the deployment configures: base URL, key env, model id. */
-const GATEWAY_BASE = 'https://zro.moonmath.ai/v1';
+const GATEWAY_BASE = 'https://api.orcarouter.ai/v1';
 const GATEWAY_MODEL = 'z-ai/glm-5.3';
+const GATEWAY_VISION_MODEL = 'z-ai/glm-5.4';
+const GATEWAY_FAST_MODEL = 'deepseek/deepseek-v4.1-flash-1017';
 
 const GATEWAY_MODELS = MODELS.filter((model) => model.provider === 'tokenrouter');
 
@@ -31,28 +34,47 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-describe('ZRO gateway registration', () => {
+describe('OrcaRouter gateway registration', () => {
   it('is an OpenAI-compatible provider with a server-only key variable', () => {
     expect(providers.tokenrouter.base).toBe(GATEWAY_BASE);
     expect(providers.tokenrouter.env).toBe('TOKENROUTER_API_KEY');
     expect(providers.tokenrouter.models).toContain(GATEWAY_MODEL);
   });
 
-  it('serves the flagship catalogue models with their published gateway ids', () => {
+  it('leads with the gateway model ids that OrcaRouter actually serves', () => {
+    expect(providers.tokenrouter.models.slice(0, 3)).toEqual([
+      GATEWAY_MODEL,
+      GATEWAY_VISION_MODEL,
+      GATEWAY_FAST_MODEL,
+    ]);
     const byId = new Map(GATEWAY_MODELS.map((model) => [model.id, model.apiModelId]));
     expect(byId.get('glm-5.3')).toBe(GATEWAY_MODEL);
-    expect(byId.get('nemotron-3-ultra')).toBe('nvidia/nemotron-3-ultra-550b-a55b');
-    expect(byId.get('nemotron-3.5-super-vl')).toBe('nvidia/nemotron-3.5-super-vl');
-    expect(byId.get('nemotron-3.5-lightning')).toBe('nvidia/nemotron-3.5-lightning');
-    // No `:free` route suffix is ever sent to the gateway.
-    for (const model of GATEWAY_MODELS) expect(model.apiModelId).not.toContain(':free');
+    // Every gateway picker entry must name a model OrcaRouter serves, so a
+    // selection can never 404 on an unknown id.
+    const servedByOrcaRouter = new Set([
+      'z-ai/glm-5.3',
+      'z-ai/glm-5.4',
+      'openai/gpt-5.1',
+      'openai/gpt-5-nano',
+      'qwen/qwen3.8-max',
+      'google/gemma-4-26b-a4b-it',
+      'orcarouter/free',
+    ]);
+    for (const model of GATEWAY_MODELS) {
+      expect(servedByOrcaRouter.has(model.apiModelId)).toBe(true);
+      // No OpenRouter `:free` route suffix is ever sent to the gateway.
+      expect(model.apiModelId).not.toContain(':free');
+    }
   });
 
   it('declares documented reasoning and vision only for the models that support them', () => {
     expect(supportsDocumentedReasoning('tokenrouter', GATEWAY_MODEL)).toBe(true);
-    expect(supportsDocumentedVision('tokenrouter', 'nvidia/nemotron-3.5-super-vl')).toBe(true);
-    expect(supportsDocumentedVision('tokenrouter', 'nvidia/nemotron-3.5-lightning')).toBe(false);
-    expect(supportsDocumentedReasoning('tokenrouter', 'recursive/flint-v1.1')).toBe(false);
+    expect(supportsDocumentedVision('tokenrouter', GATEWAY_VISION_MODEL)).toBe(true);
+    // GLM 5.3 is text-only, and the DeepSeek/auto lanes document neither.
+    expect(supportsDocumentedVision('tokenrouter', GATEWAY_MODEL)).toBe(false);
+    expect(supportsDocumentedReasoning('tokenrouter', GATEWAY_FAST_MODEL)).toBe(false);
+    expect(supportsDocumentedVision('tokenrouter', GATEWAY_FAST_MODEL)).toBe(false);
+    expect(supportsDocumentedReasoning('tokenrouter', 'orcarouter/auto')).toBe(false);
   });
 });
 
@@ -117,10 +139,8 @@ describe('The gateway leads automatic routing', () => {
 
     expect(chainFor('kavora', DEEP_PROMPT)[0]?.model).toBe(GATEWAY_MODEL);
     expect(chainFor('kavora-pro', DEEP_PROMPT)[0]?.model).toBe(GATEWAY_MODEL);
-    expect(chainFor('kavora', FAST_PROMPT)[0]?.model).toBe('nvidia/nemotron-3.5-lightning');
-    expect(chainFor('kavora-light', DEEP_PROMPT)[0]?.model).toBe(
-      'nvidia/nemotron-3.5-lightning',
-    );
+    expect(chainFor('kavora', FAST_PROMPT)[0]?.model).toBe(GATEWAY_FAST_MODEL);
+    expect(chainFor('kavora-light', DEEP_PROMPT)[0]?.model).toBe(GATEWAY_FAST_MODEL);
   });
 });
 
@@ -158,7 +178,7 @@ describe('Gateway wire requests', () => {
     });
   });
 
-  it('asks for high reasoning only on the documented reasoning families', async () => {
+  it('asks for high reasoning with the gateway’s documented fields on GLM 5.3 only', async () => {
     const upstream = vi.fn<typeof fetch>(async () =>
       sse(['{"choices":[{"delta":{"content":"ok"}}]}', '[DONE]']),
     );
@@ -172,8 +192,32 @@ describe('Gateway wire requests', () => {
       void chunk; // Drain the stream; the request body is what this test checks.
     }
 
-    expect(JSON.parse(String(upstream.mock.calls[0]?.[1]?.body))).toMatchObject({
-      reasoning: { effort: 'high', exclude: true },
-    });
+    const body = JSON.parse(String(upstream.mock.calls[0]?.[1]?.body));
+    expect(body).toMatchObject({ reasoning_effort: 'high', include_reasoning: false });
+    // The OpenRouter-style `reasoning` object is not OrcaRouter's shape.
+    expect(body).not.toHaveProperty('reasoning');
+  });
+
+  it('never forwards GLM 5.3 reasoning fields to another gateway model', async () => {
+    const upstream = vi.fn<typeof fetch>(async () =>
+      sse(['{"choices":[{"delta":{"content":"ok"}}]}', '[DONE]']),
+    );
+
+    // A non-GLM gateway model has no documented reasoning contract, so Deep
+    // Reasoning fails closed instead of inheriting GLM 5.3's fields — and
+    // nothing is sent upstream.
+    const drain = async () => {
+      for await (const chunk of streamProvider(
+        { provider: 'tokenrouter', apiKey: 'tokenrouter-key', model: GATEWAY_FAST_MODEL },
+        [{ role: 'user', content: 'Prove it.' }],
+        undefined,
+        { fetchImpl: upstream, extendedThinking: true },
+      )) {
+        void chunk;
+      }
+    };
+
+    await expect(drain()).rejects.toBeInstanceOf(ReasoningUnavailableError);
+    expect(upstream).not.toHaveBeenCalled();
   });
 });

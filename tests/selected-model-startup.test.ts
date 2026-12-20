@@ -80,7 +80,7 @@ describe('selected-model first visible answer deadline', () => {
     expect(events).not.toContain('"type":"delta"');
     const attempts = upstream.mock.calls.length;
     expect(attempts).toBeGreaterThan(0);
-    expect(upstream.mock.calls.every(([url, init]) => String(url) === 'https://zro.moonmath.ai/v1/chat/completions' && JSON.parse(String(init?.body)).model === connection.model)).toBe(true);
+    expect(upstream.mock.calls.every(([url, init]) => String(url) === 'https://api.orcarouter.ai/v1/chat/completions' && JSON.parse(String(init?.body)).model === connection.model)).toBe(true);
     await vi.advanceTimersByTimeAsync(90_000);
     expect(upstream).toHaveBeenCalledTimes(attempts);
   });

@@ -346,19 +346,19 @@ describe('GET /api/health', () => {
     expect(body.mode).toBe('synthesizer');
     expect(body.models.map((model) => model.id)).toEqual([
       'glm-5.3',
-      'nemotron-3-ultra',
+      'gpt-5.1',
       'gpt-oss-120b',
       'gemini-3.8-flash',
-      'nemotron-3.5-super-vl',
+      'glm-5.4',
       'gpt-oss-20b',
       'gemini-3.6-flash',
       'gemini-3.5-flash-lite',
-      'nemotron-3.5-lightning',
+      'gpt-5-nano',
       'qwen-3.8-27b',
-      'flint-1.1',
-      'gemma-4-31b',
+      'qwen-3.8-max',
+      'gemma-4-26b',
       'llama-3.3-70b',
-      'openrouter-auto-free',
+      'orca-auto-free',
     ]);
     expect(body.models.every((model) => model.contextWindow > 0)).toBe(true);
   });

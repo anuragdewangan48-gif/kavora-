@@ -214,8 +214,9 @@ describe('catalog capability metadata', () => {
     expect(supportsDocumentedReasoning('gemini', 'gemini-3.6-flash')).toBe(true);
     expect(supportsDocumentedReasoning('gemini', 'gemini-3.5-flash-lite')).toBe(true);
     expect(supportsDocumentedVision('groq', 'qwen/qwen3.8-27b')).toBe(true);
-    expect(supportsDocumentedVision('tokenrouter', 'nvidia/nemotron-3.5-super-vl')).toBe(true);
-    expect(supportsDocumentedVision('tokenrouter', 'google/gemma-4-31b-it')).toBe(true);
+    expect(supportsDocumentedVision('tokenrouter', 'z-ai/glm-5.4')).toBe(true);
+    // GLM 5.3 is text-only on OrcaRouter, so it must not be handed image parts.
+    expect(supportsDocumentedVision('tokenrouter', 'z-ai/glm-5.3')).toBe(false);
     expect(supportsDocumentedVision('gemini', 'gemini-3.6-flash')).toBe(true);
   });
 
@@ -226,7 +227,7 @@ describe('catalog capability metadata', () => {
       expect(getModel(id).contextWindow).toBe(1_048_576);
     }
     expect(getModel('qwen-3.8-27b').contextWindow).toBe(131_072);
-    expect(getModel('flint-1.1').supportsThinking).toBe(false);
+    expect(getModel('qwen-3.8-max').supportsThinking).toBe(false);
   });
 
   it('keeps unknown upstream models fail-closed', () => {

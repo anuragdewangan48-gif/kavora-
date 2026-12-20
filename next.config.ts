@@ -11,6 +11,10 @@ const nextConfig: NextConfig = {
   poweredByHeader: false,
   // Keep the preview representative of the product; build/runtime errors still surface.
   devIndicators: false,
+  // The sandbox serves this dev server through a proxied preview host
+  // (`<port>-<sandbox>.e2b.app`). Next blocks cross-origin dev resources such as
+  // HMR by default, which breaks the live preview, so allow that host pattern.
+  allowedDevOrigins: ['*.e2b.app'],
   // React Compiler auto-memoizes every component, so streaming re-renders and
   // settings/memory surfaces skip unchanged subtrees without hand-written
   // memo() everywhere. The Rust port runs natively inside Turbopack (the
