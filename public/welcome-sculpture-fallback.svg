@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 480">
+  <!-- Lightweight still artwork for reduced motion and unavailable WebGL only. -->
+  <defs>
+    <pattern id="points" width="8" height="7" patternUnits="userSpaceOnUse">
+      <circle cx="2" cy="2" r="0.9" fill="#329eff"/>
+      <circle cx="6" cy="5.5" r="0.65" fill="#71c8ff" opacity="0.65"/>
+    </pattern>
+    <linearGradient id="light" x1="0" y1="0" x2="1" y2="1">
+      <stop stop-color="#fff" stop-opacity="0.1"/>
+      <stop offset="0.46" stop-color="#fff" stop-opacity="0.8"/>
+      <stop offset="1" stop-color="#fff" stop-opacity="0.15"/>
+    </linearGradient>
+    <mask id="depth"><rect width="960" height="480" fill="url(#light)"/></mask>
+  </defs>
+  <g mask="url(#depth)" fill="url(#points)">
+    <path d="M125 175C240 45 350 90 455 205S705 355 845 145L815 300C685 435 555 365 450 270S235 145 145 315Z"/>
+    <path opacity="0.45" transform="rotate(-9 480 240)" d="M145 265C265 370 365 345 470 205S690 75 810 230L795 320C675 180 575 195 475 295S270 425 160 335Z"/>
+  </g>
+</svg>

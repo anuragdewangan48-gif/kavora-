@@ -1,5 +1,5 @@
 'use client';
-import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useRef, useState, type ComponentType } from 'react';
 import { useRouter } from 'next/navigation';
 import { useThemePreference } from '@/features/settings/use-theme-preference';
 import { toast } from 'sonner';
@@ -20,6 +20,13 @@ import { isModelSelectionAvailable } from '@/lib/models';
 
 const CommandPalette = lazy(() =>
   import('./CommandPalette').then((module) => ({ default: module.CommandPalette })),
+);
+
+// Request this optional GPU module only when the empty branch mounts.
+const WelcomeSculpture = lazy<ComponentType>(() =>
+  import('@/components/chat/WelcomeSculpture')
+    .then((module) => ({ default: module.WelcomeSculpture }))
+    .catch(() => ({ default: () => null })),
 );
 
 const EMPTY_MESSAGES: Message[] = [];
@@ -455,7 +462,10 @@ function WorkspaceShellContent({ privateMode, onTogglePrivate, initialDraft = ''
                 onSteerResearch={steerResearch}
               />
             ) : (
-              <div className="welcome-inner kv-welcome-inner flex w-full flex-1 flex-col items-center justify-center">
+              <div className="welcome-inner kv-welcome-inner kv-welcome-art flex w-full flex-1 flex-col items-center justify-center">
+                <Suspense fallback={null}>
+                  <WelcomeSculpture />
+                </Suspense>
                 <WelcomeGreeting animate={!hasEverSent} />
               </div>
             )}

@@ -3,6 +3,10 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vite
 import { ComposerDock } from '@/components/chat/ComposerDock';
 import { WorkspaceShell } from '@/components/layout/WorkspaceShell';
 
+vi.mock('@/components/chat/WelcomeSculpture', () => ({
+  WelcomeSculpture: () => <div data-testid="welcome-sculpture" aria-hidden="true"><canvas /></div>,
+}));
+
 beforeAll(() => {
   window.matchMedia = vi.fn().mockImplementation(() => ({
     matches: false,
@@ -27,10 +31,11 @@ afterEach(() => {
 });
 
 describe('Kavora chat workspace redesign regressions', () => {
-  it('keeps one ComposerDock instance across empty-to-active conversation transition', () => {
+  it('keeps one ComposerDock instance across empty-to-active conversation transition', async () => {
     render(<WorkspaceShell />);
     fireEvent.click(screen.getAllByRole('button', { name: /New thread/ })[0]);
     const textareaBefore = screen.getByLabelText('Message Kavora') as HTMLTextAreaElement;
+    expect(await screen.findByTestId('welcome-sculpture')).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: 'What are you working on?' })).toBeInTheDocument();
     expect(textareaBefore).toHaveAttribute('placeholder', 'Message Kavora…');
     expect(document.querySelector('.kv-composer-root')).toHaveAttribute('data-welcome-effects', 'true');
@@ -42,6 +47,8 @@ describe('Kavora chat workspace redesign regressions', () => {
 
     const textareaAfter = screen.getByLabelText('Message Kavora') as HTMLTextAreaElement;
     expect(textareaAfter).toBe(textareaBefore);
+    expect(screen.queryByTestId('welcome-sculpture')).not.toBeInTheDocument();
+    expect(document.querySelector('.kv-chat-column canvas')).toBeNull();
     expect(document.querySelector('.kv-composer-root')).toHaveAttribute('data-welcome-effects', 'false');
     expect(textareaAfter).toHaveAttribute('placeholder', 'Message Kavora…');
     expect(screen.queryByTestId('animated-prompt')).not.toBeInTheDocument();
@@ -49,16 +56,19 @@ describe('Kavora chat workspace redesign regressions', () => {
     expect(screen.queryByTestId('intro-shader')).not.toBeInTheDocument();
   });
 
-  it('never replays the intro shader when returning to an existing conversation', () => {
+  it('only mounts the sculpture for empty threads and never replays the legacy intro shader', async () => {
     render(<WorkspaceShell />);
     fireEvent.click(screen.getAllByRole('button', { name: /New thread/ })[0]);
     const textarea = screen.getByLabelText('Message Kavora');
+    expect(await screen.findByTestId('welcome-sculpture')).toBeInTheDocument();
     fireEvent.change(textarea, { target: { value: 'Hello Kavora' } });
     fireEvent.click(screen.getByRole('button', { name: 'Send message' }));
+    expect(screen.queryByTestId('welcome-sculpture')).not.toBeInTheDocument();
     expect(screen.queryByTestId('intro-shader')).not.toBeInTheDocument();
 
     fireEvent.click(screen.getAllByRole('button', { name: /New thread/ })[0]);
     expect(screen.getByRole('heading', { name: 'What are you working on?' })).toBeInTheDocument();
+    expect(await screen.findByTestId('welcome-sculpture')).toBeInTheDocument();
     expect(screen.queryByTestId('intro-shader')).not.toBeInTheDocument();
   });
 

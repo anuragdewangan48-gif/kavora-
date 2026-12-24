@@ -1,0 +1,64 @@
+/* Decorative welcome-only layer: no flow geometry or composer changes. */
+.kv-shell .kv-welcome-inner.kv-welcome-art {
+  position: relative;
+  isolation: isolate;
+}
+
+.kv-welcome-sculpture {
+  --kv-sculpture-blue: #148bff;
+  position: absolute;
+  z-index: 0;
+  left: 50%;
+  bottom: -12px;
+  width: min(920px, 96vw);
+  height: clamp(240px, 48dvh, 480px);
+  transform: translateX(-50%);
+  overflow: hidden;
+  contain: strict;
+  pointer-events: none;
+  user-select: none;
+  background:
+    url('/welcome-sculpture-fallback.svg') center / contain no-repeat,
+    radial-gradient(ellipse at 50% 48%,
+      color-mix(in srgb, var(--kv-sculpture-blue) 13%, transparent),
+      color-mix(in srgb, var(--bg) 65%, #020917) 38%, transparent 72%);
+  mask-image: linear-gradient(to bottom, transparent, #000 12%, #000 72%, transparent);
+  -webkit-mask-image: linear-gradient(to bottom, transparent, #000 12%, #000 72%, transparent);
+}
+
+.kv-welcome-sculpture[data-ready='true'] {
+  background:
+    radial-gradient(ellipse at 50% 48%,
+      color-mix(in srgb, var(--kv-sculpture-blue) 13%, transparent),
+      color-mix(in srgb, var(--bg) 65%, #020917) 38%, transparent 72%);
+}
+
+.kv-welcome-sculpture-canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.kv-welcome-sculpture[data-ready='true'] .kv-welcome-sculpture-canvas {
+  opacity: 1;
+}
+
+.kv-shell .kv-welcome-art > .kv-greeting {
+  position: relative;
+  z-index: 1;
+}
+
+@media (max-width: 767px) {
+  .kv-welcome-sculpture {
+    width: 100vw;
+    height: clamp(220px, 42dvh, 360px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .kv-welcome-sculpture-canvas {
+    visibility: hidden;
+  }
+}
