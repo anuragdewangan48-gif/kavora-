@@ -32,7 +32,8 @@ try {
     });
   });
   await page.goto(baseUrl);
-  const composer = page.getByPlaceholder('Message Kavora…');
+  // Stable accessible label instead of the rotating welcome placeholder.
+  const composer = page.getByLabel('Message Kavora', { exact: true });
   await composer.fill('What is the default branch of GitHub repository acme/widget?');
   await page.getByRole('button', { name: 'Send message' }).click();
   await page.getByText('The default branch of acme/widget is main.').waitFor({ timeout: 15_000 });
