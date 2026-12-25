@@ -12,13 +12,10 @@ import { validateChatRequest, type ValidatedChatRequest } from '@/lib/ai/validat
 import { MODELS } from '@/lib/models';
 
 const MODEL_CASES = [
-  ['gemini-3.8-flash', 'gemini', 'gemini-3.8-flash'],
-  ['gemini-3.6-flash', 'gemini', 'gemini-3.6-flash'],
   ['gemini-3.5-flash-lite', 'gemini', 'gemini-3.5-flash-lite'],
   ['gpt-oss-120b', 'groq', 'openai/gpt-oss-120b'],
   ['gpt-oss-20b', 'groq', 'openai/gpt-oss-20b'],
   ['qwen-3.8-27b', 'groq', 'qwen/qwen3.8-27b'],
-  ['llama-3.3-70b', 'groq', 'llama-3.3-70b-versatile'],
 ] as const satisfies readonly (readonly [ModelId, Provider, string])[];
 
 type PinnedRequest = ValidatedChatRequest & { pinSelectedModel?: boolean };

@@ -79,12 +79,12 @@ describe('explicit catalog selections and automatic profiles', () => {
   it('pins an explicit selection of the default catalog model', () => {
     const result = validateChatRequest({
       messages,
-      modelId: 'gemini-3.8-flash',
+      modelId: 'qwen-3.8-27b',
       pinSelectedModel: false,
     });
     expect(result.success).toBe(true);
     if (result.success) {
-      expect(result.data.modelId).toBe('gemini-3.8-flash');
+      expect(result.data.modelId).toBe('qwen-3.8-27b');
       expect(result.data.pinSelectedModel).toBe(true);
     }
   });
@@ -92,12 +92,12 @@ describe('explicit catalog selections and automatic profiles', () => {
   it('keeps a normalized explicit catalog selection pinned', () => {
     const result = validateChatRequest({
       messages,
-      modelId: '  gemini-3.8-flash  ',
+      modelId: '  qwen-3.8-27b  ',
       pinSelectedModel: false,
     });
     expect(result.success).toBe(true);
     if (result.success) {
-      expect(result.data.modelId).toBe('gemini-3.8-flash');
+      expect(result.data.modelId).toBe('qwen-3.8-27b');
       expect(result.data.pinSelectedModel).toBe(true);
     }
   });
@@ -168,10 +168,10 @@ describe('pinned KIR lanes obey hard capabilities and credential scope', () => {
     expect(route.allowBuiltInLane).toBe(false);
   });
 
-  it('does not route extended thinking to a pinned model without reasoning support', () => {
+  it('does not pin a retired catalog model to its old lane', () => {
     const input = kirInput('llama-3.3-70b', { extendedThinking: true });
     const route = selectRoute({ intent: understandTurn(input), input });
-    expect(route.lanes).toEqual([]);
+    expect(route.lanes.map((lane) => lane.model)).not.toContain('llama-3.3-70b-versatile');
   });
 
   it('allows a matching caller-owned pinned lane without a server key', () => {
@@ -210,22 +210,21 @@ describe('catalog capability metadata', () => {
   it('recognizes documented reasoning and vision on the exact picker lanes', () => {
     expect(supportsDocumentedReasoning('groq', 'openai/gpt-oss-20b')).toBe(true);
     expect(supportsDocumentedReasoning('groq', 'qwen/qwen3.8-27b')).toBe(true);
-    expect(supportsDocumentedReasoning('gemini', 'gemini-3.6-flash')).toBe(true);
     expect(supportsDocumentedReasoning('gemini', 'gemini-3.5-flash-lite')).toBe(true);
     expect(supportsDocumentedVision('groq', 'qwen/qwen3.8-27b')).toBe(true);
     // GPT-OSS 120B is text-only on Groq, so it must not be handed image parts.
     expect(supportsDocumentedVision('groq', 'openai/gpt-oss-120b')).toBe(false);
-    expect(supportsDocumentedVision('gemini', 'gemini-3.6-flash')).toBe(true);
+    expect(supportsDocumentedVision('gemini', 'gemini-3.5-flash-lite')).toBe(true);
   });
 
   it('uses unique exact pairs and provider-specific documented context windows', () => {
     const pairs = MODELS.map((model) => `${model.provider}:${model.apiModelId}`);
     expect(new Set(pairs).size).toBe(MODELS.length);
-    for (const id of ['gemini-3.8-flash', 'gemini-3.6-flash', 'gemini-3.5-flash-lite'] as const) {
+    for (const id of ['gemini-3.5-flash-lite'] as const) {
       expect(getModel(id).contextWindow).toBe(1_048_576);
     }
     expect(getModel('qwen-3.8-27b').contextWindow).toBe(131_072);
-    expect(getModel('llama-3.3-70b').supportsThinking).toBe(false);
+    expect(getModel('qwen-3.8-27b').supportsThinking).toBe(true);
   });
 
   it('keeps unknown upstream models fail-closed', () => {

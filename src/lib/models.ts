@@ -33,17 +33,14 @@ const CODING: ModelCategory = 'Coding & Open-Weight';
  */
 export const MODELS = [
   { id: 'gpt-oss-120b', logo: 'openai', apiModelId: 'openai/gpt-oss-120b', label: 'GPT-OSS 120B', provider: 'groq', category: FLAGSHIP, badge: 'Reasoning', supportsThinking: true, supportsVision: false, contextWindow: 131_072 },
-  { id: 'gemini-3.8-flash', logo: 'gemini', apiModelId: 'gemini-3.8-flash', label: 'Gemini 3.8 Flash', provider: 'google', category: FLAGSHIP, badge: 'Default', supportsThinking: true, supportsVision: true, contextWindow: 1_048_576 },
   { id: 'gpt-oss-20b', logo: 'openai', apiModelId: 'openai/gpt-oss-20b', label: 'GPT-OSS 20B', provider: 'groq', category: DAILY, badge: '1000 t/s', supportsThinking: true, supportsVision: false, contextWindow: 131_072 },
-  { id: 'gemini-3.6-flash', logo: 'gemini', apiModelId: 'gemini-3.6-flash', label: 'Gemini 3.6 Flash', provider: 'google', category: DAILY, badge: 'Fast', supportsThinking: true, supportsVision: true, contextWindow: 1_048_576 },
   { id: 'gemini-3.5-flash-lite', logo: 'gemini', apiModelId: 'gemini-3.5-flash-lite', label: 'Gemini 3.5 Flash-Lite', provider: 'google', category: DAILY, badge: 'Lite', supportsThinking: true, supportsVision: true, contextWindow: 1_048_576 },
   { id: 'qwen-3.8-27b', logo: 'qwen', apiModelId: 'qwen/qwen3.8-27b', label: 'Qwen 3.8 27B', provider: 'groq', category: CODING, badge: 'Coding', supportsThinking: true, supportsVision: true, contextWindow: 131_072 },
-  { id: 'llama-3.3-70b', logo: 'meta', apiModelId: 'llama-3.3-70b-versatile', label: 'Llama 3.3 70B', provider: 'groq', category: CODING, badge: 'Versatile', supportsThinking: false, supportsVision: false, contextWindow: 131_072 },
 ] as const satisfies readonly ModelDefinition[];
 
 export type ModelId = (typeof MODELS)[number]['id'];
 /** Fallback used only when a caller asks for catalog display metadata. */
-export const DEFAULT_MODEL_ID: ModelId = 'gemini-3.8-flash';
+export const DEFAULT_MODEL_ID: ModelId = 'qwen-3.8-27b';
 export const MODEL_CATEGORIES: readonly ModelCategory[] = [FLAGSHIP, DAILY, CODING];
 
 /** Automatic product profiles are deliberately not entries in MODELS. */

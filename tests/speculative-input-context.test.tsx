@@ -5,7 +5,7 @@ import { useSpeculativeInput, type SpeculationHit } from '@/hooks/useSpeculative
 const DRAFT = 'Explain the practical trade offs of distributed consensus systems in detail.';
 
 function summary(modelId: string) {
-  const model = modelId === 'gpt-oss-120b' ? 'openai/gpt-oss-120b' : 'gemini-3.8-flash';
+  const model = modelId === 'gpt-oss-120b' ? 'openai/gpt-oss-120b' : 'gemini-3.5-flash-lite';
   const provider = modelId === 'gpt-oss-120b' ? 'groq' : 'gemini';
   return {
     status: 'ready',
@@ -58,7 +58,7 @@ describe('speculative input context', () => {
     expect(result.current.result?.firstChunk).toContain('openai/gpt-oss-120b');
     expect(fetchImpl).toHaveBeenCalledTimes(1);
 
-    rerender({ modelId: 'gemini-3.8-flash' });
+    rerender({ modelId: 'gemini-3.5-flash-lite' });
     let hit: SpeculationHit | null = null;
     act(() => {
       hit = result.current.consume(DRAFT);
@@ -67,14 +67,14 @@ describe('speculative input context', () => {
 
     act(() => result.current.updateDraft(DRAFT));
     await waitFor(() => expect(fetchImpl).toHaveBeenCalledTimes(2));
-    await waitFor(() => expect(result.current.result?.firstChunk).toContain('gemini-3.8-flash'));
+    await waitFor(() => expect(result.current.result?.firstChunk).toContain('gemini-3.5-flash-lite'));
 
     let nextHit: SpeculationHit | null = null;
     act(() => {
       nextHit = result.current.consume(DRAFT);
     });
     expect(nextHit).toMatchObject({
-      firstChunk: expect.stringContaining('gemini-3.8-flash'),
+      firstChunk: expect.stringContaining('gemini-3.5-flash-lite'),
     });
   });
 });

@@ -220,7 +220,7 @@ describe('shell components', () => {
     render(
       createElement(TopBar, {
         collapsed: true,
-        modelId: 'gemini-3.8-flash',
+        modelId: 'qwen-3.8-27b',
         toggle: noop,
         selectModel: noop,
         messages,
@@ -232,7 +232,7 @@ describe('shell components', () => {
     const item = await screen.findByRole('menuitem', { name: /GPT-OSS 120B/ });
     expect(item.textContent).toContain('Flagship');
     expect(item.querySelector('.kv-model-option')).toBeTruthy();
-    const selected = screen.getByRole('menuitem', { name: /Gemini 3.8 Flash/ });
+    const selected = screen.getByRole('menuitem', { name: /Qwen 3.8 27B/ });
     expect(selected.querySelector('[aria-label="Selected"]')).toBeTruthy();
   });
 

@@ -49,7 +49,7 @@ describe('speculative generation context isolation', () => {
     );
     await groqLane.done;
     const gemini = startSpeculation(
-      { draft: DRAFT, scope: 'owner:1', context: context('gemini-3.8-flash') },
+      { draft: DRAFT, scope: 'owner:1', context: context('gemini-3.5-flash-lite') },
       deps,
       cache,
     );
@@ -58,10 +58,10 @@ describe('speculative generation context isolation', () => {
     expect(gemini.joined).toBe(false);
     expect(connections.map((lane) => [lane.provider, lane.model])).toEqual([
       ['groq', 'openai/gpt-oss-120b'],
-      ['gemini', 'gemini-3.8-flash'],
+      ['gemini', 'gemini-3.5-flash-lite'],
     ]);
     expect(groqLane.entry.firstChunk).toContain('openai/gpt-oss-120b');
-    expect(gemini.entry.firstChunk).toContain('gemini-3.8-flash');
+    expect(gemini.entry.firstChunk).toContain('gemini-3.5-flash-lite');
   });
 
   it.each([
