@@ -1,0 +1,89 @@
+name: 🐞 Bug report
+description: Report a problem with Kavora (self-hosted or the live demo)
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for taking the time to file a bug! Please fill in the details
+        below so we can reproduce and fix it quickly.
+
+        **Security issues:** if this bug has security implications (a tool call
+        that runs without approval, a credential leak, an ownership bypass),
+        please use [GitHub Security Advisories](https://github.com/areebausaf742-design/kavora-/security/advisories/new)
+        instead of this public template.
+
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: A clear description of the bug, including expected vs. actual behavior.
+      placeholder: I asked Kavora to create a GitHub issue, the step showed as completed, but no issue was created.
+    validations:
+      required: true
+
+  - type: textarea
+    id: repro-steps
+    attributes:
+      label: Steps to reproduce
+      description: Exact steps, starting from a fresh state.
+      placeholder: |
+        1. Connect a GitHub account
+        2. Open a new chat and ask "list my open pull requests"
+        3. ...
+    validations:
+      required: true
+
+  - type: dropdown
+    id: environment
+    attributes:
+      label: Where does it happen?
+      options:
+        - Self-hosted (local dev)
+        - Self-hosted (production)
+        - Live demo (kavora-lyart.vercel.app)
+        - Both self-hosted and live demo
+    validations:
+      required: true
+
+  - type: dropdown
+    id: area
+    attributes:
+      label: Which area of Kavora?
+      options:
+        - Chat / streaming responses
+        - Plugin tool calls (GitHub, Supabase, Vercel, Linear, Figma, …)
+        - Approval / policy layer
+        - Deep Research / Autopilot
+        - Voice dictation
+        - File attachments / multimodal
+        - Setup / environment configuration
+        - Other
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Relevant logs or screenshots
+      description: |
+        Server console output, browser console errors, or screenshots.
+        ⚠️ **Redact tokens, API keys, cookies, and any personal data first.**
+        Never paste a real credential here.
+
+  - type: textarea
+    id: environment-details
+    attributes:
+      label: Environment details
+      description: Node version (`node -v`), OS, browser, deployment target, and the Kavora commit/tag you are running.
+      placeholder: Node 24.22.3, Ubuntu 24.04, Chrome 141, kavora- v0.1.0
+
+  - type: checkboxes
+    id: terms
+    attributes:
+      label: Before submitting
+      options:
+        - label: I searched existing issues and discussions for a duplicate
+          required: true
+        - label: I redacted all secrets and credentials from this report
+          required: true

@@ -130,6 +130,19 @@ describe('built-in default live provider', () => {
     expect(resolveBuiltInLiveModel(new Headers())).toBeNull();
   });
 
+  it('KAVORA_DISABLE_DEFAULT_LIVE=1 kills the lane even under an explicit opt-in header', () => {
+    vi.stubEnv('KAVORA_DISABLE_DEFAULT_LIVE', '1');
+    expect(isBuiltInLiveEnabled(new Headers(OPT_IN))).toBe(false);
+    expect(isBuiltInLiveEnabled(new Headers())).toBe(false);
+    expect(isDefaultLiveEnabled(new Headers(OPT_IN))).toBe(false);
+    expect(resolveBuiltInLiveModel(new Headers(OPT_IN))).toBeNull();
+    // Whitespace-padded and other values must not trip the switch.
+    vi.stubEnv('KAVORA_DISABLE_DEFAULT_LIVE', ' true ');
+    expect(isBuiltInLiveEnabled(new Headers(OPT_IN))).toBe(true);
+    vi.stubEnv('KAVORA_DISABLE_DEFAULT_LIVE', '0');
+    expect(isBuiltInLiveEnabled(new Headers(OPT_IN))).toBe(true);
+  });
+
   it('streams SSE deltas from the current endpoint with a discovered model id', async () => {
     const upstream = vi
       .fn<typeof fetch>()

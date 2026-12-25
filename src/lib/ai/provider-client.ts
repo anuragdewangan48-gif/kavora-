@@ -430,8 +430,20 @@ export function resolveBuiltInLiveModel(headers = new Headers()): string | null 
   return isBuiltInLiveEnabled(headers) ? peekBuiltInLiveModelId() : null;
 }
 
+/**
+ * Deployment kill switch for the built-in keyless lane: when
+ * `KAVORA_DISABLE_DEFAULT_LIVE=1`, the server never calls the anonymous
+ * upstream (`gen.pollinations.ai`) on its own — vendor keys, BYOK, or nothing.
+ * Self-hosters who must not emit third-party AI requests set this; CI sets it
+ * so browser E2E is hermetic instead of depending on anonymous-tier availability.
+ */
+function isDefaultLiveDisabled(): boolean {
+  return runtimeEnv('KAVORA_DISABLE_DEFAULT_LIVE')?.trim() === '1';
+}
+
 /** Whether the built-in keyless lane is enabled for the current request. */
 export function isBuiltInLiveEnabled(headers = new Headers()): boolean {
+  if (isDefaultLiveDisabled()) return false;
   const override = readOptionalHeader(headers, DEFAULT_LIVE_HEADER);
   return override === 'true' || (override !== 'false' && !isTestRuntime());
 }

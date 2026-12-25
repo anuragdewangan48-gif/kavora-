@@ -2,6 +2,8 @@
 
 **Next-gen AI Agent Workspace** — a focused workspace for streaming AI conversations, grounded research, and secure tool integrations.
 
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+
 [**Live Demo**](https://kavora-lyart.vercel.app) · [Architecture](docs/ARCHITECTURE.md) · [Plugin orchestration](docs/plugins/ORCHESTRATION.md) · [Security](docs/plugins/CONNECTIONS.md) · [Testing](docs/TESTING.md) · [Operations](docs/PRODUCTION_RUNBOOK.md)
 
 Kavora brings model routing, research, and connected services into one workspace. Its server-side orchestration layer keeps credentials private, validates every tool call, and makes policy—not the model—the authority on what can run.
@@ -217,3 +219,11 @@ The API accepts a caller's own `providerConfig.apiKey` (or supported BYOK header
 - [Voice dictation](docs/VOICE-DICTATION.md)
 - [Multimodal attachments](docs/MULTIMODAL-ATTACHMENTS.md)
 - [Deep Research and Autopilot notes](docs/AUTOPILOT.md)
+
+## Packages
+
+- [`packages/human-approval-policy`](packages/human-approval-policy) — the human-approval policy layer for AI tool calls, extracted as a standalone, zero-dependency library (`@kavora/human-approval-policy`). Ownership, scope, fail-safe risk classification, and per-step user approvals where model output can never approve its own action.
+
+## License
+
+Released under the [MIT License](LICENSE). By contributing, you agree that your contributions are licensed under the same license.

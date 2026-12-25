@@ -1,0 +1,54 @@
+{
+  "name": "@kavora/human-approval-policy",
+  "version": "0.1.0",
+  "description": "Framework-free human-in-the-loop approval policy for AI tool calls: ownership, scope and fail-safe risk enforcement where model output can never approve its own action.",
+  "license": "MIT",
+  "author": "Kavora contributors",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/areebausaf742-design/kavora-.git",
+    "directory": "packages/human-approval-policy"
+  },
+  "bugs": "https://github.com/areebausaf742-design/kavora-/issues",
+  "homepage": "https://github.com/areebausaf742-design/kavora-/tree/main/packages/human-approval-policy#readme",
+  "keywords": [
+    "ai-agent",
+    "mcp",
+    "llm-tools",
+    "human-in-the-loop",
+    "approval",
+    "policy",
+    "risk",
+    "tool-calling",
+    "agent-safety"
+  ],
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "@types/node": "^24",
+    "fast-check": "^4.11.0",
+    "typescript": "^5.9.0",
+    "vitest": "^5.1.2"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "sideEffects": false
+}

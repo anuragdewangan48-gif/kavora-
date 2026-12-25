@@ -1,0 +1,11 @@
+blank_issues_enabled: false
+contact_links:
+  - name: 🔒 Security vulnerability
+    url: https://github.com/areebausaf742-design/kavora-/security/advisories/new
+    about: Report security issues privately — never in a public issue.
+  - name: 📖 Documentation & self-hosting guide
+    url: https://github.com/areebausaf742-design/kavora-#readme
+    about: Setup, environment variables, architecture, and the production runbook.
+  - name: ❓ Question or discussion
+    url: https://github.com/areebausaf742-design/kavora-/discussions
+    about: Ask how Kavora works or share how you're using it.
