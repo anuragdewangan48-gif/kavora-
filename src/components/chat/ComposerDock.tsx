@@ -74,6 +74,20 @@ function formatContextWindow(tokens: number): string {
   return `${Math.round(tokens / 1_000)}K context`;
 }
 
+/**
+ * Narrow-screen form of a model name: the version and the variant, which is
+ * how the catalogue's longer labels are actually spoken ("3.5 Flash-Lite").
+ * Only used on the narrowest screens, only when the tail still identifies the
+ * model, and never as the accessible name — the full label stays everywhere
+ * else.
+ */
+export function compactModelName(label: string): string {
+  const words = label.trim().split(/\s+/);
+  if (words.length < 3) return label;
+  const tail = words.slice(-2).join(' ');
+  return /\d/.test(tail) ? tail : label;
+}
+
 const WEB_SEARCH_HINT_ID = 'composer-web-search-hint';
 const DEEP_RESEARCH_HINT_ID = 'composer-deep-research-hint';
 
@@ -574,6 +588,7 @@ export const ComposerDock = memo(function ComposerDock({
   const [modelSearch, setModelSearch] = useState('');
   const activeModelName =
     selectedModel?.name ?? (automaticDefault ? 'Kavora' : `${modelId} (unavailable)`);
+  const compactActiveModelName = compactModelName(activeModelName);
   const modelQuery = modelSearch.trim().toLowerCase();
   const filteredModels = MODELS.filter((model) =>
     `${model.label} ${model.badge} ${model.provider} ${model.category}`
@@ -824,6 +839,12 @@ export const ComposerDock = memo(function ComposerDock({
               <VoiceButton onFinalTranscript={handleVoiceTranscript} disabled={streaming} />
             )}
             <span className="kv-composer-model-wrap">
+              {/* The accessible description always carries the complete model
+                  name, even when the visible chip falls back to its compact
+                  form on a narrow screen. */}
+              <span id="kv-composer-active-model" className="sr-only">
+                {activeModelName}
+              </span>
               <DropdownMenu
                 align="end"
                 contentClassName="kv-model-menu"
@@ -843,8 +864,11 @@ export const ComposerDock = memo(function ComposerDock({
                       data-logo={activeModelLogo}
                       aria-hidden="true"
                     />
-                    <span id="kv-composer-active-model" className="kv-composer-model-name">
-                      {activeModelName}
+                    <span className="kv-composer-model-name" aria-hidden="true">
+                      <span className="kv-composer-model-name-full">{activeModelName}</span>
+                      <span className="kv-composer-model-name-compact">
+                        {compactActiveModelName}
+                      </span>
                     </span>
                     <ChevronDown
                       className="kv-composer-model-chevron"

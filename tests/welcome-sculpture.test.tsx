@@ -14,7 +14,8 @@ function mockGl() {
     useProgram: vi.fn(), createBuffer: vi.fn(() => ({})), bindBuffer: vi.fn(),
     getAttribLocation: vi.fn(() => 0), enableVertexAttribArray: vi.fn(), vertexAttribPointer: vi.fn(),
     getUniformLocation: vi.fn(() => ({})), getParameter: vi.fn(() => new Float32Array([1, 64])),
-    uniform1f: vi.fn(), disable: vi.fn(), enable: vi.fn(), blendFuncSeparate: vi.fn(), clearColor: vi.fn(),
+    uniform1f: vi.fn(), uniform3f: vi.fn(), disable: vi.fn(), enable: vi.fn(),
+    blendFuncSeparate: vi.fn(), clearColor: vi.fn(),
     bufferData: vi.fn(), viewport: vi.fn(), isContextLost: vi.fn(() => false), clear: vi.fn(),
     drawArrays: vi.fn(), deleteShader: vi.fn(), deleteProgram: vi.fn(), deleteBuffer: vi.fn(),
   };
@@ -246,5 +247,40 @@ describe('welcome sculpture lifecycle', () => {
     expect(removeDocument).toHaveBeenCalledWith('visibilitychange', expect.any(Function));
     expect(removeCanvas).toHaveBeenCalledWith('webglcontextlost', expect.any(Function));
     expect(removeCanvas).toHaveBeenCalledWith('webglcontextrestored', expect.any(Function));
+  });
+  it('fits the projection to the canvas aspect so the fabric is never clipped', () => {
+    const view = render(<WelcomeSculpture />);
+    intersect(true);
+    step(0);
+    // The harness canvas is 800x400 (aspect 2). The vertical bound wins there,
+    // so the projection scale is the NDC fit divided by the fabric's view-space
+    // height; a hard-coded camera-only fit is what used to clip the sheet.
+    const values = gl.uniform1f.mock.calls.map(([, value]) => value as number);
+    expect(values.some((value) => Math.abs(value - 0.94 / 0.252) < 1e-6)).toBe(true);
+    view.unmount();
+  });
+
+  it('re-tunes the palette for the active theme without rebuilding the GPU context', async () => {
+    document.documentElement.classList.add('dark');
+    const view = render(<WelcomeSculpture />);
+    intersect(true);
+    step(0);
+    const darkPalette = gl.uniform3f.mock.calls.slice();
+    expect(darkPalette.length).toBeGreaterThanOrEqual(2);
+    expect(darkPalette[0].slice(1)).toEqual([0.012, 0.15, 0.46]);
+
+    document.documentElement.classList.remove('dark');
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    // The theme mutation only rewrites colour uniforms; geometry and program
+    // are untouched, so switching themes costs nothing.
+    expect(gl.uniform3f.mock.calls.length).toBeGreaterThan(darkPalette.length);
+    expect(gl.uniform3f.mock.calls.at(-2)?.slice(1)).toEqual([0.008, 0.17, 0.78]);
+    expect(gl.createProgram).toHaveBeenCalledTimes(1);
+    expect(gl.bufferData).toHaveBeenCalledTimes(1);
+    view.unmount();
+    document.documentElement.classList.remove('dark');
   });
 });

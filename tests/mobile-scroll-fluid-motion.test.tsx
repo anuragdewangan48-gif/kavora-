@@ -36,6 +36,7 @@ const chatCss = read('src/styles/chat.css');
 const composerCss = read('src/styles/composer.css');
 const pluginsCss = read('src/styles/plugins.css');
 const motionCss = read('src/styles/motion.css');
+const welcomeStageCss = read('src/styles/welcome-stage.css');
 
 /** The declaration block that follows `selector {`, braces included. Pass a
  * leading `\n` in the selector to require the rule to start its own line, so a
@@ -156,10 +157,14 @@ describe('Task 1 — message list scrolls, composer stays docked', () => {
 
 describe('Task 1 — the empty state is centered above the composer', () => {
   it('centers the greeting in the free flex space, horizontally and vertically', () => {
-    expect(workspaceShell).toContain(
-      'className="welcome-inner kv-welcome-inner flex w-full flex-1 flex-col items-center justify-center"',
-    );
+    // The empty stage owns one wrapper for the sculpture and the greeting.
+    expect(workspaceShell).toContain('className="welcome-inner kv-welcome-inner kv-welcome-art');
     expect(workspaceShell).not.toContain('items-stretch');
+    // Centring lives in the welcome stage sheet so the art, the greeting and
+    // the dock are composed by one authority instead of by bundle order.
+    expect(welcomeStageCss).toMatch(
+      /\.kv-welcome-inner\.kv-welcome-art \{[^}]*align-items: center;[^}]*justify-content: center;/,
+    );
     expect(shellCss).toMatch(
       /\.kv-welcome-inner \{[^}]*justify-content: center;[^}]*justify-content: safe center;[^}]*\}/,
     );

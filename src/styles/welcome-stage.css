@@ -1,0 +1,303 @@
+/*
+ * Welcome stage — the empty (pre-conversation) composition.
+ *
+ * Why this file exists: the welcome stage is assembled from five sheets
+ * (shell.css, redesign.css, typography.css, composer-mobile-polish.css and the
+ * two component sheets) whose cascade order changes between the dev and the
+ * production bundle. The rules that describe the *composition* — where the art
+ * sits, how the greeting is set, how the composer rail spends its width —
+ * therefore live here, loaded last from globals.css, and are scoped to
+ * `.kv-shell .chat-main.is-empty` so they win on specificity instead of on
+ * bundle order.
+ *
+ * Geometry contract:
+ *   main.is-empty
+ *     .kv-welcome            column, full height, no scroll
+ *       .kv-welcome-inner    flex:1 — art + greeting centred in the free space
+ *       .kv-dock             flex:0 — pinned to the bottom of the app viewport
+ *
+ * This makes the composer sit in the same place before and after the first
+ * message (it used to jump ~280px down when the conversation started) and
+ * removes the unexplained dead space that sat under it on the welcome screen.
+ */
+
+/* ---------------------------------------------------------------- stage ---- */
+
+.kv-shell .chat-main.is-empty > .kv-welcome {
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-start;
+  align-items: stretch;
+  gap: 0;
+  width: 100%;
+  max-width: none;
+  min-height: 0;
+  padding-block: 0;
+  overflow: hidden;
+}
+
+.kv-shell .chat-main.is-empty .kv-welcome-inner.kv-welcome-art {
+  order: 0;
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  /* Space between the feathered bottom of the art and the first line of type. */
+  gap: clamp(4px, 1.2dvh, 18px);
+  padding: clamp(4px, 1.4dvh, 22px) 20px clamp(6px, 1.2dvh, 16px);
+  overflow: hidden;
+  animation: none;
+}
+
+.kv-shell .chat-main.is-empty > .kv-welcome > .kv-dock {
+  order: 1;
+  flex: 0 0 auto;
+  margin-top: 0;
+  /* No extra top padding: the dock keeps exactly the height it has once the
+     conversation starts, so the composer cannot shift on the first message. */
+}
+
+/* redesign.css parks the landing dock 6px lift-padding higher than the live
+   dock (14px/20px vs the shell's 6px/10px), so pressing Send dropped the
+   composer 20px. The dock now owns one padding rule in both states. */
+.kv-shell .chat-main.is-empty > .kv-welcome > .kv-dock {
+  padding-block: 8px calc(20px + env(safe-area-inset-bottom, 0px) + var(--kavora-keyboard-offset, 0px));
+}
+
+@media (min-width: 768px) and (max-width: 1199px) {
+  .kv-shell .chat-main.is-empty > .kv-welcome > .kv-dock {
+    padding-block: 8px calc(16px + env(safe-area-inset-bottom, 0px) + var(--kavora-keyboard-offset, 0px));
+  }
+}
+
+@media (max-width: 767px) {
+  .kv-shell .chat-main.is-empty > .kv-welcome > .kv-dock {
+    padding-block: 6px calc(max(10px, env(safe-area-inset-bottom, 0px)) + var(--kavora-keyboard-offset, 0px));
+  }
+}
+
+/* The greeting must never be clipped by a short viewport or the keyboard. */
+.kv-shell .chat-main.is-empty .kv-welcome-inner.kv-welcome-art > .kv-greeting {
+  flex: 0 0 auto;
+}
+
+/* Phones: the art is full-bleed (its mask feathers the edges), the type keeps
+   the reading gutter. Without this the canvas overflowed its padded parent and
+   was clipped on one side. */
+@media (max-width: 767px) {
+  .kv-shell .chat-main.is-empty .kv-welcome-inner.kv-welcome-art {
+    padding-inline: 0;
+  }
+
+  .kv-shell .chat-main.is-empty .kv-welcome .kv-typewriter-greeting {
+    padding-inline: 20px;
+  }
+}
+
+/* ------------------------------------------------------------ typography ---- */
+
+/* One editorial scale for the greeting: serif, optical sizing on, balanced
+   wrapping, and a maximum of two lines at every width. */
+.kv-shell .chat-main.is-empty .kv-welcome .kv-typewriter-greeting {
+  max-width: min(100%, 13ch);
+  margin: 0;
+  color: var(--text);
+  font-family: var(--font-display);
+  font-weight: 400;
+  font-size: clamp(30px, 8.4vw, 36px);
+  line-height: 1.12;
+  letter-spacing: -0.022em;
+  text-align: center;
+  text-wrap: balance;
+  font-optical-sizing: auto;
+  -webkit-text-size-adjust: 100%;
+}
+
+@media (min-width: 430px) and (max-width: 767px) {
+  .kv-shell .chat-main.is-empty .kv-welcome .kv-typewriter-greeting {
+    max-width: min(100%, 18ch);
+    font-size: clamp(34px, 7.6vw, 40px);
+    line-height: 1.1;
+    letter-spacing: -0.024em;
+  }
+}
+
+@media (min-width: 768px) {
+  .kv-shell .chat-main.is-empty .kv-welcome .kv-typewriter-greeting {
+    max-width: min(100%, 22ch);
+    font-size: clamp(36px, 3.6vw, 42px);
+    line-height: 1.08;
+    letter-spacing: -0.026em;
+  }
+}
+
+@media (min-width: 1024px) {
+  .kv-shell .chat-main.is-empty .kv-welcome .kv-typewriter-greeting {
+    max-width: none;
+    font-size: 46px;
+    line-height: 1.06;
+    letter-spacing: -0.028em;
+    text-wrap: nowrap;
+  }
+}
+
+/* ------------------------------------------------- composer perimeter beam ---- */
+
+/*
+ * A single, slow travelling light on the composer's border in the welcome
+ * state only. It is a pseudo-element ring (mask-composite cut-out), so it adds
+ * no box, no dimension and no pointer target: no layout shift of any kind.
+ */
+@property --kv-beam-angle {
+  syntax: '<angle>';
+  inherits: false;
+  initial-value: 0deg;
+}
+
+.kv-composer-root .kv-composer-box::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  padding: 1.5px;
+  border-radius: inherit;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity var(--duration-slow) var(--ease-standard);
+  background: conic-gradient(
+    from var(--kv-beam-angle),
+    transparent 0deg,
+    color-mix(in srgb, var(--kv-beam-blue, #148bff) 60%, transparent) 54deg,
+    color-mix(in srgb, var(--kv-beam-cyan, #5ad9ff) 92%, transparent) 104deg,
+    color-mix(in srgb, var(--kv-beam-blue, #148bff) 55%, transparent) 158deg,
+    transparent 236deg,
+    transparent 360deg
+  );
+  -webkit-mask:
+    linear-gradient(#000 0 0) content-box,
+    linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask:
+    linear-gradient(#000 0 0) content-box exclude,
+    linear-gradient(#000 0 0);
+}
+
+.kv-composer-root[data-welcome-effects='true'] .kv-composer-box::after {
+  opacity: 0.72;
+  animation: kv-beam-travel 11s linear infinite;
+}
+
+/* Resting ring in the welcome state: a cool hairline, not a neon frame. */
+.kv-composer-root[data-welcome-effects='true'] .kv-composer-box {
+  --kv-beam-blue: #148bff;
+  --kv-beam-cyan: #5ad9ff;
+  box-shadow:
+    0 0 0 1px color-mix(in srgb, var(--kv-beam-blue) 20%, transparent),
+    0 12px 32px -22px color-mix(in srgb, var(--kv-beam-blue) 65%, transparent);
+}
+
+[data-theme='dark'] .kv-composer-root[data-welcome-effects='true'] .kv-composer-box,
+.dark .kv-composer-root[data-welcome-effects='true'] .kv-composer-box {
+  box-shadow:
+    0 0 0 1px color-mix(in srgb, var(--kv-beam-blue) 30%, transparent),
+    0 16px 44px -26px color-mix(in srgb, var(--kv-beam-cyan) 45%, transparent);
+}
+
+@keyframes kv-beam-travel {
+  to {
+    --kv-beam-angle: 360deg;
+  }
+}
+
+/* ------------------------------------------------------------ model chip ---- */
+
+/* The selected model is the composer's one identity control: it keeps the
+   logo, the name and the chevron on one baseline and never truncates inside a
+   word at the widths a phone actually uses. */
+.kv-shell .kv-composer-model-wrap {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+
+.kv-shell .kv-composer-model-btn {
+  min-width: 0;
+  max-width: none;
+  align-items: center;
+}
+
+.kv-shell .kv-composer-model-name {
+  display: inline-flex;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.kv-composer-model-name-compact {
+  display: none;
+}
+
+.kv-shell .kv-composer-model-mark {
+  flex: 0 0 auto;
+}
+
+@media (max-width: 767px) {
+  .kv-shell .kv-composer-rail-group:last-child {
+    flex: 1 1 auto;
+    justify-content: flex-end;
+    gap: 4px;
+  }
+
+  .kv-shell .kv-composer-model-wrap {
+    flex: 1 1 auto;
+    min-width: 0;
+    justify-content: flex-end;
+  }
+
+  .kv-shell .kv-composer-model-btn {
+    flex: 1 1 auto;
+    gap: 4px;
+    padding-inline: 6px;
+  }
+
+  .kv-shell .kv-composer-model-mark.kv-composer-model-mark {
+    width: 16px;
+    height: 16px;
+  }
+
+  .kv-shell .kv-composer-model-chevron {
+    width: 12px;
+    height: 12px;
+  }
+}
+
+/* Below ~420px the catalogue's longest label ("Gemini 3.5 Flash-Lite", 122px
+   at 12px) cannot fit beside the 44px logo tile, the chevron and the other
+   three 44px controls. The chip swaps to a compact form — the version and the
+   variant, never a mid-word ellipsis. The full name stays in the trigger's
+   accessible label, its title, and the dropdown rows. */
+@media (max-width: 420px) {
+  .kv-shell .kv-composer-model-name-full {
+    display: none;
+  }
+
+  .kv-composer-model-name-compact {
+    display: inline;
+  }
+
+  .kv-shell .kv-composer-model-btn {
+    font-size: 12px;
+    letter-spacing: -0.005em;
+  }
+}
+
+/* -------------------------------------------------------- reduced motion ---- */
+
+@media (prefers-reduced-motion: reduce) {
+  .kv-composer-root[data-welcome-effects='true'] .kv-composer-box::after {
+    animation: none;
+    opacity: 0.5;
+  }
+}

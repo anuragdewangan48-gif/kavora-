@@ -10,6 +10,11 @@ import { useSpeculativeInput } from '@/hooks/useSpeculativeInput';
 import { copyShareLink, downloadThreadMarkdown } from '@/lib/share-actions';
 import { ComposerDock } from '@/components/chat/ComposerDock';
 import { WelcomeGreeting } from '@/components/chat/WelcomeGreeting';
+// The sculpture's frame must ship in the shell stylesheet, not inside the lazy
+// chunk: a stylesheet imported only by a `lazy()` module is never emitted into
+// the dev graph (the host renders unstyled: a 300x150 canvas in normal flow,
+// no mask, no atmosphere). Importing it here keeps dev and production identical.
+import '@/styles/welcome-sculpture.css';
 import { MessageList } from '@/components/chat/MessageList';
 import type { Message, Thread } from '@/types/workspace';
 import type { ProcessedAttachment } from '@/features/attachments/contracts';

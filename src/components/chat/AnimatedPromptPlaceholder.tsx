@@ -3,13 +3,18 @@
 import { memo, useEffect, useState, type ComponentProps } from 'react';
 import { Textarea } from '@/components/ui/textarea';
 
+/**
+ * Kept to roughly 30 characters each: the field is a fixed single line (so an
+ * empty composer never grows when a hint wraps), and a longer hint was clipped
+ * mid-sentence on the narrowest phone. Same six prompts, tighter phrasing.
+ */
 export const ROTATING_PLACEHOLDER_PROMPTS = [
-  'Turn my idea into a clear action plan',
-  'Explain something complicated simply',
-  'Help me write a thoughtful email',
-  'Find and fix an error in my code',
-  'Compare these ideas and their trade-offs',
-  'Help me explore a new perspective',
+  'Turn my idea into a plan',
+  'Explain something simply',
+  'Help me write an email',
+  'Find and fix a bug',
+  'Compare ideas and trade-offs',
+  'Explore a new perspective',
 ] as const;
 export const TYPE_CHARACTER_MS = 50;
 export const DELETE_CHARACTER_MS = 25;
