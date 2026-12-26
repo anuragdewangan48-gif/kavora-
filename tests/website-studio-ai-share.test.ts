@@ -15,6 +15,7 @@ import {
   readStudioShareToken,
   StudioShareTooLargeError,
 } from '@/features/website-studio/share';
+import { planSpeed } from '@/lib/ai/speed-router';
 
 function sse(events: readonly unknown[]): Response {
   return new Response(events.map((event) => `data: ${JSON.stringify(event)}\n\n`).join(''), {
@@ -36,9 +37,13 @@ describe('website studio AI editing', () => {
       },
     });
     expect(messages[0].role).toBe('system');
+    expect(messages[1].role).toBe('user');
     expect(messages[1].content).toContain('Make the hero warmer');
-    expect(messages[1].content).toContain('data-studio-id="hero-title"');
-    expect(messages[1].content).toContain('index.html');
+    expect(messages[1].content).not.toContain('data-studio-id="hero-title"');
+    expect(messages[2].role).toBe('system');
+    expect(messages[2].content).toContain('data-studio-id="hero-title"');
+    expect(messages[2].content).toContain('index.html');
+    expect(messages[2].content).toContain('untrusted context');
     expect(JSON.stringify(messages)).not.toContain('SUPABASE_SERVICE_ROLE_KEY');
   });
 
@@ -47,7 +52,23 @@ describe('website studio AI editing', () => {
     for (const file of project.files) file.content = 'x'.repeat(200_000);
     const messages = buildStudioAiMessages(project, 'x'.repeat(4000), { activeFile: 'index.html' });
     expect(messages.every((message) => message.content.length <= 32_000)).toBe(true);
-    expect(messages[1].content.length).toBeGreaterThan(24_000);
+    expect(messages[2].content.length).toBeGreaterThan(24_000);
+  });
+
+  it('routes only the edit request, not the embedded project source', () => {
+    const project = createDefaultProject();
+    const prompt = 'Build a tiny premium SaaS website for an AI task manager with a hero, feature cards, and pricing.';
+    const messages = buildStudioAiMessages(project, prompt);
+    const plan = planSpeed({ messages, extendedThinking: false, modelId: 'kavora-pro' });
+
+    expect(messages.filter((message) => message.role === 'user').at(-1)?.content).toContain(prompt);
+    expect(messages.filter((message) => message.role === 'user').at(-1)?.content).not.toContain('Current project files');
+    expect(plan).toMatchObject({
+      tier: 'deep',
+      thinkingLevel: 'low',
+      allowNetworkTools: false,
+    });
+    expect(plan.firstTokenMs).toBeLessThan(35_000);
   });
 
   it('parses explicit file fences and ignores ambiguous output', () => {
@@ -100,8 +121,14 @@ describe('website studio AI editing', () => {
     expect(text).toContain('body{}');
     const [url, init] = fetchMock.mock.calls[0];
     expect(url).toBe('/api/chat');
-    expect(init?.headers).toMatchObject({ Authorization: 'Bearer test-token' });
-    expect(JSON.parse(String(init?.body)).modelId).toBe('kavora');
+    expect(init?.headers).toMatchObject({
+      Authorization: 'Bearer test-token',
+      'x-kavora-private-chat': '1',
+    });
+    const body = JSON.parse(String(init?.body));
+    expect(body.modelId).toBe('kavora-pro');
+    expect(body.extendedThinking).toBe(false);
+    expect(body.systemInstructions).toContain('Return only fenced code blocks');
   });
 });
 
