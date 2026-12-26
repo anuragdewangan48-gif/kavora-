@@ -10,10 +10,10 @@
  *    a documented provider contract already encoded in `provider-client.ts` or
  *    an OpenAI-compatible guarantee. Unknown models default to *fewer*
  *    capabilities, never more.
- *  - `qualityRank` is ordering, not a benchmark claim. It says "when quality
- *    dominates and both are available, try this one first". It is not a score,
- *    and it must never be presented as a measurement of quality against any
- *    other assistant.
+ *  - `qualityRank` is an editorial prior, not a benchmark claim. When a
+ *    deployment supplies enough successful answer-quality measurements, those
+ *    measurements are blended with the prior for task-aware ordering. Neither
+ *    value is presented as a measurement against another AI assistant.
  *  - Cost bands are coarse tiers, used only as a tie-break after capability,
  *    availability and latency.
  *
@@ -24,6 +24,13 @@
  */
 import { providers, supportsDocumentedReasoning, supportsDocumentedVision, type Provider } from '@/lib/ai/provider-client';
 import { getPinnedModel, MODELS, type ModelDefinition } from '@/lib/models';
+import measuredQualityConfig from '@/config/answer-quality-scores.json';
+import {
+  effectiveQualityRank,
+  eligibleMeasuredQuality,
+  parseMeasuredQualityScores,
+  type MeasuredQualityScore,
+} from '../answer-quality/scores';
 import type { ServerToolName } from '@/server/tools/tool-registry';
 import type {
   KirCapability,
@@ -65,6 +72,9 @@ const CONTEXT_WINDOWS: Readonly<Record<string, number>> = {
 };
 
 const DEFAULT_CONTEXT_WINDOW = 128_000;
+
+/** Aggregate measurements exported by the opt-in answer-quality benchmark. */
+const CONFIGURED_MEASURED_QUALITY = parseMeasuredQualityScores(measuredQualityConfig);
 
 /** Published output ceilings for these families, capped by Kavora's own profile. */
 const MAX_OUTPUT_TOKENS = 8_192;
@@ -418,6 +428,8 @@ export interface SelectRouteInput {
   estimatedPromptTokens?: number;
   /** Whether the deployment may use the keyless built-in lane. */
   builtInLaneAllowed?: boolean;
+  /** Optional measured scores; an explicit empty list disables configured scores for a test. */
+  measuredQuality?: readonly MeasuredQualityScore[];
 }
 
 const PROFILE_TO_TIER: Readonly<Record<string, 'fast' | 'balanced' | 'deep'>> = {
@@ -512,6 +524,12 @@ export function selectRoute(input: SelectRouteInput): KirRouteDecision {
   };
 
   const costOrder = { low: 0, medium: 1, high: 2 } as const;
+  const measuredQuality = input.measuredQuality ?? CONFIGURED_MEASURED_QUALITY;
+  const qualityRankOf = (capability: KirModelCapability): number =>
+    effectiveQualityRank(
+      capability.qualityRank,
+      eligibleMeasuredQuality(measuredQuality, capability.id, intent.category),
+    );
 
   /**
    * The dominant constraint decides the whole order. Task affinity only breaks
@@ -521,14 +539,14 @@ export function selectRoute(input: SelectRouteInput): KirRouteDecision {
   const compare = (a: KirModelCapability, b: KirModelCapability): number => {
     const affinity = affinityOf(b) - affinityOf(a);
     if (qualityDominates) {
-      const quality = b.qualityRank - a.qualityRank;
+      const quality = qualityRankOf(b) - qualityRankOf(a);
       if (quality !== 0) return quality;
       if (affinity !== 0) return affinity;
     } else {
       const speed = a.latency.ttftMs - b.latency.ttftMs;
       if (speed !== 0) return speed;
       if (affinity !== 0) return affinity;
-      const rank = b.qualityRank - a.qualityRank;
+      const rank = qualityRankOf(b) - qualityRankOf(a);
       if (rank !== 0) return rank;
     }
     return costOrder[a.cost] - costOrder[b.cost];

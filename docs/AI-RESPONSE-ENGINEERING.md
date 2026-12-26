@@ -129,7 +129,7 @@ These changes improve the model and context presented to providers; they do not 
 Two kinds of evidence are kept separate.
 
 - **Mock evaluation** (`tests/ai-*.test.ts`, deterministic, offline): every upstream model is scripted. These tests measure what Kavora sends to a provider and how it reacts to replies. They do not measure model intelligence or answer quality. `tests/ai-response-eval.test.ts` covers eight scenarios, and the other `ai-*` files cover budgeting, evidence, provider parsing, and orchestration.
-- **Live evaluation:** not included. It needs real provider keys and network access to provider hosts, and the sandbox that produced this change could not reach them. Live answer quality is therefore unmeasured.
+- **Live answer-quality evaluation:** `docs/ANSWER-QUALITY.md` describes the opt-in 100-case benchmark, its deterministic and independent-judge evaluators, and the measured-score routing export. It requires real provider keys and network access to provider hosts. No live measurements are checked into the repository; the score configuration starts empty until a real full run is reviewed.
 
 Before and after results for `tests/ai-response-eval.test.ts` (same file, same mock, run on the baseline commit and on this change):
 
@@ -160,7 +160,7 @@ Unit tests added: budget and boundary cases, evidence formatting and bounds, unt
 
 ## Known limits and follow-ups
 
-- Answer quality against real models is unmeasured in this change.
+- Real-model answer quality is measured only when an operator explicitly runs `docs/ANSWER-QUALITY.md`; no live provider results are claimed in this change.
 - The keyless built-in lane now receives a trimmed transcript (about 12.5k tokens). Long threads on that lane lose older turns, with a digest.
 - The client (`use-workspace.ts`, owned by the workspace UI work) still sends `systemInstructions` both as a `system` message and as the field. The server removes the duplicate, so this is harmless. Removing it client-side would save a few tokens and is left to that workstream.
 - When `/api/chat` is unreachable, the client falls back to the local demo synthesizer. That is a transport decision made in the workspace hook and is not changed here.

@@ -198,6 +198,9 @@ npm run test:db    # Actual PostgreSQL; dedicated TEST_DATABASE_URL required
 npm run test:mcp   # Focused real TLS/SDK + MCP unit tests
 npm run test:oauth # Focused OAuth/service/route contracts
 npm run validate:env # Offline production config diagnostics (no network)
+npm run test:answer-quality # Offline answer-quality dataset, evaluator, and routing tests
+npm run answer-quality -- --list-models # Offline live-benchmark model inventory
+# See docs/ANSWER-QUALITY.md for the explicit --live benchmark workflow.
 npm run test:e2e   # Chromium + an already-running built app required
 ```
 

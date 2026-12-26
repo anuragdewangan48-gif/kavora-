@@ -29,7 +29,9 @@
     "test:runtime": "vitest run tests/plugins-runtime",
     "test:security": "vitest run tests/supabase-https-enforcement.test.ts tests/supabase-callsite-policy.test.ts tests/autopilot-worker.test.ts tests/env-validation.test.ts tests/database-harness-safety.test.ts tests/plugins-runtime/security.test.ts tests/plugins-runtime/audit-hardening.test.ts tests/plugins-runtime/policy-properties.test.ts tests/plugins-connections/redirect-hardening.test.ts tests/same-origin-guard.test.ts",
     "test:e2e": "npm run test:plugins:e2e && npm run test:chat-plugins:e2e && npm run test:pro-think:e2e",
-    "validate:env": "node --env-file-if-exists=.env.local scripts/validate-env.mts"
+    "validate:env": "node --env-file-if-exists=.env.local scripts/validate-env.mts",
+    "answer-quality": "node --env-file-if-exists=.env.local --import tsx scripts/answer-quality-benchmark.ts",
+    "test:answer-quality": "vitest run tests/answer-quality-benchmark.test.ts tests/answer-quality-provider.test.ts"
   },
   "dependencies": {
     "@base-ui/react": "^1.9.0",
@@ -86,6 +88,7 @@
     "playwright": "^1.65.2",
     "prettier": "^3.10.1",
     "tailwindcss": "4.3.5",
+    "tsx": "^4.19.2",
     "typescript": "6.0.3",
     "vite": "8.4.0",
     "vitest": "^5.1.2"
