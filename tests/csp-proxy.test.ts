@@ -57,6 +57,10 @@ describe('policy shape', () => {
     expect(directive(csp, 'base-uri')).toBe("base-uri 'self'");
   });
 
+  it('allows only same-origin and about: frames for sandboxed previews', () => {
+    expect(directive(cspOf(run().headers), 'frame-src')).toBe("frame-src 'self' about:");
+  });
+
   it('never allows unsafe-inline script or unsafe-eval in production', () => {
     vi.stubEnv('NODE_ENV', 'production');
     const scriptSrc = directive(cspOf(run().headers), 'script-src');

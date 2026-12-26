@@ -72,9 +72,9 @@ describe('workspace shell', () => {
   it('switches models through the custom dropdown', async () => {
     render(<WorkspaceShell />);
     openMenu('Select model');
-    fireEvent.click(await screen.findByRole('menuitem', { name: /Gemini 3.6 Flash/ }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: /Gemini 3.5 Flash-Lite/ }));
     expect(screen.getByRole('button', { name: 'Select model' })).toHaveTextContent(
-      'Gemini 3.6 Flash',
+      'Gemini 3.5 Flash-Lite',
     );
   });
   it('searches threads and selects a result with the keyboard', async () => {

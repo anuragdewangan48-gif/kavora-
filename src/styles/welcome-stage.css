@@ -105,10 +105,10 @@
   margin: 0;
   color: var(--text);
   font-family: var(--font-display);
-  font-weight: 400;
-  font-size: clamp(30px, 8.4vw, 36px);
-  line-height: 1.12;
-  letter-spacing: -0.022em;
+  font-weight: 500;
+  font-size: clamp(30px, 9.2vw, 40px);
+  line-height: 1.1;
+  letter-spacing: -0.018em;
   text-align: center;
   text-wrap: balance;
   font-optical-sizing: auto;
@@ -118,27 +118,27 @@
 @media (min-width: 430px) and (max-width: 767px) {
   .kv-shell .chat-main.is-empty .kv-welcome .kv-typewriter-greeting {
     max-width: min(100%, 18ch);
-    font-size: clamp(34px, 7.6vw, 40px);
+    font-size: clamp(36px, 8.4vw, 46px);
     line-height: 1.1;
-    letter-spacing: -0.024em;
+    letter-spacing: -0.02em;
   }
 }
 
 @media (min-width: 768px) {
   .kv-shell .chat-main.is-empty .kv-welcome .kv-typewriter-greeting {
     max-width: min(100%, 22ch);
-    font-size: clamp(36px, 3.6vw, 42px);
-    line-height: 1.08;
-    letter-spacing: -0.026em;
+    font-size: clamp(38px, 4vw, 48px);
+    line-height: 1.09;
+    letter-spacing: -0.022em;
   }
 }
 
 @media (min-width: 1024px) {
   .kv-shell .chat-main.is-empty .kv-welcome .kv-typewriter-greeting {
     max-width: none;
-    font-size: 46px;
-    line-height: 1.06;
-    letter-spacing: -0.028em;
+    font-size: 52px;
+    line-height: 1.08;
+    letter-spacing: -0.024em;
     text-wrap: nowrap;
   }
 }
@@ -299,5 +299,145 @@
   .kv-composer-root[data-welcome-effects='true'] .kv-composer-box::after {
     animation: none;
     opacity: 0.5;
+  }
+}
+
+/* ------------------------------------------------- premium empty state ---- */
+
+/*
+ * Premium empty-state layer (premium-ui-redesign).
+ *
+ * Scoped to `.chat-main.is-empty` so the live conversation surface is
+ * untouched. The approved direction: a delicate wave, an editorial serif
+ * greeting, and one quiet floating composer — no cards, no chips, no extra
+ * controls. The travelling beam above stays as the welcome-only perimeter
+ * light (pinned by welcome-stage-refinement tests); this layer gives the
+ * composer its calm white surface, hairline border and soft shadow, and
+ * makes the model selector read as the composer's identity control.
+ */
+
+/* Delicate wave: slightly smaller and higher in the composition so the
+   greeting owns the optical centre. Height still comes from --kv-art-height
+   (pinned by tests); only the desktop/phone caps tighten. */
+@media (min-width: 1200px) {
+  .kv-welcome-sculpture {
+    --kv-art-height: clamp(240px, 36dvh, 400px);
+  }
+}
+
+@media (max-width: 767px) {
+  .kv-welcome-sculpture {
+    --kv-art-height: clamp(170px, 32dvh, 290px);
+  }
+}
+
+/* More air between the wave and the headline. */
+.kv-shell .chat-main.is-empty .kv-welcome-inner.kv-welcome-art {
+  gap: clamp(10px, 2.2dvh, 28px);
+}
+
+/* Quiet top bar on the empty state: the sidebar toggle and the Private
+   indicator stay, the model name stays in the composer where it belongs. */
+.kv-shell .chat-main.is-empty .kv-topbar {
+  background: transparent;
+}
+
+/* Floating composer surface: pure surface colour, hairline border, generous
+   radius and a soft diffused shadow. Scoped to the welcome state only. */
+.kv-shell .chat-main.is-empty .kv-composer-box {
+  background: var(--surface);
+  border: 1px solid var(--hairline);
+  border-radius: 28px;
+  padding: 14px 14px 10px 18px;
+  box-shadow:
+    0 1px 2px color-mix(in srgb, var(--text) 4%, transparent),
+    0 12px 36px -12px color-mix(in srgb, var(--text) 10%, transparent),
+    0 32px 80px -32px color-mix(in srgb, var(--kv-beam-blue, #148bff) 14%, transparent);
+}
+
+.kv-shell .chat-main.is-empty .kv-composer-box:focus-within {
+  border-color: color-mix(in srgb, var(--accent) 38%, var(--hairline));
+  box-shadow:
+    0 0 0 4px color-mix(in srgb, var(--accent) 10%, transparent),
+    0 12px 36px -12px color-mix(in srgb, var(--text) 10%, transparent),
+    0 32px 80px -32px color-mix(in srgb, var(--kv-beam-blue, #148bff) 14%, transparent);
+}
+
+/* Placeholder and input rhythm: roomier, calmer. */
+.kv-shell .chat-main.is-empty .kv-composer-input {
+  padding: 8px 4px 2px;
+  font-size: 16.5px;
+  line-height: 1.5;
+  letter-spacing: -0.008em;
+}
+
+/* Model selector as the identity control: full name, calm weight. */
+.kv-shell .chat-main.is-empty .kv-composer-model-btn {
+  font-weight: 500;
+  letter-spacing: -0.01em;
+  color: var(--text);
+}
+
+.kv-shell .chat-main.is-empty .kv-composer-model-name-full {
+  display: inline;
+}
+
+.kv-shell .chat-main.is-empty .kv-composer-model-name-compact {
+  display: none;
+}
+
+@media (max-width: 420px) {
+  .kv-shell .chat-main.is-empty .kv-composer-model-name-full {
+    display: none;
+  }
+
+  .kv-shell .chat-main.is-empty .kv-composer-model-name-compact {
+    display: inline;
+  }
+}
+
+/* Send disc: solid ink in light mode (the approved mockup), accent in dark. */
+.kv-shell .chat-main.is-empty .kv-composer-send {
+  box-shadow: 0 6px 18px -6px color-mix(in srgb, var(--text) 45%, transparent);
+}
+
+[data-theme='light'] .kv-shell .chat-main.is-empty .kv-composer-send,
+.light .kv-shell .chat-main.is-empty .kv-composer-send {
+  background: var(--text);
+  color: var(--bg);
+}
+
+/* Website Studio's quiet welcome composition: the greeting owns the open
+   space, with one compact action aligned to the left above the composer. */
+.kv-shell .chat-main.is-empty .kv-welcome-inner.website-studio-welcome {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr) auto;
+  align-items: stretch;
+  gap: 12px;
+  padding: 16px 20px 12px;
+  overflow: hidden;
+}
+
+.kv-shell .chat-main.is-empty .kv-welcome-inner.website-studio-welcome > .kv-welcome-sculpture {
+  display: none;
+}
+
+.kv-shell .chat-main.is-empty .kv-welcome-inner.website-studio-welcome > .kv-greeting {
+  grid-row: 1;
+  align-self: center;
+  justify-self: center;
+}
+
+.kv-shell .chat-main.is-empty .kv-welcome-inner.website-studio-welcome > .website-studio-launcher {
+  grid-row: 2;
+  justify-self: start;
+  margin: 0;
+}
+
+@media (max-height: 600px) {
+  .kv-shell .chat-main.is-empty .kv-welcome-inner.website-studio-welcome {
+    gap: 8px;
+    padding-block: 8px;
   }
 }

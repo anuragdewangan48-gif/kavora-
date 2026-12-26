@@ -1,0 +1,74 @@
+/* A compact Studio entry, deliberately not a full-width welcome card. */
+.website-studio-launcher {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  width: max-content;
+  max-width: 100%;
+  min-height: 42px;
+  margin: 0 auto;
+  padding: 5px 14px 5px 5px;
+  box-sizing: border-box;
+  border: 1px solid color-mix(in srgb, var(--border) 88%, var(--text) 12%);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--surface) 88%, var(--bg));
+  box-shadow: 0 6px 18px -14px color-mix(in srgb, var(--text) 38%, transparent);
+  color: var(--text);
+  text-decoration: none;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+  transition:
+    transform var(--duration-fast) var(--ease-standard),
+    border-color var(--duration-fast) var(--ease-standard),
+    background-color var(--duration-fast) var(--ease-standard),
+    box-shadow var(--duration-fast) var(--ease-standard);
+}
+
+.website-studio-launcher-icon {
+  width: 32px;
+  height: 32px;
+  border-radius: 10px;
+}
+
+.website-studio-launcher-title {
+  color: var(--text);
+  font-family: var(--font-ui);
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 18px;
+  letter-spacing: -0.01em;
+  white-space: nowrap;
+}
+
+@media (hover: hover) {
+  .website-studio-launcher:hover {
+    transform: translateY(-1px);
+    border-color: color-mix(in srgb, var(--accent) 42%, var(--border));
+    background: color-mix(in srgb, var(--accent-subtle) 34%, var(--surface));
+    box-shadow: 0 10px 22px -14px color-mix(in srgb, var(--accent) 52%, transparent);
+  }
+}
+
+.website-studio-launcher:active {
+  transform: scale3d(var(--press-scale), var(--press-scale), 1);
+}
+
+.website-studio-launcher:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+}
+
+/* Keep the composer reachable when the mobile keyboard is open. */
+html[data-keyboard-open='true'] .website-studio-launcher {
+  display: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .website-studio-launcher,
+  .website-studio-launcher:active,
+  .website-studio-launcher:hover {
+    transform: none;
+    transition: none;
+  }
+}

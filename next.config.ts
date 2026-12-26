@@ -72,6 +72,27 @@ const nextConfig: NextConfig = {
         source: '/api/:path*',
         headers: [{ key: 'Cache-Control', value: 'no-store' }],
       },
+      {
+        // WebContainer cross-origin isolation, scoped to Website Studio only.
+        // COOP same-origin is already set site-wide above; COEP credentialless
+        // additionally lets the /studio document use SharedArrayBuffer while
+        // keeping cross-origin subresources loadable (without credentials or
+        // CORP), unlike require-corp which would break remote images/fonts.
+        // Chat, auth, and settings documents are deliberately NOT isolated.
+        // See docs/studio-dev-environment.md for the full audit.
+        source: '/studio',
+        headers: [
+          { key: 'Cross-Origin-Embedder-Policy', value: 'credentialless' },
+          { key: 'Cross-Origin-Opener-Policy', value: 'same-origin' },
+        ],
+      },
+      {
+        source: '/studio/:path*',
+        headers: [
+          { key: 'Cross-Origin-Embedder-Policy', value: 'credentialless' },
+          { key: 'Cross-Origin-Opener-Policy', value: 'same-origin' },
+        ],
+      },
     ];
   },
 };

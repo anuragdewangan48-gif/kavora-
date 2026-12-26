@@ -1,0 +1,56 @@
+name: ✨ Feature request
+description: Suggest an idea or improvement for Kavora
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Ideas welcome! For anything touching the **policy layer** (what a tool
+        call is allowed to do), please explain how your proposal preserves the
+        guarantee that model output and tool output can never approve an
+        action — that boundary is Kavora's core promise.
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or motivation
+      description: What are you trying to do, and what's missing or painful today?
+      placeholder: I'd like Kavora to connect to Notion, but there's no provider adapter.
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed solution
+      description: What should happen instead? Keep it concrete.
+    validations:
+      required: true
+
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
+      description: Workarounds or other approaches you've tried.
+
+  - type: dropdown
+    id: scope
+    attributes:
+      label: Which part of Kavora?
+      options:
+        - New provider adapter (plugin system)
+        - Chat / UX
+        - Policy / approval layer
+        - Self-hosting / deployment
+        - Documentation
+        - Other
+    validations:
+      required: true
+
+  - type: checkboxes
+    id: contribution
+    attributes:
+      label: Are you willing to help build this?
+      options:
+        - label: I'm willing to open a PR for this (see CONTRIBUTING.md)
+        - label: I can help test it

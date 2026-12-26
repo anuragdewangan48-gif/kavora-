@@ -126,7 +126,11 @@ try {
     .first()
     .waitFor({ timeout: 10_000 });
 
-  const composer = page.getByPlaceholder('Message Kavora…');
+  // Locate by the stable accessible label, not the placeholder: the welcome
+  // placeholder rotates ("Turn my idea into a plan", …) and only falls back to
+  // "Message Kavora…" when suggestions pause, so a placeholder locator races
+  // the animation and times out on the click.
+  const composer = page.getByLabel('Message Kavora', { exact: true });
   // Focus the input before opening the next menu: it dismisses the picker's
   // closing overlay so the "+" trigger click can never be swallowed by it.
   await composer.click();

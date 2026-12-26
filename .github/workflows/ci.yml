@@ -52,6 +52,10 @@ jobs:
           SUPABASE_SERVICE_ROLE_KEY: ci-dummy-service-role-key-not-real
           UPSTASH_REDIS_REST_URL: https://ci-placeholder.upstash.io
           UPSTASH_REDIS_REST_TOKEN: ci-dummy-upstash-token-not-real
+          # Keep the E2E server hermetic: without vendor keys the engine would
+          # otherwise degrade to the keyless Pollinations lane, whose anonymous
+          # tier is rate-limited from GitHub runner IPs (issue #384).
+          KAVORA_DISABLE_DEFAULT_LIVE: '1'
         run: npm run build
 
       - name: Install Playwright browser dependencies
@@ -64,6 +68,10 @@ jobs:
           SUPABASE_SERVICE_ROLE_KEY: ci-dummy-service-role-key-not-real
           UPSTASH_REDIS_REST_URL: https://ci-placeholder.upstash.io
           UPSTASH_REDIS_REST_TOKEN: ci-dummy-upstash-token-not-real
+          # Hermetic E2E (issue #384): the keyless Pollinations lane must stay
+          # off so the Pro + Think longer suite exercises the typed, offline
+          # error path its assertions expect instead of anonymous upstream.
+          KAVORA_DISABLE_DEFAULT_LIVE: '1'
         run: |
           npm run start > /tmp/next-start.log 2>&1 &
           SERVER_PID=$!
@@ -91,7 +99,23 @@ jobs:
         run: npm run test:chat-plugins:e2e
 
       - name: Run Playwright E2E (Kavora Pro + Think longer)
-        run: npm run test:pro-think:e2e
+        run: |
+          set -o pipefail
+          npm run test:pro-think:e2e 2>&1 | tee /tmp/prothink-e2e.log
+
+      - name: Publish pro-think E2E diagnostics
+        if: always()
+        run: |
+          {
+            echo "### Pro + Think longer E2E output (tail)"
+            echo '```'
+            tail -n 60 /tmp/prothink-e2e.log 2>/dev/null || echo "(no log)"
+            echo '```'
+            echo "### Next.js server log (tail)"
+            echo '```'
+            tail -n 80 /tmp/next-start.log 2>/dev/null || echo "(no log)"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
 
   database:
     name: PostgreSQL migrations & OAuth contention

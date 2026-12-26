@@ -7,7 +7,7 @@ import { cn } from '@/lib/utils';
 import { cjk } from '@streamdown/cjk';
 import { code } from '@streamdown/code';
 import { math } from '@streamdown/math';
-import { mermaid } from '@streamdown/mermaid';
+import { lazyMermaid } from './lazy-mermaid-plugin';
 import type { UIMessage } from 'ai';
 import { ChevronLeftIcon, ChevronRightIcon } from 'lucide-react';
 import type { ComponentProps, HTMLAttributes, ReactElement } from 'react';
@@ -282,7 +282,7 @@ const markdownAnchor: MessageResponseComponents['a'] = ({ node, ...props }) => {
   return <a {...props} />;
 };
 
-const streamdownPlugins = { cjk, code, math, mermaid };
+const streamdownPlugins = { cjk, code, math, mermaid: lazyMermaid };
 
 export const MessageResponse = memo(
   ({ className, components, ...props }: MessageResponseProps) => (

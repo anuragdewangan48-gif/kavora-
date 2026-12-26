@@ -82,7 +82,7 @@ describe('configured provider selection and surfaced failures', () => {
     [
       429,
       'provider_quota',
-      'Gemini 3.8 Flash is at capacity right now. Try again in a moment, or switch models.',
+      'Gemini is at capacity right now. Try again in a moment, or switch models.',
     ],
   ] as const)(
     'maps Gemini HTTP %s to a safe error without synthesizing',

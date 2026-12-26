@@ -1,6 +1,7 @@
 'use client';
 
 import { createContext, useCallback, useContext, type ReactNode } from 'react';
+import { usePathname } from 'next/navigation';
 import { toast } from 'sonner';
 import { useWorkspace, type WorkspaceError } from '@/hooks/use-workspace';
 
@@ -13,22 +14,28 @@ const WorkspaceContext = createContext<WorkspaceEngine | null>(null);
  * persistence, and any in-flight generation survive navigation between Chat
  * and Plugins.
  */
-export function WorkspaceProvider({
-  children,
-  sync,
-  temporary = false,
-}: {
+type WorkspaceProviderProps = {
   children: ReactNode;
   /** Allows isolated tests to exercise the same database hydration as the browser. */
   sync?: boolean;
   temporary?: boolean;
-}) {
+};
+
+function WorkspaceProviderInner({ children, sync, temporary = false }: WorkspaceProviderProps) {
   const handleError = useCallback((error: WorkspaceError) => {
     toast.error(error.message);
   }, []);
   const workspace = useWorkspace({ temporary, onError: handleError, ...(sync === undefined ? {} : { sync }) });
 
   return <WorkspaceContext.Provider value={workspace}>{children}</WorkspaceContext.Provider>;
+}
+
+export function WorkspaceProvider(props: WorkspaceProviderProps) {
+  const pathname = usePathname();
+  // Studio is a standalone editor, not a chat workspace. Avoid mounting the
+  // chat history engine (and its backend requests) on editor/shared routes.
+  if (pathname === '/studio' || pathname?.startsWith('/studio/')) return <>{props.children}</>;
+  return <WorkspaceProviderInner {...props} />;
 }
 
 export function useWorkspaceContext(): WorkspaceEngine {

@@ -2,6 +2,7 @@
   "name": "kavora",
   "version": "0.1.0",
   "private": true,
+  "license": "MIT",
   "engines": {
     "node": "24.x"
   },
@@ -28,7 +29,9 @@
     "test:runtime": "vitest run tests/plugins-runtime",
     "test:security": "vitest run tests/supabase-https-enforcement.test.ts tests/supabase-callsite-policy.test.ts tests/autopilot-worker.test.ts tests/env-validation.test.ts tests/database-harness-safety.test.ts tests/plugins-runtime/security.test.ts tests/plugins-runtime/audit-hardening.test.ts tests/plugins-runtime/policy-properties.test.ts tests/plugins-connections/redirect-hardening.test.ts tests/same-origin-guard.test.ts",
     "test:e2e": "npm run test:plugins:e2e && npm run test:chat-plugins:e2e && npm run test:pro-think:e2e",
-    "validate:env": "node --env-file-if-exists=.env.local scripts/validate-env.mts"
+    "validate:env": "node --env-file-if-exists=.env.local scripts/validate-env.mts",
+    "answer-quality": "node --env-file-if-exists=.env.local --import tsx scripts/answer-quality-benchmark.ts",
+    "test:answer-quality": "vitest run tests/answer-quality-benchmark.test.ts tests/answer-quality-provider.test.ts"
   },
   "dependencies": {
     "@base-ui/react": "^1.9.0",
@@ -43,6 +46,7 @@
     "@streamdown/code": "^2.0.1",
     "@streamdown/math": "^1.1.0",
     "@streamdown/mermaid": "^1.0.6",
+    "@webcontainer/api": "^1.6.4",
     "ai": "^7.1.14",
     "class-variance-authority": "^0.7.1",
     "cn": "^0.5.2",
@@ -51,6 +55,7 @@
     "motion": "^15.0.3",
     "next": "16.4.6",
     "next-themes": "^0.4.6",
+    "parse5": "^8.1.1",
     "pdfjs-dist": "^6.5.438",
     "radix-ui": "^1.8.1",
     "react": "19.3.1",
@@ -72,6 +77,7 @@
     "@tailwindcss/postcss": "4.3.5",
     "@testing-library/jest-dom": "8.0.0",
     "@testing-library/react": "^16.3.3",
+    "@types/jsdom": "^30.0.0",
     "@types/node": "^24",
     "@types/pg": "8.23.1",
     "@types/react": "19.3.3",
@@ -85,6 +91,7 @@
     "playwright": "^1.65.2",
     "prettier": "^3.10.1",
     "tailwindcss": "4.3.5",
+    "tsx": "^4.19.2",
     "typescript": "6.0.3",
     "vite": "8.4.0",
     "vitest": "^5.1.2"
