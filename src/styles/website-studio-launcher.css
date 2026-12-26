@@ -60,8 +60,7 @@
 }
 
 /* Keep the composer reachable when the mobile keyboard is open. */
-html[data-keyboard-open='true'] .website-studio-launcher,
-html[data-keyboard-open='true'] .website-studio-welcome-logo {
+html[data-keyboard-open='true'] .website-studio-launcher {
   display: none;
 }
 

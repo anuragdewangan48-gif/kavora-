@@ -41,5 +41,7 @@ describe('Website Studio launcher', () => {
       name: 'Build a website — open Website Studio',
     });
     expect(link).toHaveAttribute('href', '/studio');
+    expect(screen.getByRole('heading', { name: 'What are you working on?' })).toBeInTheDocument();
+    expect(document.querySelector('.website-studio-welcome-logo')).not.toBeInTheDocument();
   });
 });
