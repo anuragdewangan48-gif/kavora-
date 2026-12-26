@@ -15,6 +15,7 @@ import {
   type StudioFileLanguage,
   type StudioFileUpdate,
   type StudioLibrary,
+  type StudioProjectKind,
   type StudioSelection,
   type StudioStyleProperty,
   type StudioStyleValues,
@@ -29,7 +30,22 @@ export const MAX_STUDIO_VERSIONS = 8;
 export const MAX_STUDIO_PROJECTS = 24;
 
 const TEXT_TAGS = new Set(['a', 'button', 'h1', 'h2', 'h3', 'h4', 'label', 'li', 'p', 'span']);
-const VOID_TAGS = new Set(['area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input', 'link', 'meta', 'param', 'source', 'track', 'wbr']);
+const VOID_TAGS = new Set([
+  'area',
+  'base',
+  'br',
+  'col',
+  'embed',
+  'hr',
+  'img',
+  'input',
+  'link',
+  'meta',
+  'param',
+  'source',
+  'track',
+  'wbr',
+]);
 const NON_ELEMENT_TAGS = new Set([
   'base',
   'body',
@@ -91,7 +107,9 @@ function decodeText(value: string): string {
 }
 
 function plainText(value: string): string {
-  return decodeText(value.replace(/<[^>]*>/g, ' ')).replace(/\s+/g, ' ').trim();
+  return decodeText(value.replace(/<[^>]*>/g, ' '))
+    .replace(/\s+/g, ' ')
+    .trim();
 }
 
 export function languageForPath(path: string): StudioFileLanguage | null {
@@ -100,7 +118,32 @@ export function languageForPath(path: string): StudioFileLanguage | null {
   if (extension === 'css') return 'css';
   if (extension === 'js' || extension === 'mjs') return 'javascript';
   if (extension === 'md' || extension === 'markdown') return 'markdown';
+  if (extension === 'json') return 'json';
+  if (extension === 'ts' || extension === 'tsx') return 'typescript';
+  if (extension === 'jsx') return 'jsx';
   return null;
+}
+
+/** Core entry files the preview builder wires together by name. */
+export const STUDIO_CORE_FILES = new Set(['index.html', 'styles.css', 'script.js']);
+
+const STUDIO_PROJECT_KINDS = new Set(['static', 'todo', 'dev']);
+
+export function studioProjectKind(project: WebsiteProject): StudioProjectKind {
+  return project.kind && STUDIO_PROJECT_KINDS.has(project.kind) ? project.kind : 'static';
+}
+
+/** A dev project is a Node project: it carries a package.json with a dev script. */
+export function isStudioDevProject(project: WebsiteProject): boolean {
+  if (studioProjectKind(project) === 'dev') return true;
+  const pkg = getStudioFile(project, 'package.json');
+  if (!pkg) return false;
+  try {
+    const parsed: unknown = JSON.parse(pkg.content);
+    return isRecord(parsed) && isRecord(parsed.scripts) && typeof parsed.scripts.dev === 'string';
+  } catch {
+    return false;
+  }
 }
 
 /** File paths are project-relative, never URLs or filesystem paths. */
@@ -159,12 +202,17 @@ export function normalizeStudioProject(value: unknown): WebsiteProject | null {
     files.push({ path, content: entry.content, language });
   }
   if (!paths.has('index.html')) return null;
+  const kind =
+    typeof value.kind === 'string' && STUDIO_PROJECT_KINDS.has(value.kind)
+      ? (value.kind as StudioProjectKind)
+      : undefined;
   return {
     id: value.id,
     name: value.name,
     files,
     createdAt: value.createdAt,
     updatedAt: value.updatedAt,
+    ...(kind ? { kind } : {}),
   };
 }
 
@@ -192,7 +240,9 @@ export function parseStudioLibrary(raw: string): StudioLibrary | null {
     ) {
       return null;
     }
-    const projects = value.projects.map(normalizeStudioProject).filter((project): project is WebsiteProject => Boolean(project));
+    const projects = value.projects
+      .map(normalizeStudioProject)
+      .filter((project): project is WebsiteProject => Boolean(project));
     if (projects.length !== value.projects.length) return null;
     const ids = new Set(projects.map((project) => project.id));
     if (ids.size !== projects.length || !ids.has(value.activeProjectId)) return null;
@@ -242,7 +292,11 @@ export function cloneStudioProject(project: WebsiteProject): WebsiteProject {
   return { ...project, files: project.files.map((file) => ({ ...file })) };
 }
 
-export function touchStudioProject(project: WebsiteProject, files = project.files, now = new Date().toISOString()): WebsiteProject {
+export function touchStudioProject(
+  project: WebsiteProject,
+  files = project.files,
+  now = new Date().toISOString(),
+): WebsiteProject {
   return { ...project, files, updatedAt: now };
 }
 
@@ -268,11 +322,54 @@ export function addStudioProjectFile(
   now = new Date().toISOString(),
 ): WebsiteProject | null {
   const file = createStudioFile(pathValue, content);
-  if (!file || getStudioFile(project, file.path) || project.files.length >= MAX_STUDIO_FILES) return null;
+  if (!file || getStudioFile(project, file.path) || project.files.length >= MAX_STUDIO_FILES)
+    return null;
   return touchStudioProject(project, [...project.files, file], now);
 }
 
-const RAW_TEXT_BLOCK_PATTERN = /<(script|style|textarea|title|xmp|iframe|noembed|noframes)\b[^>]*>[\s\S]*?(?:<\/\1\s*>|$)/gi;
+/**
+ * Rename a non-core file. Core files (index.html/styles.css/script.js) are
+ * wired together by name in the preview builder, so they keep their names;
+ * renaming one would silently unstyle or unscript the preview.
+ */
+export function renameStudioProjectFile(
+  project: WebsiteProject,
+  path: string,
+  nextPathValue: string,
+  now = new Date().toISOString(),
+): WebsiteProject | null {
+  if (STUDIO_CORE_FILES.has(path)) return null;
+  const nextPath = normalizeStudioFilePath(nextPathValue);
+  if (!nextPath || nextPath === path || STUDIO_CORE_FILES.has(nextPath)) return null;
+  const file = getStudioFile(project, path);
+  if (!file || getStudioFile(project, nextPath)) return null;
+  const language = languageForPath(nextPath);
+  if (!language) return null;
+  return touchStudioProject(
+    project,
+    project.files.map((entry) =>
+      entry.path === path ? { path: nextPath, content: entry.content, language } : entry,
+    ),
+    now,
+  );
+}
+
+/** Delete a non-core file. Returns null for core or unknown files. */
+export function deleteStudioProjectFile(
+  project: WebsiteProject,
+  path: string,
+  now = new Date().toISOString(),
+): WebsiteProject | null {
+  if (STUDIO_CORE_FILES.has(path) || !getStudioFile(project, path)) return null;
+  return touchStudioProject(
+    project,
+    project.files.filter((entry) => entry.path !== path),
+    now,
+  );
+}
+
+const RAW_TEXT_BLOCK_PATTERN =
+  /<(script|style|textarea|title|xmp|iframe|noembed|noframes)\b[^>]*>[\s\S]*?(?:<\/\1\s*>|$)/gi;
 
 function maskRawText(html: string): string {
   return html
@@ -294,15 +391,21 @@ export function ensureStudioIds(html: string): string {
     .replace(RAW_TEXT_BLOCK_PATTERN, protectBlock)
     .replace(/<!--[\s\S]*?(?:-->|$)/g, protectBlock);
   let counter = 0;
-  const transformed = protectedHtml.replace(/<([a-zA-Z][\w-]*)\b([^<>]*)>/g, (match, rawTag: string, attributes: string) => {
-    const tag = rawTag.toLowerCase();
-    if (NON_ELEMENT_TAGS.has(tag) || /\bdata-studio-id\s*=/.test(attributes)) return match;
-    if (VOID_TAGS.has(tag) && /\/\s*>$/.test(match)) return match;
-    const existingId = /\bid\s*=\s*["']([A-Za-z0-9_-]+)["']/i.exec(attributes)?.[1];
-    const id = existingId ? `${tag}-${existingId}` : `${tag}-${counter++}`;
-    return `<${rawTag}${attributes} data-studio-id="${id}">`;
-  });
-  return transformed.replace(/\u0000STUDIO_RAW_(\d+)\u0000/g, (_, index: string) => rawBlocks[Number(index)] ?? '');
+  const transformed = protectedHtml.replace(
+    /<([a-zA-Z][\w-]*)\b([^<>]*)>/g,
+    (match, rawTag: string, attributes: string) => {
+      const tag = rawTag.toLowerCase();
+      if (NON_ELEMENT_TAGS.has(tag) || /\bdata-studio-id\s*=/.test(attributes)) return match;
+      if (VOID_TAGS.has(tag) && /\/\s*>$/.test(match)) return match;
+      const existingId = /\bid\s*=\s*["']([A-Za-z0-9_-]+)["']/i.exec(attributes)?.[1];
+      const id = existingId ? `${tag}-${existingId}` : `${tag}-${counter++}`;
+      return `<${rawTag}${attributes} data-studio-id="${id}">`;
+    },
+  );
+  return transformed.replace(
+    /\u0000STUDIO_RAW_(\d+)\u0000/g,
+    (_, index: string) => rawBlocks[Number(index)] ?? '',
+  );
 }
 
 export function stripStudioIds(html: string): string {
@@ -317,7 +420,10 @@ export function stripStudioIds(html: string): string {
   const stripped = protectedHtml
     .replace(/\sdata-studio-id\s*=\s*(["'])[\w-]+\1/gi, '')
     .replace(/\sdata-studio-selected\s*=\s*(["'])true\1/gi, '');
-  return stripped.replace(/\u0000STUDIO_RAW_(\d+)\u0000/g, (_, index: string) => rawBlocks[Number(index)] ?? '');
+  return stripped.replace(
+    /\u0000STUDIO_RAW_(\d+)\u0000/g,
+    (_, index: string) => rawBlocks[Number(index)] ?? '',
+  );
 }
 
 interface ElementBounds {
@@ -360,13 +466,23 @@ function findElementBounds(html: string, id: string): ElementBounds | null {
     if (depth === 0) {
       const closeStart = match.index;
       const closeEnd = closeStart + match[0].length;
-      return { tag, openStart, openEnd, closeStart, closeEnd, inner: html.slice(openEnd, closeStart) };
+      return {
+        tag,
+        openStart,
+        openEnd,
+        closeStart,
+        closeEnd,
+        inner: html.slice(openEnd, closeStart),
+      };
     }
   }
   return null;
 }
 
-export function describeStudioElement(htmlValue: string, id: string): StudioElementDescriptor | null {
+export function describeStudioElement(
+  htmlValue: string,
+  id: string,
+): StudioElementDescriptor | null {
   const html = ensureStudioIds(htmlValue);
   const bounds = findElementBounds(html, id);
   if (!bounds) return null;
@@ -416,7 +532,9 @@ function validStyleValue(property: StudioStyleProperty, value: string): string |
       : null;
   }
   if (property === 'color' || property === 'backgroundColor') {
-    return /^(?:#[\da-f]{3,8}|[a-z]+|rgba?\([\d\s.,%]+\)|hsla?\([\d\s.,%deg]+\)|var\(--[a-z0-9-]+\)|transparent)$/i.test(normalized)
+    return /^(?:#[\da-f]{3,8}|[a-z]+|rgba?\([\d\s.,%]+\)|hsla?\([\d\s.,%deg]+\)|var\(--[a-z0-9-]+\)|transparent)$/i.test(
+      normalized,
+    )
       ? normalized
       : null;
   }
@@ -424,7 +542,10 @@ function validStyleValue(property: StudioStyleProperty, value: string): string |
 }
 
 function readStudioRule(css: string, id: string): Partial<Record<StudioStyleProperty, string>> {
-  const pattern = new RegExp(`\\[data-studio-id=["']${escapeRegExp(id)}["']\\]\\s*\\{([^}]*)\\}`, 'i');
+  const pattern = new RegExp(
+    `\\[data-studio-id=["']${escapeRegExp(id)}["']\\]\\s*\\{([^}]*)\\}`,
+    'i',
+  );
   const match = pattern.exec(css);
   if (!match) return {};
   const result: Partial<Record<StudioStyleProperty, string>> = {};
@@ -442,7 +563,10 @@ function readStudioRule(css: string, id: string): Partial<Record<StudioStyleProp
 }
 
 function removeStudioRule(css: string, id: string): string {
-  const pattern = new RegExp(`\\n?\\[data-studio-id=["']${escapeRegExp(id)}["']\\]\\s*\\{[^}]*\\}\\s*`, 'gi');
+  const pattern = new RegExp(
+    `\\n?\\[data-studio-id=["']${escapeRegExp(id)}["']\\]\\s*\\{[^}]*\\}\\s*`,
+    'gi',
+  );
   return css.replace(pattern, '\n');
 }
 
@@ -469,7 +593,8 @@ export function applyStudioStyles(
     .join('\n');
   if (!declarations) return project;
   const css = `${removeStudioRule(cssFile.content, id).trimEnd()}\n\n/* Kavora Studio visual override · ${id} */\n[data-studio-id="${id}"] {\n${declarations}\n}\n`;
-  const withHtml = html === htmlFile.content ? project : updateStudioProjectFile(project, 'index.html', html, now);
+  const withHtml =
+    html === htmlFile.content ? project : updateStudioProjectFile(project, 'index.html', html, now);
   return updateStudioProjectFile(withHtml, 'styles.css', css, now);
 }
 
@@ -533,8 +658,13 @@ function isPreviewElement(node: PreviewNode): node is PreviewElement {
 }
 
 function hasPreviewRefresh(node: PreviewElement): boolean {
-  return node.tagName.toLowerCase() === 'meta' && node.attrs.some(
-    (attribute) => attribute.name.toLowerCase() === 'http-equiv' && attribute.value.trim().toLowerCase() === 'refresh',
+  return (
+    node.tagName.toLowerCase() === 'meta' &&
+    node.attrs.some(
+      (attribute) =>
+        attribute.name.toLowerCase() === 'http-equiv' &&
+        attribute.value.trim().toLowerCase() === 'refresh',
+    )
   );
 }
 
@@ -542,7 +672,10 @@ function sanitizePreviewElement(node: PreviewElement): void {
   node.attrs = node.attrs.filter((attribute) => {
     const name = attribute.name.toLowerCase();
     if (name.startsWith('on') || name === 'nonce' || name === 'srcdoc') return false;
-    if (PREVIEW_URL_ATTRIBUTES.has(name) && /^(?:javascript|data:text\/html|data:application\/xhtml\+xml):/i.test(attribute.value.trim())) {
+    if (
+      PREVIEW_URL_ATTRIBUTES.has(name) &&
+      /^(?:javascript|data:text\/html|data:application\/xhtml\+xml):/i.test(attribute.value.trim())
+    ) {
       return false;
     }
     return true;
@@ -658,27 +791,45 @@ function documentWithAssets(
     : sanitizePreviewHtml(ensureStudioIds(htmlFile.content), interactive);
   const safeNonce = standalone || !options.editing ? undefined : safePreviewNonce(options.nonce);
   // All policies are fixed strings and safePreviewNonce excludes quotes.
-  const policy = standalone ? STANDALONE_CSP : interactive ? INTERACTIVE_CSP : previewCsp(safeNonce);
+  const policy = standalone
+    ? STANDALONE_CSP
+    : interactive
+      ? INTERACTIVE_CSP
+      : previewCsp(safeNonce);
   const csp = `<meta http-equiv="Content-Security-Policy" content="${policy}">`;
   html = html.replace(/^(<!doctype\s+html>)/i, (match) => `${match}${csp}`);
   if (!/^<!doctype/i.test(html)) html = `${csp}${html}`;
-  const editorStyle = options.editing && !standalone
-    ? `<style data-studio-editor>[data-studio-id]:hover{outline:1px solid #7ea6ff!important;outline-offset:3px!important;cursor:pointer}[data-studio-selected=true]{outline:2px solid #7ea6ff!important;outline-offset:3px!important}</style>`
-    : '';
+  const editorStyle =
+    options.editing && !standalone
+      ? `<style data-studio-editor>[data-studio-id]:hover{outline:1px solid #7ea6ff!important;outline-offset:3px!important;cursor:pointer}[data-studio-selected=true]{outline:2px solid #7ea6ff!important;outline-offset:3px!important}</style>`
+      : '';
   const styleTag = `<style data-studio-styles>${styleContent(css)}</style>${editorStyle}`;
   html = injectBefore(html, 'head', styleTag);
   // Project JavaScript is portable-export content in the strict preview. The
   // only script allowed in an editing preview is Kavora's own selection
   // runtime; the interactive runtime may additionally execute script.js.
-  const runtime = standalone ? js : options.editing ? STUDIO_SELECTION_SCRIPT : interactive ? js : '';
-  const nonceAttribute = !standalone && !interactive && safeNonce && runtime ? ` nonce="${escapeHtml(safeNonce)}"` : '';
-  const scriptTag = runtime ? `<script${nonceAttribute} data-studio-runtime>${escapeRuntimeScript(runtime)}</script>` : '';
+  const runtime = standalone
+    ? js
+    : options.editing
+      ? STUDIO_SELECTION_SCRIPT
+      : interactive
+        ? js
+        : '';
+  const nonceAttribute =
+    !standalone && !interactive && safeNonce && runtime ? ` nonce="${escapeHtml(safeNonce)}"` : '';
+  const scriptTag = runtime
+    ? `<script${nonceAttribute} data-studio-runtime>${escapeRuntimeScript(runtime)}</script>`
+    : '';
   if (scriptTag) html = injectBefore(html, 'body', scriptTag);
   return html;
 }
 
 /** Strictly isolated preview. Project scripts are removed; only the trusted editor runtime may run. */
-export function buildStudioPreviewDocument(project: WebsiteProject, editing = false, nonce?: string): string {
+export function buildStudioPreviewDocument(
+  project: WebsiteProject,
+  editing = false,
+  nonce?: string,
+): string {
   return documentWithAssets(project, { editing, nonce });
 }
 
@@ -706,8 +857,14 @@ export function slugifyStudioName(name: string): string {
   return slug || 'kavora-website';
 }
 
-export function summarizeStudioChanges(before: WebsiteProject, after: WebsiteProject): StudioChangeSummary[] {
-  const paths = new Set([...before.files.map((file) => file.path), ...after.files.map((file) => file.path)]);
+export function summarizeStudioChanges(
+  before: WebsiteProject,
+  after: WebsiteProject,
+): StudioChangeSummary[] {
+  const paths = new Set([
+    ...before.files.map((file) => file.path),
+    ...after.files.map((file) => file.path),
+  ]);
   return [...paths].flatMap((path) => {
     const oldLines = getStudioFile(before, path)?.content.split('\n') ?? [];
     const newLines = getStudioFile(after, path)?.content.split('\n') ?? [];
@@ -727,7 +884,11 @@ export function summarizeStudioChanges(before: WebsiteProject, after: WebsitePro
   });
 }
 
-export function applyStudioFileUpdates(project: WebsiteProject, updates: StudioFileUpdate[], now = new Date().toISOString()): WebsiteProject {
+export function applyStudioFileUpdates(
+  project: WebsiteProject,
+  updates: StudioFileUpdate[],
+  now = new Date().toISOString(),
+): WebsiteProject {
   let next = project;
   for (const update of updates) {
     const path = normalizeStudioFilePath(update.path);
@@ -735,7 +896,8 @@ export function applyStudioFileUpdates(project: WebsiteProject, updates: StudioF
     if (getStudioFile(next, path)) next = updateStudioProjectFile(next, path, update.content, now);
     else {
       const file = createStudioFile(path, update.content);
-      if (file && next.files.length < MAX_STUDIO_FILES) next = touchStudioProject(next, [...next.files, file], now);
+      if (file && next.files.length < MAX_STUDIO_FILES)
+        next = touchStudioProject(next, [...next.files, file], now);
     }
   }
   return next;
@@ -749,23 +911,33 @@ const MAX_STUDIO_DIFF_LINES = 120;
  * followed by additions; long AI responses remain safe to render.
  */
 export function createStudioDiff(before: WebsiteProject, after: WebsiteProject): StudioFileDiff[] {
-  const paths = [...new Set([...before.files.map((file) => file.path), ...after.files.map((file) => file.path)])];
+  const paths = [
+    ...new Set([...before.files.map((file) => file.path), ...after.files.map((file) => file.path)]),
+  ];
   return paths.flatMap((path) => {
     const oldLines = getStudioFile(before, path)?.content.split('\n') ?? [];
     const newLines = getStudioFile(after, path)?.content.split('\n') ?? [];
     if (oldLines.join('\n') === newLines.join('\n')) return [];
     let prefix = 0;
-    while (prefix < oldLines.length && prefix < newLines.length && oldLines[prefix] === newLines[prefix]) prefix += 1;
+    while (
+      prefix < oldLines.length &&
+      prefix < newLines.length &&
+      oldLines[prefix] === newLines[prefix]
+    )
+      prefix += 1;
     let suffix = 0;
     while (
       suffix < oldLines.length - prefix &&
       suffix < newLines.length - prefix &&
       oldLines[oldLines.length - 1 - suffix] === newLines[newLines.length - 1 - suffix]
-    ) suffix += 1;
+    )
+      suffix += 1;
     const oldMiddle = oldLines.slice(prefix, oldLines.length - suffix);
     const newMiddle = newLines.slice(prefix, newLines.length - suffix);
     const lines: StudioDiffLine[] = [
-      ...oldLines.slice(Math.max(0, prefix - 2), prefix).map((text) => ({ type: 'context' as const, text })),
+      ...oldLines
+        .slice(Math.max(0, prefix - 2), prefix)
+        .map((text) => ({ type: 'context' as const, text })),
       ...oldMiddle.map((text) => ({ type: 'deletion' as const, text })),
       ...newMiddle.map((text) => ({ type: 'addition' as const, text })),
       ...newLines.slice(newLines.length - Math.min(suffix, 2)).map((text) => ({
@@ -773,14 +945,21 @@ export function createStudioDiff(before: WebsiteProject, after: WebsiteProject):
         text,
       })),
     ];
-    return [{
-      path,
-      lines: lines.slice(0, MAX_STUDIO_DIFF_LINES),
-      truncated: lines.length > MAX_STUDIO_DIFF_LINES,
-    }];
+    return [
+      {
+        path,
+        lines: lines.slice(0, MAX_STUDIO_DIFF_LINES),
+        truncated: lines.length > MAX_STUDIO_DIFF_LINES,
+      },
+    ];
   });
 }
 
-export function createStudioVersion(project: WebsiteProject, label: string, id: string, now: string): StudioVersion {
+export function createStudioVersion(
+  project: WebsiteProject,
+  label: string,
+  id: string,
+  now: string,
+): StudioVersion {
   return { id, label, createdAt: now, project: cloneStudioProject(project) };
 }

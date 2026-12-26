@@ -2,27 +2,29 @@
 
 import { useCallback, useEffect, useMemo, useReducer, useState, useSyncExternalStore } from 'react';
 import { createBlankProject } from './fixtures';
+import { createDevProject } from './dev-template';
+import { createTodoProject } from './todo-template';
 import {
   applyStudioStyles,
   createDefaultLibrary,
   createStudioVersion,
+  deleteStudioProjectFile,
   MAX_STUDIO_PROJECTS,
   MAX_STUDIO_VERSIONS,
   parseStudioLibrary,
+  renameStudioProjectFile,
   STUDIO_STORAGE_KEY,
   touchStudioProject,
   updateStudioElementText,
   updateStudioProjectFile,
   addStudioProjectFile,
 } from './model';
-import type {
-  StudioLibrary,
-  StudioStyleValues,
-  StudioVersion,
-  WebsiteProject,
-} from './types';
+import type { StudioLibrary, StudioStyleValues, StudioVersion, WebsiteProject } from './types';
 
 export type StudioSaveStatus = 'saved' | 'saving' | 'error';
+
+/** Templates offered by the New Project dialog. */
+export type StudioProjectTemplate = 'blank' | 'todo' | 'dev';
 
 interface EditorState {
   library: StudioLibrary;
@@ -34,12 +36,26 @@ interface EditorState {
 
 type EditorAction =
   | { type: 'hydrate'; library: StudioLibrary }
-  | { type: 'commit'; project: WebsiteProject; label: string; now: string; versionId: string; coalesceKey?: string }
+  | {
+      type: 'commit';
+      project: WebsiteProject;
+      label: string;
+      now: string;
+      versionId: string;
+      coalesceKey?: string;
+    }
   | { type: 'undo' }
   | { type: 'redo' }
   | { type: 'switch'; projectId: string }
   | { type: 'create'; library: StudioLibrary; projectId: string }
-  | { type: 'restore'; project: WebsiteProject; label: string; now: string; versionId: string; coalesceKey?: never };
+  | {
+      type: 'restore';
+      project: WebsiteProject;
+      label: string;
+      now: string;
+      versionId: string;
+      coalesceKey?: never;
+    };
 
 function activeProject(state: EditorState): WebsiteProject {
   return (
@@ -63,9 +79,16 @@ function replaceProject(state: EditorState, project: WebsiteProject): StudioLibr
   };
 }
 
-function commit(state: EditorState, action: Extract<EditorAction, { type: 'commit' | 'restore' }>): EditorState {
+function commit(
+  state: EditorState,
+  action: Extract<EditorAction, { type: 'commit' | 'restore' }>,
+): EditorState {
   const current = activeProject(state);
-  if (current.id !== action.project.id || JSON.stringify(current) === JSON.stringify(action.project)) return state;
+  if (
+    current.id !== action.project.id ||
+    JSON.stringify(current) === JSON.stringify(action.project)
+  )
+    return state;
   const projectId = current.id;
   const at = Date.parse(action.now) || Date.now();
   const previousCommit = state.lastCommit[projectId];
@@ -73,7 +96,9 @@ function commit(state: EditorState, action: Extract<EditorAction, { type: 'commi
     action.coalesceKey &&
     previousCommit?.key === action.coalesceKey &&
     at - previousCommit.at < 900 &&
-    (state.library.versions[projectId] ?? []).some((version) => version.id === previousCommit.versionId);
+    (state.library.versions[projectId] ?? []).some(
+      (version) => version.id === previousCommit.versionId,
+    );
   if (coalesce && previousCommit) {
     const versions = (state.library.versions[projectId] ?? []).map((version) =>
       version.id === previousCommit.versionId ? { ...version, project: action.project } : version,
@@ -89,9 +114,13 @@ function commit(state: EditorState, action: Extract<EditorAction, { type: 'commi
     };
   }
   const version = createStudioVersion(action.project, action.label, action.versionId, action.now);
-  const versions = [version, ...(state.library.versions[projectId] ?? [])].slice(0, MAX_STUDIO_VERSIONS);
+  const versions = [version, ...(state.library.versions[projectId] ?? [])].slice(
+    0,
+    MAX_STUDIO_VERSIONS,
+  );
   const lastCommit = { ...state.lastCommit };
-  if (action.coalesceKey) lastCommit[projectId] = { key: action.coalesceKey, versionId: action.versionId, at };
+  if (action.coalesceKey)
+    lastCommit[projectId] = { key: action.coalesceKey, versionId: action.versionId, at };
   else delete lastCommit[projectId];
   return {
     ...state,
@@ -121,7 +150,10 @@ function reducer(state: EditorState, action: EditorAction): EditorState {
         ...state,
         library: replaceProject(state, previous),
         past: { ...state.past, [project.id]: past.slice(0, -1) },
-        future: { ...state.future, [project.id]: [project, ...(state.future[project.id] ?? [])].slice(0, 30) },
+        future: {
+          ...state.future,
+          [project.id]: [project, ...(state.future[project.id] ?? [])].slice(0, 30),
+        },
         lastCommit: {},
       };
     }
@@ -133,14 +165,21 @@ function reducer(state: EditorState, action: EditorAction): EditorState {
       return {
         ...state,
         library: replaceProject(state, next),
-        past: { ...state.past, [project.id]: [...(state.past[project.id] ?? []), project].slice(-30) },
+        past: {
+          ...state.past,
+          [project.id]: [...(state.past[project.id] ?? []), project].slice(-30),
+        },
         future: { ...state.future, [project.id]: future.slice(1) },
         lastCommit: {},
       };
     }
     case 'switch':
       if (!state.library.projects.some((project) => project.id === action.projectId)) return state;
-      return { ...state, library: { ...state.library, activeProjectId: action.projectId }, lastCommit: {} };
+      return {
+        ...state,
+        library: { ...state.library, activeProjectId: action.projectId },
+        lastCommit: {},
+      };
     case 'create':
       return {
         library: action.library,
@@ -164,7 +203,10 @@ export function useWebsiteStudio() {
   const clientReady = useSyncExternalStore(subscribeToClient, getClientSnapshot, getServerSnapshot);
   const [saveStatus, setSaveStatus] = useState<StudioSaveStatus>('saved');
   const project = activeProject(state);
-  const versions = useMemo(() => state.library.versions[project.id] ?? [], [state.library.versions, project.id]);
+  const versions = useMemo(
+    () => state.library.versions[project.id] ?? [],
+    [state.library.versions, project.id],
+  );
 
   useEffect(() => {
     if (!clientReady) return;
@@ -196,7 +238,14 @@ export function useWebsiteStudio() {
     (next: WebsiteProject, label: string, coalesceKey?: string) => {
       const now = new Date().toISOString();
       markSaving();
-      dispatch({ type: 'commit', project: next, label, now, versionId: makeId('version'), coalesceKey });
+      dispatch({
+        type: 'commit',
+        project: next,
+        label,
+        now,
+        versionId: makeId('version'),
+        coalesceKey,
+      });
     },
     [markSaving],
   );
@@ -218,11 +267,16 @@ export function useWebsiteStudio() {
   );
 
   const createProject = useCallback(
-    (name: string): string | null => {
+    (name: string, template: StudioProjectTemplate = 'blank'): string | null => {
       if (state.library.projects.length >= MAX_STUDIO_PROJECTS || !name.trim()) return null;
       const id = makeId('project');
       const now = new Date().toISOString();
-      const blank = createBlankProject(name, id, now);
+      const blank =
+        template === 'todo'
+          ? createTodoProject(name, id, now)
+          : template === 'dev'
+            ? createDevProject(name, id, now)
+            : createBlankProject(name, id, now);
       const library: StudioLibrary = {
         ...state.library,
         activeProjectId: id,
@@ -266,6 +320,26 @@ export function useWebsiteStudio() {
       const next = addStudioProjectFile(project, path, content);
       if (!next) return false;
       commitProject(next, 'New file');
+      return true;
+    },
+    [commitProject, project],
+  );
+
+  const renameFile = useCallback(
+    (path: string, nextPath: string) => {
+      const next = renameStudioProjectFile(project, path, nextPath);
+      if (!next) return false;
+      commitProject(next, 'Rename file');
+      return true;
+    },
+    [commitProject, project],
+  );
+
+  const deleteFile = useCallback(
+    (path: string) => {
+      const next = deleteStudioProjectFile(project, path);
+      if (!next) return false;
+      commitProject(next, 'Delete file');
       return true;
     },
     [commitProject, project],
@@ -325,6 +399,8 @@ export function useWebsiteStudio() {
     commitProject,
     updateFile,
     addFile,
+    renameFile,
+    deleteFile,
     updateText,
     updateStyles,
     restoreVersion,

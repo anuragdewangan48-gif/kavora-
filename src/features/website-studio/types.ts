@@ -1,6 +1,16 @@
 export type StudioMode = 'preview' | 'visual' | 'code';
 export type StudioDevice = 'desktop' | 'tablet' | 'mobile';
-export type StudioFileLanguage = 'html' | 'css' | 'javascript' | 'markdown';
+export type StudioFileLanguage =
+  'html' | 'css' | 'javascript' | 'markdown' | 'json' | 'typescript' | 'jsx';
+
+/**
+ * How a project is run:
+ * - `static` (default): the sandboxed srcDoc preview, scripts off/on in-frame.
+ * - `todo`: a first-party app template whose own script runs interactively.
+ * - `dev`: a Node project (package.json + dev script) run for real inside a
+ *   WebContainer; the preview comes from its dev server.
+ */
+export type StudioProjectKind = 'static' | 'todo' | 'dev';
 
 export interface StudioFile {
   path: string;
@@ -14,6 +24,7 @@ export interface WebsiteProject {
   files: StudioFile[];
   createdAt: string;
   updatedAt: string;
+  kind?: StudioProjectKind;
 }
 
 export interface StudioVersion {

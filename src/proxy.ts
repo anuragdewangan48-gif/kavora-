@@ -65,21 +65,44 @@ const CONNECT_SRC = [
   "connect-src 'self' https://*.supabase.co wss://*.supabase.co wss://generativelanguage.googleapis.com",
 ];
 
-function buildCsp(nonce: string, isDev: boolean): string {
+/**
+ * WebContainer allowances, granted to the Studio document ONLY.
+ *
+ * `@webcontainer/api` boot() loads the StackBlitz core runtime from unpkg
+ * and talks to `*.webcontainer.io` services; the live dev-server preview is
+ * framed from the same hosts. None of this exists for chat/auth/settings:
+ * those documents keep the strict policy. The `/studio` page is also the
+ * only document served cross-origin isolated (COEP credentialless in
+ * next.config.ts), which SharedArrayBuffer requires.
+ */
+function isStudioPath(pathname: string): boolean {
+  return pathname === '/studio' || pathname.startsWith('/studio/');
+}
+
+function buildCsp(nonce: string, isDev: boolean, pathname?: string): string {
   // React needs eval() in development to rebuild server-side stacks in the
   // browser. Neither React nor Next.js use eval() in a production build.
   // `'wasm-unsafe-eval'` allows WebAssembly module compilation (Silero VAD
   // ONNX runtime) without permitting arbitrary JS `eval()` / `new Function()`.
   const scriptExtra = isDev ? " 'wasm-unsafe-eval' 'unsafe-eval'" : " 'wasm-unsafe-eval'";
+  const studio = pathname !== undefined && isStudioPath(pathname);
   // Inline style attributes are never emitted by the app itself, but the theme
   // script and third-party shims have historically needed them; keeping
   // style-src permissive with unsafe-inline while scripts stay nonce-gated is
   // the documented Next.js compromise (style injection alone cannot execute JS).
+  const base = BASE_DIRECTIVES.filter(
+    (d) => !(studio && (d.startsWith('frame-src') || d.startsWith('worker-src'))),
+  );
   const directives = [
-    ...BASE_DIRECTIVES,
-    `script-src 'self' 'nonce-${nonce}' 'strict-dynamic'${scriptExtra}`,
+    ...base,
+    `script-src 'self' 'nonce-${nonce}' 'strict-dynamic'${scriptExtra}${studio ? ' https://unpkg.com' : ''}`,
     "style-src 'self' 'unsafe-inline'",
-    ...CONNECT_SRC,
+    studio
+      ? "connect-src 'self' https://*.supabase.co wss://*.supabase.co wss://generativelanguage.googleapis.com https://unpkg.com https://*.webcontainer.io wss://*.webcontainer.io"
+      : CONNECT_SRC[0]!,
+    ...(studio
+      ? ["frame-src 'self' about: https://*.webcontainer.io", "worker-src 'self' blob:"]
+      : []),
   ];
   if (!isDev) directives.push('upgrade-insecure-requests');
   return directives.join('; ');
@@ -88,7 +111,7 @@ function buildCsp(nonce: string, isDev: boolean): string {
 export function proxy(request: NextRequest): NextResponse {
   const isDev = process.env.NODE_ENV === 'development';
   const nonce = Buffer.from(crypto.randomUUID()).toString('base64');
-  const csp = buildCsp(nonce, isDev);
+  const csp = buildCsp(nonce, isDev, request.nextUrl.pathname);
 
   const requestHeaders = new Headers(request.headers);
   requestHeaders.set('x-nonce', nonce);

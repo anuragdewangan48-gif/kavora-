@@ -21,12 +21,15 @@ import {
   Smartphone,
   Sparkles,
   Tablet,
+  TerminalSquare,
   Undo2,
   Upload,
   X,
 } from 'lucide-react';
 import { downloadStudioHtml } from '../io';
-import { useWebsiteStudio } from '../use-website-studio';
+import { isStudioDevProject, studioProjectKind } from '../model';
+import { syncStudioFileToRuntime } from '../webcontainer-runtime';
+import { useWebsiteStudio, type StudioProjectTemplate } from '../use-website-studio';
 import type { StudioDevice, StudioMode, StudioSelection } from '../types';
 import { StudioAssistant } from './StudioAssistant';
 import { StudioCodeEditor } from './StudioCodeEditor';
@@ -39,6 +42,7 @@ import {
 import { StudioExplorer } from './StudioExplorer';
 import { StudioInspector } from './StudioInspector';
 import { StudioPreview } from './StudioPreview';
+import { StudioTerminal } from './StudioTerminal';
 
 type DialogName = 'history' | 'share' | 'publish' | 'new' | 'rename' | null;
 type MobilePanel = 'preview' | 'chat' | 'code';
@@ -82,8 +86,12 @@ function PanelResizer({
       onPointerMove={(event) => {
         if (drag.current?.pointerId === event.pointerId) update(event.clientX);
       }}
-      onPointerUp={() => { drag.current = null; }}
-      onPointerCancel={() => { drag.current = null; }}
+      onPointerUp={() => {
+        drag.current = null;
+      }}
+      onPointerCancel={() => {
+        drag.current = null;
+      }}
       onKeyDown={(event) => {
         if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
         event.preventDefault();
@@ -107,7 +115,19 @@ function IconButton({
   disabled?: boolean;
   pressed?: boolean;
 }) {
-  return <button type="button" className="studio-icon-button" aria-label={label} title={label} onClick={onClick} disabled={disabled} aria-pressed={pressed}>{children}</button>;
+  return (
+    <button
+      type="button"
+      className="studio-icon-button"
+      aria-label={label}
+      title={label}
+      onClick={onClick}
+      disabled={disabled}
+      aria-pressed={pressed}
+    >
+      {children}
+    </button>
+  );
 }
 
 export function StudioWorkspace({ nonce }: { nonce?: string }) {
@@ -126,15 +146,40 @@ export function StudioWorkspace({ nonce }: { nonce?: string }) {
   const [activeFile, setActiveFile] = useState('index.html');
   // Off by default: the standard preview keeps the existing strict contract
   // (no project scripts, empty sandbox). One click opts into the interactive
-  // runtime; visual editing and every other path stay unchanged.
-  const [interactive, setInteractive] = useState(false);
+  // runtime; visual editing and every other path stay unchanged. To-Do
+  // template projects default to interactive (the host storage bridge
+  // persists their tasks); an explicit per-project choice always wins.
+  const [interactiveChoice, setInteractiveChoice] = useState<{
+    projectId: string;
+    value: boolean;
+  } | null>(null);
+  const interactive =
+    interactiveChoice && interactiveChoice.projectId === store.project.id
+      ? interactiveChoice.value
+      : studioProjectKind(store.project) === 'todo';
   const [assistantPrompt, setAssistantPrompt] = useState('');
   const [dialog, setDialog] = useState<DialogName>(null);
+  const [terminalOpen, setTerminalOpen] = useState(false);
+  // Dev-server URL tagged with its project: switching projects can never
+  // show another project's server by accident.
+  const [serverState, setServerState] = useState<{ projectId: string; url: string | null }>({
+    projectId: '',
+    url: null,
+  });
+  const serverUrl = serverState.projectId === store.project.id ? serverState.url : null;
+  const handleServerUrlChange = (url: string | null) =>
+    setServerState({ projectId: store.project.id, url });
+  const syncedFilesRef = useRef<Map<string, string>>(new Map());
+  const syncedProjectRef = useRef<string | null>(null);
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       const target = event.target;
-      if (target instanceof HTMLElement && (target.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName))) return;
+      if (
+        target instanceof HTMLElement &&
+        (target.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName))
+      )
+        return;
       if (event.key === 'Escape') setSelection(null);
       if (!(event.metaKey || event.ctrlKey) || event.key.toLowerCase() !== 'z') return;
       event.preventDefault();
@@ -144,6 +189,31 @@ export function StudioWorkspace({ nonce }: { nonce?: string }) {
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [redo, undo]);
+
+  // Keep the WebContainer filesystem in sync with every edit — code editor,
+  // file explorer, and AI commits all flow through the same project state.
+  // No-ops until the runtime is booted and this project is mounted.
+  useEffect(() => {
+    if (!store.ready) return;
+    const current = store.project;
+    if (syncedProjectRef.current !== current.id) {
+      syncedProjectRef.current = current.id;
+      syncedFilesRef.current = new Map(current.files.map((file) => [file.path, file.content]));
+      return;
+    }
+    const previous = syncedFilesRef.current;
+    const next = new Map<string, string>();
+    for (const file of current.files) {
+      next.set(file.path, file.content);
+      if (previous.get(file.path) !== file.content) {
+        void syncStudioFileToRuntime(current.id, file.path, file.content);
+      }
+    }
+    for (const path of previous.keys()) {
+      if (!next.has(path)) void syncStudioFileToRuntime(current.id, path, null);
+    }
+    syncedFilesRef.current = next;
+  }, [store.ready, store.project]);
 
   const changeMode = (next: StudioMode) => {
     setMode(next);
@@ -165,14 +235,25 @@ export function StudioWorkspace({ nonce }: { nonce?: string }) {
     setMobilePanel('preview');
   };
 
-  const createProject = (name: string): boolean => {
-    const id = store.createProject(name);
+  const createProject = (name: string, template?: StudioProjectTemplate): boolean => {
+    const id = store.createProject(name, template ?? 'blank');
     if (!id) return false;
     setSelection(null);
     setActiveFile('index.html');
     setMode('preview');
     setMobilePanel('preview');
-    toast.success('Website created in this browser.');
+    if (template === 'todo') {
+      toast.success(
+        'Tasks app created. Its preview runs with scripts on; tasks persist across refreshes.',
+      );
+    } else if (template === 'dev') {
+      setTerminalOpen(true);
+      toast.success(
+        'Dev project created. Boot the terminal, install dependencies, then start the dev server.',
+      );
+    } else {
+      toast.success('Website created in this browser.');
+    }
     return true;
   };
 
@@ -198,12 +279,16 @@ export function StudioWorkspace({ nonce }: { nonce?: string }) {
       downloadStudioHtml(store.project);
       toast.success('Self-contained HTML downloaded.');
     } catch (cause) {
-      toast.error(cause instanceof Error ? cause.message : 'The HTML download could not be started.');
+      toast.error(
+        cause instanceof Error ? cause.message : 'The HTML download could not be started.',
+      );
     }
   };
 
   const askAI = (selected: StudioSelection) => {
-    setAssistantPrompt(`Improve the selected <${selected.tag}> element (${selected.id}). Preserve its content and make a focused visual improvement.`);
+    setAssistantPrompt(
+      `Improve the selected <${selected.tag}> element (${selected.id}). Preserve its content and make a focused visual improvement.`,
+    );
     setLeftOpen(true);
     setLeftTab('assistant');
     setMobilePanel('chat');
@@ -229,12 +314,18 @@ export function StudioWorkspace({ nonce }: { nonce?: string }) {
 
   const saveStyles = (id: string, styles: Partial<StudioSelection['styles']>): boolean => {
     const updated = store.updateStyles(id, styles);
-    if (updated && selection?.id === id) setSelection({ ...selection, styles: { ...selection.styles, ...styles } });
+    if (updated && selection?.id === id)
+      setSelection({ ...selection, styles: { ...selection.styles, ...styles } });
     return updated;
   };
 
   if (!store.ready) {
-    return <div className="studio-workspace studio-loading" role="status"><LoaderCircle className="studio-spin" aria-hidden="true" /><span>Opening Website Studio…</span></div>;
+    return (
+      <div className="studio-workspace studio-loading" role="status">
+        <LoaderCircle className="studio-spin" aria-hidden="true" />
+        <span>Opening Website Studio…</span>
+      </div>
+    );
   }
 
   const project = store.project;
@@ -246,7 +337,10 @@ export function StudioWorkspace({ nonce }: { nonce?: string }) {
       onStylesSave={saveStyles}
       onAskAI={askAI}
       onEditCode={editSelectionCode}
-      onClose={() => { setRightOpen(false); setSelection(null); }}
+      onClose={() => {
+        setRightOpen(false);
+        setSelection(null);
+      }}
     />
   );
 
@@ -254,43 +348,155 @@ export function StudioWorkspace({ nonce }: { nonce?: string }) {
     <div className="studio-workspace" data-mode={mode} data-mobile-panel={mobilePanel}>
       <header className="studio-topbar">
         <div className="studio-brand-group">
-          <IconButton label="Back to Kavora" onClick={() => router.push('/')}><ArrowLeft aria-hidden="true" /></IconButton>
-          <Link href="/" className="studio-brand" aria-label="Kavora home"><span>Kavora</span><strong>Website Studio</strong></Link>
+          <IconButton label="Back to Kavora" onClick={() => router.push('/')}>
+            <ArrowLeft aria-hidden="true" />
+          </IconButton>
+          <Link href="/" className="studio-brand" aria-label="Kavora home">
+            <span>Kavora</span>
+            <strong>Website Studio</strong>
+          </Link>
         </div>
         <div className="studio-project-controls">
-          <select aria-label="Current project" value={project.id} onChange={(event) => selectProject(event.target.value)}>
-            {store.library.projects.map((entry) => <option key={entry.id} value={entry.id}>{entry.name}</option>)}
+          <select
+            aria-label="Current project"
+            value={project.id}
+            onChange={(event) => selectProject(event.target.value)}
+          >
+            {store.library.projects.map((entry) => (
+              <option key={entry.id} value={entry.id}>
+                {entry.name}
+              </option>
+            ))}
           </select>
-          <IconButton label="Rename project" onClick={() => setDialog('rename')}><Pencil aria-hidden="true" /></IconButton>
-          <IconButton label="New project" onClick={() => setDialog('new')}><Plus aria-hidden="true" /></IconButton>
+          <IconButton label="Rename project" onClick={() => setDialog('rename')}>
+            <Pencil aria-hidden="true" />
+          </IconButton>
+          <IconButton label="New project" onClick={() => setDialog('new')}>
+            <Plus aria-hidden="true" />
+          </IconButton>
         </div>
         <div className="studio-mode-switch" role="group" aria-label="Editor mode">
-          {([{ id: 'preview', label: 'Preview', icon: <Eye aria-hidden="true" /> }, { id: 'visual', label: 'Visual Edit', icon: <MousePointer2 aria-hidden="true" /> }, { id: 'code', label: 'Code', icon: <Code2 aria-hidden="true" /> }] as const).map((item) => (
-            <button type="button" key={item.id} className={mode === item.id ? 'is-active' : ''} aria-pressed={mode === item.id} onClick={() => changeMode(item.id)}>{item.icon}<span>{item.label}</span></button>
+          {(
+            [
+              { id: 'preview', label: 'Preview', icon: <Eye aria-hidden="true" /> },
+              { id: 'visual', label: 'Visual Edit', icon: <MousePointer2 aria-hidden="true" /> },
+              { id: 'code', label: 'Code', icon: <Code2 aria-hidden="true" /> },
+            ] as const
+          ).map((item) => (
+            <button
+              type="button"
+              key={item.id}
+              className={mode === item.id ? 'is-active' : ''}
+              aria-pressed={mode === item.id}
+              onClick={() => changeMode(item.id)}
+            >
+              {item.icon}
+              <span>{item.label}</span>
+            </button>
           ))}
         </div>
         <div className="studio-topbar-actions">
-          <span className={`studio-save-status studio-save-${store.saveStatus}`} role="status"><span className="studio-status-dot" aria-hidden="true" />{store.saveStatus === 'saved' ? 'Saved locally' : store.saveStatus === 'saving' ? 'Saving…' : 'Save failed'}</span>
-          <IconButton label="Undo" disabled={!store.canUndo} onClick={store.undo}><Undo2 aria-hidden="true" /></IconButton>
-          <IconButton label="Redo" disabled={!store.canRedo} onClick={store.redo}><Redo2 aria-hidden="true" /></IconButton>
-          <IconButton label="Version history" onClick={() => setDialog('history')}><History aria-hidden="true" /></IconButton>
-          <button type="button" className="studio-action-button studio-action-export" aria-label="Export HTML" onClick={exportHtml}><Download aria-hidden="true" /><span>Export</span></button>
-          <button type="button" className="studio-action-button" aria-label="Share" onClick={() => setDialog('share')}><Share2 aria-hidden="true" /><span>Share</span></button>
-          <button type="button" className="studio-action-button studio-action-publish" aria-label="Publish options" onClick={() => setDialog('publish')}><Upload aria-hidden="true" /><span>Publish</span></button>
-          <IconButton label={leftOpen ? 'Collapse left panel' : 'Open left panel'} onClick={() => setLeftOpen((value) => !value)}><span className="studio-panel-toggle-icon">{leftOpen ? '‹' : '›'}</span></IconButton>
-          <IconButton label={rightOpen ? 'Close inspector' : 'Open inspector'} onClick={() => setRightOpen((value) => !value)}><span className="studio-panel-toggle-icon">{rightOpen ? '›' : '‹'}</span></IconButton>
+          <span className={`studio-save-status studio-save-${store.saveStatus}`} role="status">
+            <span className="studio-status-dot" aria-hidden="true" />
+            {store.saveStatus === 'saved'
+              ? 'Saved locally'
+              : store.saveStatus === 'saving'
+                ? 'Saving…'
+                : 'Save failed'}
+          </span>
+          <IconButton label="Undo" disabled={!store.canUndo} onClick={store.undo}>
+            <Undo2 aria-hidden="true" />
+          </IconButton>
+          <IconButton label="Redo" disabled={!store.canRedo} onClick={store.redo}>
+            <Redo2 aria-hidden="true" />
+          </IconButton>
+          <IconButton label="Version history" onClick={() => setDialog('history')}>
+            <History aria-hidden="true" />
+          </IconButton>
+          <button
+            type="button"
+            className="studio-action-button studio-action-export"
+            aria-label="Export HTML"
+            onClick={exportHtml}
+          >
+            <Download aria-hidden="true" />
+            <span>Export</span>
+          </button>
+          <button
+            type="button"
+            className="studio-action-button"
+            aria-label="Share"
+            onClick={() => setDialog('share')}
+          >
+            <Share2 aria-hidden="true" />
+            <span>Share</span>
+          </button>
+          <button
+            type="button"
+            className="studio-action-button studio-action-publish"
+            aria-label="Publish options"
+            onClick={() => setDialog('publish')}
+          >
+            <Upload aria-hidden="true" />
+            <span>Publish</span>
+          </button>
+          <IconButton
+            label={terminalOpen ? 'Close terminal' : 'Open terminal (WebContainer dev environment)'}
+            pressed={terminalOpen}
+            onClick={() => setTerminalOpen((value) => !value)}
+          >
+            <TerminalSquare aria-hidden="true" />
+          </IconButton>
+          <IconButton
+            label={leftOpen ? 'Collapse left panel' : 'Open left panel'}
+            onClick={() => setLeftOpen((value) => !value)}
+          >
+            <span className="studio-panel-toggle-icon">{leftOpen ? '‹' : '›'}</span>
+          </IconButton>
+          <IconButton
+            label={rightOpen ? 'Close inspector' : 'Open inspector'}
+            onClick={() => setRightOpen((value) => !value)}
+          >
+            <span className="studio-panel-toggle-icon">{rightOpen ? '›' : '‹'}</span>
+          </IconButton>
         </div>
       </header>
 
       <div className="studio-body">
-        <aside className="studio-left-panel" data-open={leftOpen} style={{ width: leftWidth }} aria-label="AI assistant and project files">
+        <aside
+          className="studio-left-panel"
+          data-open={leftOpen}
+          style={{ width: leftWidth }}
+          aria-label="AI assistant and project files"
+        >
           <header className="studio-panel-header">
-            <div><Sparkles aria-hidden="true" /><span>Build</span></div>
-            <IconButton label="Collapse left panel" onClick={() => setLeftOpen(false)}><X aria-hidden="true" /></IconButton>
+            <div>
+              <Sparkles aria-hidden="true" />
+              <span>Build</span>
+            </div>
+            <IconButton label="Collapse left panel" onClick={() => setLeftOpen(false)}>
+              <X aria-hidden="true" />
+            </IconButton>
           </header>
           <div className="studio-left-tabs" role="tablist" aria-label="Studio panels">
-            <button type="button" role="tab" aria-selected={leftTab === 'assistant'} className={leftTab === 'assistant' ? 'is-active' : ''} onClick={() => setLeftTab('assistant')}><Sparkles aria-hidden="true" /> AI assistant</button>
-            <button type="button" role="tab" aria-selected={leftTab === 'files'} className={leftTab === 'files' ? 'is-active' : ''} onClick={() => setLeftTab('files')}><Code2 aria-hidden="true" /> Files</button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={leftTab === 'assistant'}
+              className={leftTab === 'assistant' ? 'is-active' : ''}
+              onClick={() => setLeftTab('assistant')}
+            >
+              <Sparkles aria-hidden="true" /> AI assistant
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={leftTab === 'files'}
+              className={leftTab === 'files' ? 'is-active' : ''}
+              onClick={() => setLeftTab('files')}
+            >
+              <Code2 aria-hidden="true" /> Files
+            </button>
           </div>
           <div className="studio-left-content" role="tabpanel">
             {leftTab === 'assistant' ? (
@@ -301,14 +507,22 @@ export function StudioWorkspace({ nonce }: { nonce?: string }) {
                 activeFile={activeFile}
                 prompt={assistantPrompt}
                 onPromptChange={setAssistantPrompt}
-                onCommit={(next, label) => { store.commitProject(next, label); setSelection(null); }}
+                onCommit={(next, label) => {
+                  store.commitProject(next, label);
+                  setSelection(null);
+                }}
               />
             ) : (
               <StudioExplorer
                 project={project}
                 activeFile={activeFile}
-                onSelectFile={(path) => { setActiveFile(path); changeMode('code'); }}
+                onSelectFile={(path) => {
+                  setActiveFile(path);
+                  changeMode('code');
+                }}
                 onAddFile={store.addFile}
+                onRenameFile={store.renameFile}
+                onDeleteFile={store.deleteFile}
               />
             )}
           </div>
@@ -322,36 +536,150 @@ export function StudioWorkspace({ nonce }: { nonce?: string }) {
             <>
               <div className="studio-canvas-toolbar">
                 <div className="studio-device-switch" role="group" aria-label="Preview viewport">
-                  {([{ id: 'desktop', label: 'Desktop', icon: <Monitor aria-hidden="true" /> }, { id: 'tablet', label: 'Tablet', icon: <Tablet aria-hidden="true" /> }, { id: 'mobile', label: 'Mobile', icon: <Smartphone aria-hidden="true" /> }] as const).map((item) => (
-                    <button type="button" key={item.id} className={device === item.id ? 'is-active' : ''} aria-pressed={device === item.id} onClick={() => setDevice(item.id)}>{item.icon}<span>{item.label}</span></button>
+                  {(
+                    [
+                      { id: 'desktop', label: 'Desktop', icon: <Monitor aria-hidden="true" /> },
+                      { id: 'tablet', label: 'Tablet', icon: <Tablet aria-hidden="true" /> },
+                      { id: 'mobile', label: 'Mobile', icon: <Smartphone aria-hidden="true" /> },
+                    ] as const
+                  ).map((item) => (
+                    <button
+                      type="button"
+                      key={item.id}
+                      className={device === item.id ? 'is-active' : ''}
+                      aria-pressed={device === item.id}
+                      onClick={() => setDevice(item.id)}
+                    >
+                      {item.icon}
+                      <span>{item.label}</span>
+                    </button>
                   ))}
                 </div>
-                <button type="button" className={`studio-text-button studio-interactive-toggle ${interactive ? 'is-active' : ''}`} aria-pressed={interactive} onClick={() => setInteractive((value) => !value)} title="Run the project's JavaScript in the sandboxed preview; network access stays blocked"><PlayCircle aria-hidden="true" />{interactive ? 'Scripts on' : 'Scripts off'}</button>
-                <div className="studio-canvas-context"><span className="studio-status-dot" aria-hidden="true" />{mode === 'visual' ? 'Click an element to inspect' : interactive ? 'Interactive preview · network blocked' : 'Isolated preview'}</div>
-                <button type="button" className={`studio-text-button studio-visual-toggle ${mode === 'visual' ? 'is-active' : ''}`} onClick={() => changeMode(mode === 'visual' ? 'preview' : 'visual')}><MousePointer2 aria-hidden="true" />{mode === 'visual' ? 'Done editing' : 'Visual edit'}</button>
+                <button
+                  type="button"
+                  className={`studio-text-button studio-interactive-toggle ${interactive ? 'is-active' : ''}`}
+                  aria-pressed={interactive}
+                  onClick={() =>
+                    setInteractiveChoice({ projectId: project.id, value: !interactive })
+                  }
+                  title="Run the project's JavaScript in the sandboxed preview; network access stays blocked"
+                >
+                  <PlayCircle aria-hidden="true" />
+                  {interactive ? 'Scripts on' : 'Scripts off'}
+                </button>
+                <div className="studio-canvas-context">
+                  <span className="studio-status-dot" aria-hidden="true" />
+                  {mode === 'visual'
+                    ? 'Click an element to inspect'
+                    : serverUrl
+                      ? 'Live dev server preview'
+                      : isStudioDevProject(project)
+                        ? 'Dev project — start the server in Terminal'
+                        : interactive
+                          ? 'Interactive preview · network blocked'
+                          : 'Isolated preview'}
+                </div>
+                <button
+                  type="button"
+                  className={`studio-text-button studio-visual-toggle ${mode === 'visual' ? 'is-active' : ''}`}
+                  onClick={() => changeMode(mode === 'visual' ? 'preview' : 'visual')}
+                >
+                  <MousePointer2 aria-hidden="true" />
+                  {mode === 'visual' ? 'Done editing' : 'Visual edit'}
+                </button>
               </div>
               <div className="studio-preview-workspace">
-                <StudioPreview project={project} device={device} editing={mode === 'visual'} interactive={interactive} selectedId={selection?.id} onSelect={setSelection} nonce={nonce} />
+                <StudioPreview
+                  project={project}
+                  device={device}
+                  editing={mode === 'visual'}
+                  interactive={interactive}
+                  selectedId={selection?.id}
+                  onSelect={setSelection}
+                  nonce={nonce}
+                  serverUrl={serverUrl}
+                />
               </div>
-              <footer className="studio-preview-footer"><span>Sandboxed preview · {interactive ? 'project scripts run, network blocked' : 'no storage or project scripts'}</span><span>{device} viewport</span></footer>
+              <footer className="studio-preview-footer">
+                <span>
+                  {serverUrl
+                    ? 'Live WebContainer dev server'
+                    : interactive
+                      ? 'Sandboxed interactive preview · project scripts run, network blocked, tasks persist via host bridge'
+                      : 'Sandboxed preview · no storage or project scripts'}
+                </span>
+                <span>{device} viewport</span>
+              </footer>
             </>
+          )}
+          {terminalOpen && (
+            <StudioTerminal
+              key={project.id}
+              project={project}
+              onServerUrlChange={handleServerUrlChange}
+              onClose={() => setTerminalOpen(false)}
+            />
           )}
         </main>
 
         {rightOpen && <PanelResizer side="right" value={rightWidth} onChange={setRightWidth} />}
-        {rightOpen && <div className="studio-right-panel" style={{ width: rightWidth }}>{renderInspector('studio-desktop')}</div>}
+        {rightOpen && (
+          <div className="studio-right-panel" style={{ width: rightWidth }}>
+            {renderInspector('studio-desktop')}
+          </div>
+        )}
       </div>
 
-      {mode === 'visual' && selection && <div className="studio-mobile-inspector">{renderInspector('studio-mobile')}</div>}
+      {mode === 'visual' && selection && (
+        <div className="studio-mobile-inspector">{renderInspector('studio-mobile')}</div>
+      )}
       <nav className="studio-mobile-nav" aria-label="Studio mobile navigation">
-        <button type="button" className={mobilePanel === 'preview' ? 'is-active' : ''} aria-pressed={mobilePanel === 'preview'} onClick={() => chooseMobilePanel('preview')}><Eye aria-hidden="true" /><span>Preview</span></button>
-        <button type="button" className={mobilePanel === 'chat' ? 'is-active' : ''} aria-pressed={mobilePanel === 'chat'} onClick={() => chooseMobilePanel('chat')}><Sparkles aria-hidden="true" /><span>Chat</span></button>
-        <button type="button" className={mobilePanel === 'code' ? 'is-active' : ''} aria-pressed={mobilePanel === 'code'} onClick={() => chooseMobilePanel('code')}><Code2 aria-hidden="true" /><span>Code</span></button>
+        <button
+          type="button"
+          className={mobilePanel === 'preview' ? 'is-active' : ''}
+          aria-pressed={mobilePanel === 'preview'}
+          onClick={() => chooseMobilePanel('preview')}
+        >
+          <Eye aria-hidden="true" />
+          <span>Preview</span>
+        </button>
+        <button
+          type="button"
+          className={mobilePanel === 'chat' ? 'is-active' : ''}
+          aria-pressed={mobilePanel === 'chat'}
+          onClick={() => chooseMobilePanel('chat')}
+        >
+          <Sparkles aria-hidden="true" />
+          <span>Chat</span>
+        </button>
+        <button
+          type="button"
+          className={mobilePanel === 'code' ? 'is-active' : ''}
+          aria-pressed={mobilePanel === 'code'}
+          onClick={() => chooseMobilePanel('code')}
+        >
+          <Code2 aria-hidden="true" />
+          <span>Code</span>
+        </button>
       </nav>
 
-      <StudioHistoryDialog open={dialog === 'history'} onOpenChange={(open) => setDialog(open ? 'history' : null)} versions={store.versions} onRestore={restoreVersion} />
-      <StudioShareDialog open={dialog === 'share'} onOpenChange={(open) => setDialog(open ? 'share' : null)} project={project} />
-      <StudioPublishDialog open={dialog === 'publish'} onOpenChange={(open) => setDialog(open ? 'publish' : null)} onExport={exportHtml} onShare={() => setDialog('share')} />
+      <StudioHistoryDialog
+        open={dialog === 'history'}
+        onOpenChange={(open) => setDialog(open ? 'history' : null)}
+        versions={store.versions}
+        onRestore={restoreVersion}
+      />
+      <StudioShareDialog
+        open={dialog === 'share'}
+        onOpenChange={(open) => setDialog(open ? 'share' : null)}
+        project={project}
+      />
+      <StudioPublishDialog
+        open={dialog === 'publish'}
+        onOpenChange={(open) => setDialog(open ? 'publish' : null)}
+        onExport={exportHtml}
+        onShare={() => setDialog('share')}
+      />
       <StudioProjectDialog
         open={dialog === 'new' || dialog === 'rename'}
         onOpenChange={(open) => setDialog(open ? (dialog === 'new' ? 'new' : 'rename') : null)}
