@@ -499,6 +499,11 @@ export function sanitizeStudioStyleValues(value: unknown): StudioStyleValues {
 
 const STANDALONE_CSP = `default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob: https:; font-src data:; connect-src 'none'; form-action 'none'; base-uri 'none'; object-src 'none'; frame-src 'none'`;
 
+// The interactive runtime executes the project's own JavaScript inside the
+// sandboxed iframe, but every network channel stays closed: no fetch, no
+// XHR, no WebSocket, no navigation, no plugin content.
+const INTERACTIVE_CSP = `default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob: https:; font-src data:; connect-src 'none'; form-action 'none'; base-uri 'none'; object-src 'none'; frame-src 'none'`;
+
 const PREVIEW_REMOVED_TAGS = new Set([
   'applet',
   'base',
@@ -544,23 +549,31 @@ function sanitizePreviewElement(node: PreviewElement): void {
   });
 }
 
-function sanitizePreviewTree(node: PreviewNode): void {
+function sanitizePreviewTree(node: PreviewNode, allowScripts = false): void {
   if ('childNodes' in node) {
     node.childNodes = node.childNodes.filter((child) => {
-      if (isPreviewElement(child) && (PREVIEW_REMOVED_TAGS.has(child.tagName.toLowerCase()) || hasPreviewRefresh(child))) return false;
-      if (isPreviewElement(child)) sanitizePreviewElement(child);
-      sanitizePreviewTree(child);
+      if (!isPreviewElement(child)) {
+        sanitizePreviewTree(child, allowScripts);
+        return true;
+      }
+      const tag = child.tagName.toLowerCase();
+      const blocked = PREVIEW_REMOVED_TAGS.has(tag) || hasPreviewRefresh(child);
+      // The interactive runtime may run inline project scripts; every other
+      // executable element stays removed and event handlers stay stripped.
+      if (blocked && !(allowScripts && tag === 'script')) return false;
+      sanitizePreviewElement(child);
+      sanitizePreviewTree(child, allowScripts);
       return true;
     });
   }
   // Template contents are a separate document fragment in parse5.
-  if (isPreviewElement(node) && 'content' in node) sanitizePreviewTree(node.content);
+  if (isPreviewElement(node) && 'content' in node) sanitizePreviewTree(node.content, allowScripts);
 }
 
 /** Remove executable content before an untrusted project enters an iframe. */
-function sanitizePreviewHtml(html: string): string {
+function sanitizePreviewHtml(html: string, allowScripts = false): string {
   const document = parse(html);
-  sanitizePreviewTree(document);
+  sanitizePreviewTree(document, allowScripts);
   return serialize(document);
 }
 
@@ -632,17 +645,21 @@ function styleContent(content: string): string {
 
 function documentWithAssets(
   project: WebsiteProject,
-  options: { editing?: boolean; standalone?: boolean; nonce?: string } = {},
+  options: { editing?: boolean; standalone?: boolean; interactive?: boolean; nonce?: string } = {},
 ): string {
   const htmlFile = getStudioFile(project, 'index.html');
   if (!htmlFile) return '';
   const standalone = options.standalone === true;
   const css = getStudioFile(project, 'styles.css')?.content ?? '';
   const js = getStudioFile(project, 'script.js')?.content ?? '';
-  let html = standalone ? stripStudioIds(htmlFile.content) : sanitizePreviewHtml(ensureStudioIds(htmlFile.content));
+  const interactive = !standalone && !options.editing && options.interactive === true;
+  let html = standalone
+    ? stripStudioIds(htmlFile.content)
+    : sanitizePreviewHtml(ensureStudioIds(htmlFile.content), interactive);
   const safeNonce = standalone || !options.editing ? undefined : safePreviewNonce(options.nonce);
-  // Both policies are fixed strings and safePreviewNonce excludes quotes.
-  const csp = `<meta http-equiv="Content-Security-Policy" content="${standalone ? STANDALONE_CSP : previewCsp(safeNonce)}">`;
+  // All policies are fixed strings and safePreviewNonce excludes quotes.
+  const policy = standalone ? STANDALONE_CSP : interactive ? INTERACTIVE_CSP : previewCsp(safeNonce);
+  const csp = `<meta http-equiv="Content-Security-Policy" content="${policy}">`;
   html = html.replace(/^(<!doctype\s+html>)/i, (match) => `${match}${csp}`);
   if (!/^<!doctype/i.test(html)) html = `${csp}${html}`;
   const editorStyle = options.editing && !standalone
@@ -650,10 +667,11 @@ function documentWithAssets(
     : '';
   const styleTag = `<style data-studio-styles>${styleContent(css)}</style>${editorStyle}`;
   html = injectBefore(html, 'head', styleTag);
-  // Project JavaScript is portable-export content, never preview content. The
-  // only script allowed in an editing preview is Kavora's own selection runtime.
-  const runtime = standalone ? js : options.editing ? STUDIO_SELECTION_SCRIPT : '';
-  const nonceAttribute = !standalone && safeNonce && runtime ? ` nonce="${escapeHtml(safeNonce)}"` : '';
+  // Project JavaScript is portable-export content in the strict preview. The
+  // only script allowed in an editing preview is Kavora's own selection
+  // runtime; the interactive runtime may additionally execute script.js.
+  const runtime = standalone ? js : options.editing ? STUDIO_SELECTION_SCRIPT : interactive ? js : '';
+  const nonceAttribute = !standalone && !interactive && safeNonce && runtime ? ` nonce="${escapeHtml(safeNonce)}"` : '';
   const scriptTag = runtime ? `<script${nonceAttribute} data-studio-runtime>${escapeRuntimeScript(runtime)}</script>` : '';
   if (scriptTag) html = injectBefore(html, 'body', scriptTag);
   return html;
@@ -662,6 +680,16 @@ function documentWithAssets(
 /** Strictly isolated preview. Project scripts are removed; only the trusted editor runtime may run. */
 export function buildStudioPreviewDocument(project: WebsiteProject, editing = false, nonce?: string): string {
   return documentWithAssets(project, { editing, nonce });
+}
+
+/**
+ * Interactive, still network-isolated preview. The project's own JavaScript
+ * (inline scripts and script.js) executes inside the sandboxed iframe with all
+ * network channels closed; event-handler attributes and dangerous URLs stay
+ * stripped, and editor metadata/selection runtime are never injected.
+ */
+export function buildInteractiveStudioPreviewDocument(project: WebsiteProject): string {
+  return documentWithAssets(project, { interactive: true });
 }
 
 /** A portable, static site with editor metadata and editor runtime removed. */

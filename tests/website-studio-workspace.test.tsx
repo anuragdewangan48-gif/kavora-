@@ -45,6 +45,27 @@ describe('Website Studio workspace', () => {
     await waitFor(() => expect(localStorage.getItem(STUDIO_STORAGE_KEY)).toContain('Synchronized'));
   });
 
+  it('runs project JavaScript only after the Scripts toggle is switched on', async () => {
+    await openStudio();
+    // Default preview stays strict: no scripts, empty sandbox, no unsafe-inline.
+    const strict = screen.getByTitle('North & Form isolated website preview');
+    expect(strict).toHaveAttribute('sandbox', '');
+    expect(strict.getAttribute('srcdoc')).toContain("script-src 'none'");
+    expect(strict.getAttribute('srcdoc')).not.toContain('kavora-studio-select');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Scripts off' }));
+
+    const live = screen.getByTitle('North & Form interactive website preview');
+    expect(live).toHaveAttribute('sandbox', 'allow-scripts');
+    expect(live.getAttribute('srcdoc')).toContain("script-src 'unsafe-inline'");
+    expect(live.getAttribute('srcdoc')).toContain("connect-src 'none'");
+    expect(live.getAttribute('srcdoc')).not.toContain('kavora-studio-select');
+    expect(screen.getByRole('button', { name: 'Scripts on' })).toHaveAttribute('aria-pressed', 'true');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Scripts on' }));
+    expect(screen.getByTitle('North & Form isolated website preview')).toHaveAttribute('sandbox', '');
+  });
+
   it('uses dedicated mobile destinations and exposes project sharing', async () => {
     await openStudio();
     fireEvent.click(screen.getByRole('button', { name: 'Chat' }));

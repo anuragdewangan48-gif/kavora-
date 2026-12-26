@@ -14,6 +14,7 @@ import {
   Monitor,
   MousePointer2,
   Pencil,
+  PlayCircle,
   Plus,
   Redo2,
   Share2,
@@ -123,6 +124,10 @@ export function StudioWorkspace({ nonce }: { nonce?: string }) {
   const [rightWidth, setRightWidth] = useState(300);
   const [selection, setSelection] = useState<StudioSelection | null>(null);
   const [activeFile, setActiveFile] = useState('index.html');
+  // Off by default: the standard preview keeps the existing strict contract
+  // (no project scripts, empty sandbox). One click opts into the interactive
+  // runtime; visual editing and every other path stay unchanged.
+  const [interactive, setInteractive] = useState(false);
   const [assistantPrompt, setAssistantPrompt] = useState('');
   const [dialog, setDialog] = useState<DialogName>(null);
 
@@ -321,13 +326,14 @@ export function StudioWorkspace({ nonce }: { nonce?: string }) {
                     <button type="button" key={item.id} className={device === item.id ? 'is-active' : ''} aria-pressed={device === item.id} onClick={() => setDevice(item.id)}>{item.icon}<span>{item.label}</span></button>
                   ))}
                 </div>
-                <div className="studio-canvas-context"><span className="studio-status-dot" aria-hidden="true" />{mode === 'visual' ? 'Click an element to inspect' : 'Isolated preview'}</div>
+                <button type="button" className={`studio-text-button studio-interactive-toggle ${interactive ? 'is-active' : ''}`} aria-pressed={interactive} onClick={() => setInteractive((value) => !value)} title="Run the project's JavaScript in the sandboxed preview; network access stays blocked"><PlayCircle aria-hidden="true" />{interactive ? 'Scripts on' : 'Scripts off'}</button>
+                <div className="studio-canvas-context"><span className="studio-status-dot" aria-hidden="true" />{mode === 'visual' ? 'Click an element to inspect' : interactive ? 'Interactive preview · network blocked' : 'Isolated preview'}</div>
                 <button type="button" className={`studio-text-button studio-visual-toggle ${mode === 'visual' ? 'is-active' : ''}`} onClick={() => changeMode(mode === 'visual' ? 'preview' : 'visual')}><MousePointer2 aria-hidden="true" />{mode === 'visual' ? 'Done editing' : 'Visual edit'}</button>
               </div>
               <div className="studio-preview-workspace">
-                <StudioPreview project={project} device={device} editing={mode === 'visual'} selectedId={selection?.id} onSelect={setSelection} nonce={nonce} />
+                <StudioPreview project={project} device={device} editing={mode === 'visual'} interactive={interactive} selectedId={selection?.id} onSelect={setSelection} nonce={nonce} />
               </div>
-              <footer className="studio-preview-footer"><span>Sandboxed preview · no storage or project scripts</span><span>{device} viewport</span></footer>
+              <footer className="studio-preview-footer"><span>Sandboxed preview · {interactive ? 'project scripts run, network blocked' : 'no storage or project scripts'}</span><span>{device} viewport</span></footer>
             </>
           )}
         </main>

@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useRef } from 'react';
 import {
+  buildInteractiveStudioPreviewDocument,
   buildStudioPreviewDocument,
   describeStudioElement,
   getStudioFile,
@@ -13,6 +14,8 @@ interface StudioPreviewProps {
   project: WebsiteProject;
   device: StudioDevice;
   editing: boolean;
+  /** Run the project's own JavaScript in the sandboxed frame (no network). */
+  interactive?: boolean;
   selectedId?: string | null;
   onSelect?: (selection: StudioSelection) => void;
   nonce?: string;
@@ -27,12 +30,16 @@ export function StudioPreview({
   project,
   device,
   editing,
+  interactive = false,
   selectedId = null,
   onSelect,
   nonce,
 }: StudioPreviewProps) {
   const frameRef = useRef<HTMLIFrameElement>(null);
-  const document = useMemo(() => buildStudioPreviewDocument(project, editing, nonce), [project, editing, nonce]);
+  const document = useMemo(
+    () => (interactive && !editing ? buildInteractiveStudioPreviewDocument(project) : buildStudioPreviewDocument(project, editing, nonce)),
+    [project, editing, interactive, nonce],
+  );
 
   const paintSelection = useMemo(
     () => (id: string | null) => {
@@ -72,8 +79,8 @@ export function StudioPreview({
       <iframe
         ref={frameRef}
         className="studio-preview-frame"
-        title={`${project.name} isolated website preview`}
-        sandbox={editing ? 'allow-scripts' : ''}
+        title={`${project.name} ${interactive ? 'interactive website preview' : 'isolated website preview'}`}
+        sandbox={editing || interactive ? 'allow-scripts' : ''}
         referrerPolicy="no-referrer"
         srcDoc={document}
         onLoad={() => paintSelection(selectedId)}
