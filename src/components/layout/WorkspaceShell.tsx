@@ -11,6 +11,7 @@ import { copyShareLink, downloadThreadMarkdown } from '@/lib/share-actions';
 import { ComposerDock } from '@/components/chat/ComposerDock';
 import { WelcomeGreeting } from '@/components/chat/WelcomeGreeting';
 import { WebsiteStudioLauncher } from '@/features/website-studio/components/WebsiteStudioLauncher';
+import { WebsiteStudioLogo } from '@/features/website-studio/components/WebsiteStudioLogo';
 // The sculpture's frame must ship in the shell stylesheet, not inside the lazy
 // chunk: a stylesheet imported only by a `lazy()` module is never emitted into
 // the dev graph (the host renders unstyled: a 300x150 canvas in normal flow,
@@ -468,11 +469,12 @@ function WorkspaceShellContent({ privateMode, onTogglePrivate, initialDraft = ''
                 onSteerResearch={steerResearch}
               />
             ) : (
-              <div className="welcome-inner kv-welcome-inner kv-welcome-art flex w-full flex-1 flex-col items-center justify-center">
+              <div className="welcome-inner kv-welcome-inner kv-welcome-art website-studio-welcome flex w-full flex-1 flex-col items-center justify-center">
                 <Suspense fallback={null}>
                   <WelcomeSculpture />
                 </Suspense>
                 <WelcomeGreeting animate={!hasEverSent} />
+                <WebsiteStudioLogo className="website-studio-welcome-logo" />
                 {!privateMode && <WebsiteStudioLauncher />}
               </div>
             )}

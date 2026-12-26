@@ -21,14 +21,16 @@ beforeAll(() => {
 });
 
 describe('Website Studio launcher', () => {
-  it('is a clearly labelled link to the website builder', () => {
+  it('is a compact, clearly labelled link to the website builder', () => {
     render(<WebsiteStudioLauncher />);
 
     const link = screen.getByRole('link', { name: 'Build a website — open Website Studio' });
     expect(link).toHaveAttribute('href', '/studio');
+    expect(link).toHaveClass('website-studio-launcher');
     expect(link).toHaveTextContent('Build a website');
-    expect(link).toHaveTextContent('Design and edit with Website Studio');
-    expect(link.querySelectorAll('svg[aria-hidden="true"]')).toHaveLength(2);
+    expect(link.querySelector('.website-studio-launcher-description')).toBeNull();
+    expect(link.querySelector('.website-studio-logo')).toBeInTheDocument();
+    expect(link.querySelectorAll('svg')).toHaveLength(1);
   });
 
   it('is available from the empty Kavora welcome screen', async () => {

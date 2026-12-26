@@ -406,3 +406,47 @@
   background: var(--text);
   color: var(--bg);
 }
+
+/* Website Studio's quiet welcome composition: a small colourful mark and one
+   compact action, rather than a full-bleed sculpture, greeting, and card. */
+.kv-shell .chat-main.is-empty .kv-welcome-inner.website-studio-welcome {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr) auto;
+  align-items: stretch;
+  gap: 12px;
+  padding: 16px 20px 12px;
+  overflow: hidden;
+}
+
+.kv-shell .chat-main.is-empty .kv-welcome-inner.website-studio-welcome > .kv-welcome-sculpture,
+.kv-shell .chat-main.is-empty .kv-welcome-inner.website-studio-welcome > .kv-greeting {
+  display: none;
+}
+
+.kv-shell .chat-main.is-empty .kv-welcome-inner.website-studio-welcome > .website-studio-welcome-logo {
+  grid-row: 1;
+  align-self: center;
+  justify-self: center;
+  width: 56px;
+  height: 56px;
+  margin: 0;
+}
+
+.kv-shell .chat-main.is-empty .kv-welcome-inner.website-studio-welcome > .website-studio-launcher {
+  grid-row: 2;
+  justify-self: center;
+  margin: 0;
+}
+
+@media (max-height: 600px) {
+  .kv-shell .chat-main.is-empty .kv-welcome-inner.website-studio-welcome {
+    gap: 8px;
+    padding-block: 8px;
+  }
+
+  .kv-shell .chat-main.is-empty .kv-welcome-inner.website-studio-welcome > .website-studio-welcome-logo {
+    width: 40px;
+    height: 40px;
+  }
+}

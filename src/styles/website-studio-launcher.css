@@ -1,18 +1,19 @@
-/* Welcome-screen entry point to Website Studio. This is intentionally a
-   Kavora surface card rather than a copy of another product's pill button. */
+/* A compact Studio entry, deliberately not a full-width welcome card. */
 .website-studio-launcher {
-  display: flex;
+  display: inline-flex;
   align-items: center;
-  gap: 13px;
-  width: min(calc(100% - 32px), 560px);
-  min-height: 76px;
-  margin: clamp(14px, 2.4dvh, 24px) auto 0;
-  padding: 12px 14px;
+  justify-content: center;
+  gap: 8px;
+  width: max-content;
+  max-width: 100%;
+  min-height: 42px;
+  margin: 0 auto;
+  padding: 5px 14px 5px 5px;
   box-sizing: border-box;
   border: 1px solid color-mix(in srgb, var(--border) 88%, var(--text) 12%);
-  border-radius: 18px;
-  background: color-mix(in srgb, var(--surface) 82%, var(--bg));
-  box-shadow: 0 8px 24px -18px color-mix(in srgb, var(--text) 42%, transparent);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--surface) 88%, var(--bg));
+  box-shadow: 0 6px 18px -14px color-mix(in srgb, var(--text) 38%, transparent);
   color: var(--text);
   text-decoration: none;
   touch-action: manipulation;
@@ -25,55 +26,19 @@
 }
 
 .website-studio-launcher-icon {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  flex: 0 0 44px;
-  width: 44px;
-  height: 44px;
-  border-radius: 14px;
-  background: var(--accent-subtle);
-  color: var(--accent);
-}
-
-.website-studio-launcher-icon svg {
-  width: 22px;
-  height: 22px;
-}
-
-.website-studio-launcher-copy {
-  display: flex;
-  flex: 1 1 auto;
-  flex-direction: column;
-  gap: 3px;
-  min-width: 0;
+  width: 32px;
+  height: 32px;
+  border-radius: 10px;
 }
 
 .website-studio-launcher-title {
   color: var(--text);
   font-family: var(--font-ui);
-  font-size: 15px;
-  font-weight: 600;
-  line-height: 20px;
-  letter-spacing: -0.01em;
-}
-
-.website-studio-launcher-description {
-  overflow: hidden;
-  color: var(--text-muted);
-  font-family: var(--font-ui);
   font-size: 13px;
-  font-weight: 400;
+  font-weight: 600;
   line-height: 18px;
-  text-overflow: ellipsis;
+  letter-spacing: -0.01em;
   white-space: nowrap;
-}
-
-.website-studio-launcher-arrow {
-  flex: 0 0 auto;
-  width: 19px;
-  height: 19px;
-  color: var(--text-muted);
 }
 
 @media (hover: hover) {
@@ -81,11 +46,7 @@
     transform: translateY(-1px);
     border-color: color-mix(in srgb, var(--accent) 42%, var(--border));
     background: color-mix(in srgb, var(--accent-subtle) 34%, var(--surface));
-    box-shadow: 0 12px 28px -18px color-mix(in srgb, var(--accent) 52%, transparent);
-  }
-
-  .website-studio-launcher:hover .website-studio-launcher-arrow {
-    color: var(--accent);
+    box-shadow: 0 10px 22px -14px color-mix(in srgb, var(--accent) 52%, transparent);
   }
 }
 
@@ -98,34 +59,9 @@
   outline-offset: 3px;
 }
 
-@media (max-width: 767px) {
-  .website-studio-launcher {
-    width: calc(100% - 32px);
-    min-height: 72px;
-    gap: 12px;
-    margin-top: 16px;
-    padding: 11px 13px;
-    border-radius: 16px;
-  }
-
-  .website-studio-launcher-icon {
-    flex-basis: 42px;
-    width: 42px;
-    height: 42px;
-    border-radius: 13px;
-  }
-
-  .website-studio-launcher-title {
-    font-size: 14.5px;
-  }
-
-  .website-studio-launcher-description {
-    font-size: 12.5px;
-  }
-}
-
 /* Keep the composer reachable when the mobile keyboard is open. */
-html[data-keyboard-open='true'] .website-studio-launcher {
+html[data-keyboard-open='true'] .website-studio-launcher,
+html[data-keyboard-open='true'] .website-studio-welcome-logo {
   display: none;
 }
 

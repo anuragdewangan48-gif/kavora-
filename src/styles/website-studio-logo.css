@@ -1,0 +1,25 @@
+.website-studio-logo {
+  display: inline-flex;
+  flex: 0 0 auto;
+  width: 40px;
+  height: 40px;
+  overflow: hidden;
+  border-radius: 13px;
+  background: linear-gradient(135deg, #6366f1 0%, #8b5cf6 32%, #ec4899 68%, #f59e0b 100%);
+  box-shadow:
+    0 7px 18px -9px rgb(124 58 237 / 70%),
+    inset 0 1px 0 rgb(255 255 255 / 35%);
+}
+
+.website-studio-logo svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+[data-theme='dark'] .website-studio-logo,
+.dark .website-studio-logo {
+  box-shadow:
+    0 7px 20px -9px rgb(0 0 0 / 65%),
+    inset 0 1px 0 rgb(255 255 255 / 25%);
+}
