@@ -28,8 +28,11 @@ const BASE_DIRECTIVES = [
   "base-uri 'self'",
   "form-action 'self'",
   "frame-ancestors 'none'",
-  // Kept identical to next.config.ts X-Frame-Options: DENY (clickjacking).
-  "frame-src 'none'",
+  // Kept identical to next.config.ts X-Frame-Options: DENY for Kavora pages.
+  // Studio's opaque-origin srcdoc previews need about: srcdoc loading; their
+  // documents retain a strict sandbox and their own restrictive CSP. No
+  // remote frame origin is added here.
+  "frame-src 'self' about:",
   // First-party, self-hosted fonts only (@fontsource-variable/*).
   "font-src 'self' data:",
   // Blob URLs back the voice recorder and local previews; data: covers tiny

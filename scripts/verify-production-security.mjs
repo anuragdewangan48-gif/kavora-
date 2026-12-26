@@ -166,6 +166,7 @@ if (!existsSync(PROXY_FILE)) {
     'base-uri',
     'form-action',
     'frame-ancestors',
+    'frame-src',
   ];
   const missing = requiredDirectives.filter(
     (directive) => !new RegExp(`["'\`\\\\s]${escapeRegExp(directive)}\\s`).test(proxySource),
@@ -200,10 +201,17 @@ if (!existsSync(PROXY_FILE)) {
     pass("'unsafe-eval' is confined to the development branch");
   }
 
-  if (/"frame-src 'none'"/.test(proxySource) && /"frame-ancestors 'none'"/.test(proxySource)) {
-    pass('frame-ancestors/frame-src block framing (clickjacking)');
+  // These directives protect different boundaries. frame-ancestors prevents
+  // Kavora itself from being embedded; frame-src controls Kavora's nested
+  // previews. Studio needs about:srcdoc, so allow only the explicit closed
+  // same-origin/about allowlist instead of requiring frame-src 'none'.
+  const frameAncestorsNone = /"frame-ancestors 'none'"/.test(proxySource);
+  const frameSrcRestricted =
+    /"frame-src 'none'"/.test(proxySource) || /"frame-src 'self' about:"/.test(proxySource);
+  if (frameAncestorsNone && frameSrcRestricted) {
+    pass('frame-ancestors blocks embedding and frame-src restricts nested previews');
   } else {
-    fail("frame-ancestors/frame-src 'none' is not set in the CSP");
+    fail("frame-ancestors 'none' and a restrictive frame-src policy are required");
   }
 }
 

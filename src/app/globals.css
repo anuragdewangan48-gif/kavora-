@@ -26,6 +26,7 @@
 /* Welcome stage composition, model chip and composer beam (loaded last so it
    wins over every earlier sheet regardless of bundle order). */
 @import '../styles/welcome-stage.css';
+@import '../styles/website-studio.css';
 
 @custom-variant dark (&:is(.dark *));
 
